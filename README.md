@@ -17,11 +17,16 @@ parle calls the `claude` and `codex` CLIs already signed in on the machine.
 The working agent writes its review request to a file and calls:
 
 ```bash
-parle ask CALLER REVIEWER REQUEST ANSWER
+parle ask CALLER [REVIEWER] REQUEST ANSWER
 ```
 
 - CALLER is the working agent's own session: `claude:<session-id>` or `codex:<session-id>`.
 - REVIEWER is `claude` or `codex`, the caller's own type included.
+- Without REVIEWER, parle keeps the caller's current reviewer; for a new session it asks the other agent type,
+  so the review adds a second model's blind spots.
+- It falls back to a fresh session of the caller's own type when the other CLI is not on `PATH`, or when its first
+  ask fails; it retires the failed session first, and says so on stderr.
+- A named REVIEWER never falls back.
 - parle writes the reviewer's answer to the ANSWER file.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
 - `parle end CALLER` retires the caller's reviewer session.
@@ -41,7 +46,8 @@ A repository or user that wants `end` and `sweep` to run on their own wires them
 - Each call has a five-minute limit; set `PARLE_LIMIT` in seconds to change it.
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
   owner.
-- Each ask appends one line to `exchanges.jsonl` there: reviewer kind, model, tokens, and time.
+- Each ask appends one line to `exchanges.jsonl` there: reviewer kind, model, tokens, time, and whether parle
+  chose the reviewer or fell back.
 
 ## Why
 

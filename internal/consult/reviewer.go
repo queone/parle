@@ -281,6 +281,10 @@ type exchange struct {
 	OutputTokens int64  `json:"output_tokens,omitempty"`
 	DurationMS   int64  `json:"duration_ms"`
 	ExitCode     int    `json:"exit_code"`
+	// Choice is explicit when the caller named REVIEWER, else default.
+	Choice string `json:"choice"`
+	// Fallback is true for an ask that fell back to the caller's own type.
+	Fallback bool `json:"fallback,omitempty"`
 }
 
 func appendExchange(root string, rec exchange) error {

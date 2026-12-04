@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -117,41 +118,105 @@ func touch(path string) {
 	_ = os.Chtimes(path, now, now)
 }
 
+// Choices recorded in exchanges.jsonl: REVIEWER was named, or parle picked it.
+const (
+	choiceExplicit = "explicit"
+	choiceDefault  = "default"
+)
+
+// otherType names the agent type that is not t.
+func otherType(t string) string {
+	if t == "claude" {
+		return "codex"
+	}
+	return "claude"
+}
+
+// onPath reports whether the reviewer CLI can be started.
+func onPath(name string) bool {
+	_, err := exec.LookPath(name)
+	return err == nil
+}
+
 // Ask sends the request file to the caller's reviewer and writes its answer.
 // The caller's first ask starts the reviewer session; each later ask resumes it.
+// An empty reviewer picks one: the type of the caller's existing session, else
+// the other agent type, else a fresh session of the caller's own type. When
+// the other type is missing or fails its first ask, Ask retires that failed
+// session and falls back to the caller's own type.
 func Ask(cfg Config, caller Caller, reviewer, requestPath, answerPath string) error {
+	if reviewer != "" {
+		_, err := askOnce(cfg, caller, reviewer, requestPath, answerPath, choiceExplicit, false)
+		return err
+	}
+	dir := cfg.callerDir(caller)
+	if prev := readTrim(filepath.Join(dir, reviewerFile)); prev != "" {
+		_, err := askOnce(cfg, caller, prev, requestPath, answerPath, choiceDefault, false)
+		return err
+	}
+	other, own := otherType(caller.Type), caller.Type
+	if !onPath(other) {
+		if !onPath(own) {
+			return fmt.Errorf("neither %s nor %s is on PATH; install one of them, or pass REVIEWER", other, own)
+		}
+		cfg.note("parle: %s is not on PATH; asking a fresh %s session instead\n", other, own)
+		_, err := askOnce(cfg, caller, own, requestPath, answerPath, choiceDefault, true)
+		return err
+	}
+	ran, err := askOnce(cfg, caller, other, requestPath, answerPath, choiceDefault, false)
+	if err == nil || !ran || !onPath(own) {
+		return err
+	}
+	if rerr := cfg.retire(dir); rerr != nil {
+		return fmt.Errorf("%w; retiring the failed %s session also failed: %v; no fallback was tried", err, other, rerr)
+	}
+	cfg.note("parle: %s failed its first ask (%v); asking a fresh %s session instead\n", other, err, own)
+	_, err = askOnce(cfg, caller, own, requestPath, answerPath, choiceDefault, true)
+	return err
+}
+
+// note writes one line to stderr, when the config has one.
+func (cfg Config) note(format string, args ...any) {
+	if cfg.Stderr != nil {
+		fmt.Fprintf(cfg.Stderr, format, args...)
+	}
+}
+
+// askOnce asks one named reviewer. ran reports whether the reviewer CLI was
+// called, so a failed check before the call never triggers a fallback.
+func askOnce(cfg Config, caller Caller, reviewer, requestPath, answerPath, choice string, fallback bool) (ran bool, _ error) {
 	if !ValidReviewer(reviewer) {
-		return fmt.Errorf("reviewer %q is not claude or codex", reviewer)
+		return false, fmt.Errorf("reviewer %q is not claude or codex", reviewer)
 	}
 	info, err := os.Stat(requestPath)
 	if err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("no request file %s; write the request to a file and pass its path", requestPath)
+		return false, fmt.Errorf("no request file %s; write the request to a file and pass its path", requestPath)
 	}
 	request, err := os.ReadFile(requestPath)
 	if err != nil {
-		return fmt.Errorf("read request file %s: %w", requestPath, err)
+		return false, fmt.Errorf("read request file %s: %w", requestPath, err)
 	}
 	answerPath, err = filepath.Abs(answerPath)
 	if err != nil {
-		return fmt.Errorf("resolve answer path: %w", err)
+		return false, fmt.Errorf("resolve answer path: %w", err)
 	}
 	dir := cfg.callerDir(caller)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create state folder %s: %w; check that the state folder is writable", dir, err)
+		return false, fmt.Errorf("create state folder %s: %w; check that the state folder is writable", dir, err)
 	}
 	for _, d := range []string{cfg.StateRoot, dir} {
 		if err := os.Chmod(d, 0o700); err != nil {
-			return fmt.Errorf("restrict state folder %s: %w", d, err)
+			return false, fmt.Errorf("restrict state folder %s: %w", d, err)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, retirePendingFile)); err == nil {
-		return fmt.Errorf("retirement is pending for %s:%s; run parle end %s:%s before asking again", caller.Type, caller.ID, caller.Type, caller.ID)
+		return false, fmt.Errorf("retirement is pending for %s:%s; run parle end %s:%s before asking again", caller.Type, caller.ID, caller.Type, caller.ID)
 	}
 	if prev := readTrim(filepath.Join(dir, reviewerFile)); prev != "" && prev != reviewer {
-		return fmt.Errorf("%s:%s already has a %s reviewer; run parle end %s:%s first", caller.Type, caller.ID, prev, caller.Type, caller.ID)
+		return false, fmt.Errorf("%s:%s already has a %s reviewer; run parle end %s:%s first", caller.Type, caller.ID, prev, caller.Type, caller.ID)
 	}
 	if err := writeLine(filepath.Join(dir, reviewerFile), reviewer); err != nil {
-		return fmt.Errorf("record reviewer: %w", err)
+		return false, fmt.Errorf("record reviewer: %w", err)
 	}
 	id := readTrim(filepath.Join(dir, idFile))
 	if reviewer == "codex" && id == "" {
@@ -160,7 +225,7 @@ func Ask(cfg Config, caller Caller, reviewer, requestPath, answerPath string) er
 	cfg.recordOwner(dir)
 	scratch := filepath.Join(dir, scratchDir)
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
-		return fmt.Errorf("create scratch folder %s: %w", scratch, err)
+		return false, fmt.Errorf("create scratch folder %s: %w", scratch, err)
 	}
 	touch(dir)
 
@@ -188,11 +253,13 @@ func Ask(cfg Config, caller Caller, reviewer, requestPath, answerPath string) er
 		OutputTokens: res.outputTokens,
 		DurationMS:   cfg.Now().Sub(start).Milliseconds(),
 		ExitCode:     res.exitCode,
+		Choice:       choice,
+		Fallback:     fallback,
 	}
 	if err := appendExchange(cfg.StateRoot, rec); err != nil && res.err == nil {
-		return err
+		return true, err
 	}
-	return res.err
+	return true, res.err
 }
 
 // kindOf names the reviewer kind: a fresh session of the caller's own type,

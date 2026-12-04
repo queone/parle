@@ -32,6 +32,9 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 	if strings.HasSuffix(lines[1], ".") {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
+	if !strings.Contains(want, "ask CALLER [REVIEWER] REQUEST ANSWER") {
+		t.Error("help does not show the optional REVIEWER")
+	}
 	if strings.Contains(want, "\033") {
 		t.Error("help without a color terminal carries an escape sequence")
 	}
@@ -56,6 +59,8 @@ func TestCommandLineRefusesBadUsage(t *testing.T) {
 		{},
 		{"review"},
 		{"ask", "claude:s1"},
+		{"ask", "claude:s1", "r"},
+		{"ask", "claude:s1", "", "r", "a"},
 		{"end"},
 		{"sweep", "1", "2"},
 		{"sweep", "soon"},

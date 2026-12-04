@@ -45,7 +45,9 @@ model, tokens, and time.
 ## Data And Control Flow
 
 1. The Director sends `consult` to the working agent, which names the reviewer and writes the request to a file.
-2. The working agent runs `parle ask` with its own session as CALLER.
+2. The working agent runs `parle ask` with its own session as CALLER. Without a named reviewer, parle keeps the
+   caller's current reviewer, else picks the other agent type, and falls back to a fresh session of the caller's own
+   type when the other CLI is missing or fails its first ask.
 3. parle starts or resumes the reviewer in the caller's empty scratch folder, so the governed repository's
    `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions, and gives it read access to
    the working agent's directory.

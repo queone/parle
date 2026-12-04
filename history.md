@@ -2,6 +2,26 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.2.0
+
+Added:
+- `parle ask CALLER REQUEST ANSWER` picks the reviewer: the caller's current reviewer, else the other agent type.
+- It falls back to a fresh session of the caller's own type when the other CLI is missing or fails its first ask.
+- Each `exchanges.jsonl` line records `choice`, explicit or default, and `fallback`.
+
+Changed:
+- A live test with the real CLIs confirmed that a second ask resumes each reviewer's session.
+
+Decisions:
+- The default prefers the other agent type, so a review adds a second model's blind spots.
+- A failed first ask also triggers the fallback, so a signed-out CLI still yields a review.
+- parle retires the failed session before it falls back, so a caller keeps one reviewer type.
+- A named REVIEWER never falls back, and an empty REVIEWER is a usage error.
+
+Risks:
+- A fallback sends the request to a second provider without asking.
+- A fallback after a timeout can take up to two call limits.
+
 ## v0.1.0
 
 Added:

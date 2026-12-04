@@ -13,7 +13,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.1.0"
+const programVersion = "0.2.0"
 
 const programName = "parle"
 
@@ -25,13 +25,15 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask CALLER REVIEWER REQUEST ANSWER", Meaning: "Send the REQUEST file to CALLER's reviewer and write its answer to ANSWER; writes ANSWER and parle state"},
+			{Form: "ask CALLER [REVIEWER] REQUEST ANSWER", Meaning: "Send the REQUEST file to CALLER's reviewer and write its answer to ANSWER; writes ANSWER and parle state"},
 			{Form: "end CALLER", Meaning: "Retire CALLER's reviewer session; writes parle state"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default; writes parle state"},
 			{Form: "help", Meaning: "Print this help; changes no files"},
 			{Form: "version", Meaning: "Print the version; changes no files"},
 		},
 		CommandsNote: "CALLER is claude:<session-id> or codex:<session-id>. REVIEWER is claude or codex.\n" +
+			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
+			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
 			"The reviewer starts in an empty scratch folder, reads the current directory, and writes nothing.",
 		Extra: &usage.Section{
 			Title: "Environment",
@@ -41,7 +43,8 @@ func helpPage() usage.Page {
 			},
 		},
 		Examples: []string{
-			"parle ask claude:$CLAUDE_SESSION_ID codex request.md answer.md",
+			"parle ask claude:$CLAUDE_SESSION_ID request.md answer.md",
+			"parle ask claude:$CLAUDE_SESSION_ID claude request.md answer.md",
 			"parle end claude:$CLAUDE_SESSION_ID",
 		},
 	}
@@ -79,15 +82,23 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	}
 	switch args[0] {
 	case "ask":
-		if len(args) != 5 {
-			fmt.Fprintln(stderr, "parle: use parle ask CALLER REVIEWER REQUEST ANSWER")
+		if len(args) != 4 && len(args) != 5 {
+			fmt.Fprintln(stderr, "parle: use parle ask CALLER [REVIEWER] REQUEST ANSWER")
 			return 2
 		}
 		caller, err := consult.ParseCaller(args[1])
 		if err != nil {
 			return fail(stderr, "ask", err)
 		}
-		return fail(stderr, "ask", consult.Ask(cfg, caller, args[2], args[3], args[4]))
+		reviewer, files := "", args[2:]
+		if len(args) == 5 {
+			reviewer, files = args[2], args[3:]
+			if reviewer == "" {
+				fmt.Fprintln(stderr, "parle: REVIEWER is empty; name claude or codex, or leave it out")
+				return 2
+			}
+		}
+		return fail(stderr, "ask", consult.Ask(cfg, caller, reviewer, files[0], files[1]))
 	case "end":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "parle: use parle end CALLER")
