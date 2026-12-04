@@ -140,6 +140,9 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
   nothing in the contract layer.
 - A review request sends repository content to a second AI provider, so every adopted dependency must carry less
   supply-chain and privacy risk than the owned code it replaces.
+- parle ships only through its own tagged releases, installed with `go install`, as the sibling tools are. Go checks
+  each download against its public checksum database. `macfit` restores config files and installs no tools, and a
+  Homebrew tap would add a formula update to every release (Director, 2026-12-04).
 
 ## Conventions
 

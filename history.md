@@ -2,6 +2,14 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.3.1
+
+Decisions:
+- parle ships only through its own tagged releases, installed with `go install`, as the sibling tools are.
+- Go checks each download against its public checksum database, so a pinned tag installs the same code everywhere.
+- `macfit` does not distribute parle, since it restores config files and installs no tools.
+- parle has no Homebrew tap, since a tap would add a formula update to every release.
+
 ## v0.3.0
 
 Added:
