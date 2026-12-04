@@ -23,7 +23,7 @@ model, tokens, and time.
 
 ## Major Components
 
-- `cmd/parle`: the command line that the working agent calls: `ask`, `end`, `sweep`, `help`, and `version`
+- `cmd/parle`: the command line that the working agent calls: `ask`, `compare`, `end`, `sweep`, `help`, and `version`
 - `internal/consult`: the session store and the local adapters
   - one state folder per caller, readable only by its owner, so no caller resumes another's reviewer
   - one adapter per agent type: the local `claude` and `codex` CLIs, each held read-only by its own controls
@@ -54,6 +54,10 @@ model, tokens, and time.
 4. The reviewer answers; parle writes the answer file and appends the exchange record.
 5. The working agent addresses each point and reports the exchange to the Director.
 6. `parle end` or `parle sweep` retires the reviewer session when the working agent's session ends.
+
+`parle compare` sends one request's bytes to a fresh reviewer of the caller's own agent type and then to one of
+the other type, each in a state folder of its own, records both under one comparison id, and retires both, so a
+governed repository can compare an author's own review with independent ones.
 
 ## AC Lifecycle Control Flow
 

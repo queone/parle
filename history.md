@@ -2,6 +2,30 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.3.0
+
+Added:
+- `parle compare` sends one request's bytes to a fresh reviewer of the caller's own type, then of the other type.
+- It writes `own.md` and `other.md`, records both exchanges under one `comparison_id`, and retires both sessions.
+- `-o, --own-model` and `-t, --other-model` name each comparison reviewer's model.
+- `parle ask -m, --model` names the reviewer's model; a resumed session keeps its first model.
+- Each exchange record carries `request_sha256` and `requested_model`.
+
+Deferred:
+- Narrowing a reviewer's reads to the named files waits for a design, since today it can read the caller's directory.
+
+Decisions:
+- An agent type is not a model: "own" matches the caller's model only when `-o` names it.
+- `model` stays the CLI-reported value, empty when none, and never takes the requested value.
+- parle names no model by default, so each CLI's configured or recommended model applies.
+- A model needs a named REVIEWER, since a model name belongs to one agent type.
+- `compare` runs its reviewers one after the other, never falls back, and still runs the second after a failure.
+- An interrupt or termination signal stops further comparison reviews and still retires each started session.
+
+Risks:
+- One comparison can take up to twice `PARLE_LIMIT`, plus cleanup time.
+- Codex reports no model, so a Codex record cannot prove which model ran.
+
 ## v0.2.0
 
 Added:

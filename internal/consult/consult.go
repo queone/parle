@@ -5,6 +5,9 @@ package consult
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +32,7 @@ const (
 	pidFile           = "pid"
 	pidStartFile      = "pid-start"
 	retirePendingFile = "retire-pending"
+	modelFile         = "model"
 	scratchDir        = "scratch"
 	exchangesFile     = "exchanges.jsonl"
 )
@@ -118,10 +122,12 @@ func touch(path string) {
 	_ = os.Chtimes(path, now, now)
 }
 
-// Choices recorded in exchanges.jsonl: REVIEWER was named, or parle picked it.
+// Choices recorded in exchanges.jsonl: REVIEWER was named, parle picked it,
+// or parle compare asked it.
 const (
 	choiceExplicit = "explicit"
 	choiceDefault  = "default"
+	choiceCompare  = "compare"
 )
 
 // otherType names the agent type that is not t.
@@ -138,20 +144,60 @@ func onPath(name string) bool {
 	return err == nil
 }
 
+// readRequest reads the request file once, so every reviewer gets the same bytes.
+func readRequest(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("no request file %s; write the request to a file and pass its path", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read request file %s: %w", path, err)
+	}
+	return data, nil
+}
+
+// askSpec is one ask of one named reviewer.
+type askSpec struct {
+	ctx          context.Context
+	dir          string
+	reviewer     string
+	model        string
+	request      []byte
+	answer       string
+	choice       string
+	fallback     bool
+	comparisonID string
+}
+
 // Ask sends the request file to the caller's reviewer and writes its answer.
 // The caller's first ask starts the reviewer session; each later ask resumes it.
 // An empty reviewer picks one: the type of the caller's existing session, else
 // the other agent type, else a fresh session of the caller's own type. When
 // the other type is missing or fails its first ask, Ask retires that failed
-// session and falls back to the caller's own type.
-func Ask(cfg Config, caller Caller, reviewer, requestPath, answerPath string) error {
-	if reviewer != "" {
-		_, err := askOnce(cfg, caller, reviewer, requestPath, answerPath, choiceExplicit, false)
+// session and falls back to the caller's own type. A model needs a named
+// reviewer, since a model name belongs to one agent type.
+func Ask(cfg Config, caller Caller, reviewer, model, requestPath, answerPath string) error {
+	if model != "" && reviewer == "" {
+		return errors.New("a model needs a named REVIEWER, since a model name belongs to one agent type; pass claude or codex")
+	}
+	if reviewer != "" && !ValidReviewer(reviewer) {
+		return fmt.Errorf("reviewer %q is not claude or codex", reviewer)
+	}
+	request, err := readRequest(requestPath)
+	if err != nil {
 		return err
 	}
 	dir := cfg.callerDir(caller)
+	spec := askSpec{ctx: context.Background(), dir: dir, reviewer: reviewer, model: model, request: request, answer: answerPath, choice: choiceExplicit}
+	if reviewer != "" {
+		_, err := askOnce(cfg, caller, spec)
+		return err
+	}
+	spec.choice = choiceDefault
 	if prev := readTrim(filepath.Join(dir, reviewerFile)); prev != "" {
-		_, err := askOnce(cfg, caller, prev, requestPath, answerPath, choiceDefault, false)
+		spec.reviewer = prev
+		_, err := askOnce(cfg, caller, spec)
 		return err
 	}
 	other, own := otherType(caller.Type), caller.Type
@@ -160,10 +206,12 @@ func Ask(cfg Config, caller Caller, reviewer, requestPath, answerPath string) er
 			return fmt.Errorf("neither %s nor %s is on PATH; install one of them, or pass REVIEWER", other, own)
 		}
 		cfg.note("parle: %s is not on PATH; asking a fresh %s session instead\n", other, own)
-		_, err := askOnce(cfg, caller, own, requestPath, answerPath, choiceDefault, true)
+		spec.reviewer, spec.fallback = own, true
+		_, err := askOnce(cfg, caller, spec)
 		return err
 	}
-	ran, err := askOnce(cfg, caller, other, requestPath, answerPath, choiceDefault, false)
+	spec.reviewer = other
+	ran, err := askOnce(cfg, caller, spec)
 	if err == nil || !ran || !onPath(own) {
 		return err
 	}
@@ -171,8 +219,69 @@ func Ask(cfg Config, caller Caller, reviewer, requestPath, answerPath string) er
 		return fmt.Errorf("%w; retiring the failed %s session also failed: %v; no fallback was tried", err, other, rerr)
 	}
 	cfg.note("parle: %s failed its first ask (%v); asking a fresh %s session instead\n", other, err, own)
-	_, err = askOnce(cfg, caller, own, requestPath, answerPath, choiceDefault, true)
+	spec.reviewer, spec.fallback = own, true
+	_, err = askOnce(cfg, caller, spec)
 	return err
+}
+
+// Comparison names the outcome of one parle compare run.
+type Comparison struct {
+	ID        string
+	OwnPath   string
+	OtherPath string
+}
+
+// Compare sends one request to a fresh reviewer of the caller's own agent type
+// and then to a fresh reviewer of the other type, each in a state folder of
+// its own, and retires both sessions. It never falls back to another type. It
+// runs the second review even when the first fails, and stops further reviews
+// when ctx is cancelled, still retiring each started session.
+func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherModel, requestPath, outDir string) (Comparison, error) {
+	own, other := caller.Type, otherType(caller.Type)
+	for _, name := range []string{own, other} {
+		if !onPath(name) {
+			return Comparison{}, fmt.Errorf("%s is not on PATH; parle compare needs both claude and codex", name)
+		}
+	}
+	request, err := readRequest(requestPath)
+	if err != nil {
+		return Comparison{}, err
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return Comparison{}, fmt.Errorf("create output folder %s: %w", outDir, err)
+	}
+	cmp := Comparison{OwnPath: filepath.Join(outDir, "own.md"), OtherPath: filepath.Join(outDir, "other.md")}
+	for _, path := range []string{cmp.OwnPath, cmp.OtherPath} {
+		if _, err := os.Lstat(path); err == nil {
+			return Comparison{}, fmt.Errorf("%s already exists; pass an empty or new OUTDIR so runs do not mix", path)
+		}
+	}
+	if cmp.ID, err = newUUID(); err != nil {
+		return Comparison{}, fmt.Errorf("make a comparison id: %w", err)
+	}
+	sides := []struct{ label, reviewer, model, answer string }{
+		{"own", own, ownModel, cmp.OwnPath},
+		{"other", other, otherModel, cmp.OtherPath},
+	}
+	var errs []error
+	for _, side := range sides {
+		if ctx.Err() != nil {
+			errs = append(errs, fmt.Errorf("comparison cancelled before the %s review", side.label))
+			break
+		}
+		dir := filepath.Join(cfg.StateRoot, caller.key()+"-compare-"+cmp.ID+"-"+side.label)
+		spec := askSpec{ctx: ctx, dir: dir, reviewer: side.reviewer, model: side.model, request: request,
+			answer: side.answer, choice: choiceCompare, comparisonID: cmp.ID}
+		if _, err := askOnce(cfg, caller, spec); err != nil {
+			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
+		}
+		if _, err := os.Stat(dir); err == nil {
+			if err := cfg.retire(dir); err != nil {
+				errs = append(errs, fmt.Errorf("retire the %s review session: %w", side.label, err))
+			}
+		}
+	}
+	return cmp, errors.Join(errs...)
 }
 
 // note writes one line to stderr, when the config has one.
@@ -184,23 +293,15 @@ func (cfg Config) note(format string, args ...any) {
 
 // askOnce asks one named reviewer. ran reports whether the reviewer CLI was
 // called, so a failed check before the call never triggers a fallback.
-func askOnce(cfg Config, caller Caller, reviewer, requestPath, answerPath, choice string, fallback bool) (ran bool, _ error) {
-	if !ValidReviewer(reviewer) {
-		return false, fmt.Errorf("reviewer %q is not claude or codex", reviewer)
+func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
+	if !ValidReviewer(spec.reviewer) {
+		return false, fmt.Errorf("reviewer %q is not claude or codex", spec.reviewer)
 	}
-	info, err := os.Stat(requestPath)
-	if err != nil || !info.Mode().IsRegular() {
-		return false, fmt.Errorf("no request file %s; write the request to a file and pass its path", requestPath)
-	}
-	request, err := os.ReadFile(requestPath)
-	if err != nil {
-		return false, fmt.Errorf("read request file %s: %w", requestPath, err)
-	}
-	answerPath, err = filepath.Abs(answerPath)
+	answerPath, err := filepath.Abs(spec.answer)
 	if err != nil {
 		return false, fmt.Errorf("resolve answer path: %w", err)
 	}
-	dir := cfg.callerDir(caller)
+	dir := spec.dir
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("create state folder %s: %w; check that the state folder is writable", dir, err)
 	}
@@ -209,17 +310,35 @@ func askOnce(cfg Config, caller Caller, reviewer, requestPath, answerPath, choic
 			return false, fmt.Errorf("restrict state folder %s: %w", d, err)
 		}
 	}
+	who := caller.Type + ":" + caller.ID
 	if _, err := os.Stat(filepath.Join(dir, retirePendingFile)); err == nil {
-		return false, fmt.Errorf("retirement is pending for %s:%s; run parle end %s:%s before asking again", caller.Type, caller.ID, caller.Type, caller.ID)
+		return false, fmt.Errorf("retirement is pending for %s; run parle end %s before asking again", who, who)
 	}
-	if prev := readTrim(filepath.Join(dir, reviewerFile)); prev != "" && prev != reviewer {
-		return false, fmt.Errorf("%s:%s already has a %s reviewer; run parle end %s:%s first", caller.Type, caller.ID, prev, caller.Type, caller.ID)
+	prev := readTrim(filepath.Join(dir, reviewerFile))
+	if prev != "" && prev != spec.reviewer {
+		return false, fmt.Errorf("%s already has a %s reviewer; run parle end %s first", who, prev, who)
 	}
-	if err := writeLine(filepath.Join(dir, reviewerFile), reviewer); err != nil {
+	model := spec.model
+	if prev != "" {
+		stored := readTrim(filepath.Join(dir, modelFile))
+		if model != "" && model != stored {
+			have := stored
+			if have == "" {
+				have = "the CLI's default model"
+			}
+			return false, fmt.Errorf("%s's %s session runs %s, not %s; run parle end %s first to change the model", who, prev, have, model, who)
+		}
+		model = stored
+	} else if model != "" {
+		if err := writeLine(filepath.Join(dir, modelFile), model); err != nil {
+			return false, fmt.Errorf("record model: %w", err)
+		}
+	}
+	if err := writeLine(filepath.Join(dir, reviewerFile), spec.reviewer); err != nil {
 		return false, fmt.Errorf("record reviewer: %w", err)
 	}
 	id := readTrim(filepath.Join(dir, idFile))
-	if reviewer == "codex" && id == "" {
+	if spec.reviewer == "codex" && id == "" {
 		id = recoverCodexID(dir)
 	}
 	cfg.recordOwner(dir)
@@ -229,10 +348,14 @@ func askOnce(cfg Config, caller Caller, reviewer, requestPath, answerPath, choic
 	}
 	touch(dir)
 
-	call := reviewerCall{cfg: cfg, dir: dir, scratch: scratch, id: id, request: request, answer: answerPath}
+	ctx := spec.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	call := reviewerCall{ctx: ctx, cfg: cfg, model: model, dir: dir, scratch: scratch, id: id, request: spec.request, answer: answerPath}
 	start := cfg.Now()
 	var res result
-	if reviewer == "claude" {
+	if spec.reviewer == "claude" {
 		res = call.claude()
 	} else {
 		res = call.codex()
@@ -243,18 +366,22 @@ func askOnce(cfg Config, caller Caller, reviewer, requestPath, answerPath, choic
 		}
 	}
 	touch(dir)
+	sum := sha256.Sum256(spec.request)
 	rec := exchange{
-		Time:         start.UTC().Format(time.RFC3339),
-		Caller:       caller.Type,
-		Reviewer:     reviewer,
-		Kind:         kindOf(caller.Type, reviewer),
-		Model:        res.model,
-		InputTokens:  res.inputTokens,
-		OutputTokens: res.outputTokens,
-		DurationMS:   cfg.Now().Sub(start).Milliseconds(),
-		ExitCode:     res.exitCode,
-		Choice:       choice,
-		Fallback:     fallback,
+		Time:           start.UTC().Format(time.RFC3339),
+		Caller:         caller.Type,
+		Reviewer:       spec.reviewer,
+		Kind:           kindOf(caller.Type, spec.reviewer),
+		Model:          res.model,
+		InputTokens:    res.inputTokens,
+		OutputTokens:   res.outputTokens,
+		DurationMS:     cfg.Now().Sub(start).Milliseconds(),
+		ExitCode:       res.exitCode,
+		Choice:         spec.choice,
+		Fallback:       spec.fallback,
+		RequestSHA256:  hex.EncodeToString(sum[:]),
+		RequestedModel: model,
+		ComparisonID:   spec.comparisonID,
 	}
 	if err := appendExchange(cfg.StateRoot, rec); err != nil && res.err == nil {
 		return true, err

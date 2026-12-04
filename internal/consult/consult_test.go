@@ -2,7 +2,11 @@ package consult
 
 import (
 	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +21,8 @@ f="$FAKE_LOG/claude-$n"
 pwd -P > "$f.cwd"
 printf '%s\n' "$@" > "$f.args"
 cat > "$f.stdin"
+echo claude >> "$FAKE_LOG/order"
+[ -n "$FAKE_MUTATE" ] && printf 'changed\n' > "$FAKE_MUTATE"
 case "$FAKE_MODE" in
 fail) echo boom >&2; exit 3 ;;
 sleep) sleep 5 ;;
@@ -36,6 +42,8 @@ f="$FAKE_LOG/codex-$n"
 pwd -P > "$f.cwd"
 printf '%s\n' "$@" > "$f.args"
 cat > "$f.stdin"
+echo codex >> "$FAKE_LOG/order"
+[ -n "$FAKE_MUTATE" ] && printf 'changed\n' > "$FAKE_MUTATE"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
 echo '{"type":"thread.started","thread_id":"thread-1"}'
@@ -78,7 +86,7 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	// real claude and codex never answer.
 	t.Setenv("PATH", strings.Join([]string{bin, "/usr/bin", "/bin"}, string(os.PathListSeparator)))
 	t.Setenv("FAKE_LOG", log)
-	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX"} {
+	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX", "FAKE_MUTATE"} {
 		t.Setenv(v, "")
 	}
 	request := filepath.Join(work, "request.md")
@@ -153,7 +161,7 @@ func assertScratchCall(t *testing.T, e *fakeEnv, caller Caller, cwd string) {
 func TestClaudeReviewerStartsInScratchThenResumes(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "codex:abc-1")
-	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatalf("first ask: %v", err)
 	}
 	args, cwd := e.call(t, "claude", 0)
@@ -177,7 +185,7 @@ func TestClaudeReviewerStartsInScratchThenResumes(t *testing.T) {
 		t.Errorf("reviewer got request %q", stdin)
 	}
 
-	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatalf("second ask: %v", err)
 	}
 	args, cwd = e.call(t, "claude", 1)
@@ -193,7 +201,7 @@ func TestClaudeReviewerStartsInScratchThenResumes(t *testing.T) {
 func TestCodexReviewerStartsInScratchThenResumes(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "claude:s1")
-	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatalf("first ask: %v", err)
 	}
 	args, cwd := e.call(t, "codex", 0)
@@ -210,7 +218,7 @@ func TestCodexReviewerStartsInScratchThenResumes(t *testing.T) {
 		t.Errorf("answer = %q", got)
 	}
 
-	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatalf("second ask: %v", err)
 	}
 	args, cwd = e.call(t, "codex", 1)
@@ -229,22 +237,22 @@ func TestAskRefusesInvalidInput(t *testing.T) {
 	}
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "claude:s1")
-	if err := Ask(e.cfg, caller, "gemini", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "not claude or codex") {
+	if err := Ask(e.cfg, caller, "gemini", "", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "not claude or codex") {
 		t.Errorf("unknown reviewer: %v", err)
 	}
-	if err := Ask(e.cfg, caller, "codex", filepath.Join(e.work, "missing.md"), e.answer()); err == nil || !strings.Contains(err.Error(), "no request file") {
+	if err := Ask(e.cfg, caller, "codex", "", filepath.Join(e.work, "missing.md"), e.answer()); err == nil || !strings.Contains(err.Error(), "no request file") {
 		t.Errorf("missing request: %v", err)
 	}
-	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "already has a codex reviewer") {
+	if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "already has a codex reviewer") {
 		t.Errorf("second reviewer type: %v", err)
 	}
 	if err := writeLine(filepath.Join(e.cfg.callerDir(caller), retirePendingFile), ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "retirement is pending") {
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "retirement is pending") {
 		t.Errorf("ask while retirement pending: %v", err)
 	}
 }
@@ -252,7 +260,7 @@ func TestAskRefusesInvalidInput(t *testing.T) {
 func TestStateFoldersAreOwnerOnly(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "claude:s1")
-	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range []string{e.cfg.StateRoot, e.cfg.callerDir(caller)} {
@@ -270,7 +278,7 @@ func TestFailedCodexAskKeepsSessionForEnd(t *testing.T) {
 	e := newFakeEnv(t)
 	t.Setenv("FAKE_MODE", "fail")
 	caller := mustCaller(t, "claude:s1")
-	err := Ask(e.cfg, caller, "codex", e.request, e.answer())
+	err := Ask(e.cfg, caller, "codex", "", e.request, e.answer())
 	if err == nil || !strings.Contains(err.Error(), "status 3") {
 		t.Fatalf("failed ask: %v", err)
 	}
@@ -307,7 +315,7 @@ func TestClaudeAskTimesOutAndKeepsSession(t *testing.T) {
 	t.Setenv("FAKE_MODE", "sleep")
 	e.cfg.Limit = 200 * time.Millisecond
 	caller := mustCaller(t, "codex:c1")
-	err := Ask(e.cfg, caller, "claude", e.request, e.answer())
+	err := Ask(e.cfg, caller, "claude", "", e.request, e.answer())
 	if err == nil || !strings.Contains(err.Error(), "exceeded its") {
 		t.Fatalf("timed-out ask: %v", err)
 	}
@@ -323,7 +331,7 @@ func TestClaudeAskTimesOutAndKeepsSession(t *testing.T) {
 func TestEndArchivesCodexAndRemovesFolder(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "claude:s1")
-	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
@@ -348,7 +356,7 @@ func TestEndArchivesCodexAndRemovesFolder(t *testing.T) {
 func TestEndLeavesClaudeSessionUnarchived(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "codex:c1")
-	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	if err := End(e.cfg, caller); err != nil {
@@ -365,7 +373,7 @@ func TestEndLeavesClaudeSessionUnarchived(t *testing.T) {
 func TestEndKeepsFolderMarkedWhenArchiveFails(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "claude:s1")
-	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("FAKE_ARCHIVE", "fail")
@@ -472,17 +480,17 @@ func TestEachAskAppendsOneExchangeRecord(t *testing.T) {
 	e := newFakeEnv(t)
 	sameCaller := mustCaller(t, "claude:s1")
 	otherCaller := mustCaller(t, "codex:c1")
-	if err := Ask(e.cfg, sameCaller, "claude", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, sameCaller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Ask(e.cfg, otherCaller, "claude", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, otherCaller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Ask(e.cfg, sameCaller, "claude", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, sameCaller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	codexCaller := mustCaller(t, "claude:s2")
-	if err := Ask(e.cfg, codexCaller, "codex", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, codexCaller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	recs := readExchanges(t, e.cfg.StateRoot)
@@ -582,13 +590,13 @@ func (e *fakeEnv) calls(agent string) int {
 
 func TestDefaultReviewerIsTheOtherAgentType(t *testing.T) {
 	e := newFakeEnv(t)
-	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	if e.calls("codex") != 1 || e.calls("claude") != 0 {
 		t.Errorf("a Claude caller's default ask reached codex %d and claude %d times", e.calls("codex"), e.calls("claude"))
 	}
-	if err := Ask(e.cfg, mustCaller(t, "codex:c1"), "", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, mustCaller(t, "codex:c1"), "", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	if e.calls("claude") != 1 {
@@ -606,7 +614,7 @@ func TestDefaultFallsBackWhenOtherCLIIsMissing(t *testing.T) {
 	e.removeCLI(t, "codex")
 	var errOut strings.Builder
 	e.cfg.Stderr = &errOut
-	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	if e.calls("claude") != 1 {
@@ -627,7 +635,7 @@ func TestDefaultFallsBackWhenOtherFailsItsFirstAsk(t *testing.T) {
 	var errOut strings.Builder
 	e.cfg.Stderr = &errOut
 	caller := mustCaller(t, "claude:s1")
-	if err := Ask(e.cfg, caller, "", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
@@ -651,7 +659,7 @@ func TestDefaultFallsBackWhenOtherFailsItsFirstAsk(t *testing.T) {
 	// A Codex caller's failed Claude session is dropped, not archived.
 	t.Setenv("FAKE_FAIL_CODEX", "")
 	t.Setenv("FAKE_FAIL_CLAUDE", "1")
-	if err := Ask(e.cfg, mustCaller(t, "codex:c1"), "", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, mustCaller(t, "codex:c1"), "", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
@@ -667,7 +675,7 @@ func TestFallbackStopsWhenRetiringTheFailedSessionFails(t *testing.T) {
 	t.Setenv("FAKE_FAIL_CODEX", "1")
 	t.Setenv("FAKE_ARCHIVE", "fail")
 	caller := mustCaller(t, "claude:s1")
-	err := Ask(e.cfg, caller, "", e.request, e.answer())
+	err := Ask(e.cfg, caller, "", "", e.request, e.answer())
 	if err == nil || !strings.Contains(err.Error(), "status 3") || !strings.Contains(err.Error(), "archive refused") {
 		t.Fatalf("ask = %v, want both the ask and the archive error", err)
 	}
@@ -683,13 +691,13 @@ func TestDefaultKeepsTheExistingSessionType(t *testing.T) {
 	e := newFakeEnv(t)
 	e.removeCLI(t, "codex")
 	caller := mustCaller(t, "claude:s1")
-	if err := Ask(e.cfg, caller, "", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(e.bin, "codex"), []byte(fakeCodex), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := Ask(e.cfg, caller, "", e.request, e.answer()); err != nil {
+	if err := Ask(e.cfg, caller, "", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	args, _ := e.call(t, "claude", 1)
@@ -697,7 +705,7 @@ func TestDefaultKeepsTheExistingSessionType(t *testing.T) {
 		t.Errorf("second default ask did not resume the Claude session: codex calls %d, args %q", e.calls("codex"), args)
 	}
 	t.Setenv("FAKE_FAIL_CLAUDE", "1")
-	if err := Ask(e.cfg, caller, "", e.request, e.answer()); err == nil {
+	if err := Ask(e.cfg, caller, "", "", e.request, e.answer()); err == nil {
 		t.Error("a failed resume reported success")
 	}
 	if e.calls("codex") != 0 {
@@ -712,7 +720,7 @@ func TestDefaultKeepsTheExistingSessionType(t *testing.T) {
 func TestExplicitReviewerNeverFallsBack(t *testing.T) {
 	e := newFakeEnv(t)
 	t.Setenv("FAKE_FAIL_CODEX", "1")
-	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "codex", e.request, e.answer()); err == nil {
+	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()); err == nil {
 		t.Fatal("failed explicit ask reported success")
 	}
 	if e.calls("claude") != 0 {
@@ -723,8 +731,250 @@ func TestExplicitReviewerNeverFallsBack(t *testing.T) {
 	}
 	e.removeCLI(t, "codex")
 	e.removeCLI(t, "claude")
-	err := Ask(e.cfg, mustCaller(t, "codex:c1"), "", e.request, e.answer())
+	err := Ask(e.cfg, mustCaller(t, "codex:c1"), "", "", e.request, e.answer())
 	if err == nil || !strings.Contains(err.Error(), "neither claude nor codex is on PATH") {
 		t.Errorf("ask with neither CLI = %v", err)
+	}
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestAskModelIsPassedStoredAndKept(t *testing.T) {
+	e := newFakeEnv(t)
+	codexCaller := mustCaller(t, "codex:c1")
+	if err := Ask(e.cfg, codexCaller, "claude", "sonnet", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := e.call(t, "claude", 0)
+	if !containsRun(args, "--model", "sonnet") {
+		t.Errorf("new Claude session args %q lack --model sonnet", args)
+	}
+	for _, reviewer := range []string{"claude", ""} {
+		if err := Ask(e.cfg, codexCaller, reviewer, "", e.request, e.answer()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n := 1; n <= 2; n++ {
+		args, _ := e.call(t, "claude", n)
+		if !containsRun(args, "--model", "sonnet") || !slices.Contains(args, "--resume") {
+			t.Errorf("resumed Claude call %d args %q do not keep --model sonnet", n, args)
+		}
+	}
+	err := Ask(e.cfg, codexCaller, "claude", "opus", e.request, e.answer())
+	if err == nil || !strings.Contains(err.Error(), "runs sonnet, not opus") || !strings.Contains(err.Error(), "parle end") {
+		t.Errorf("conflicting model: %v", err)
+	}
+	if e.calls("claude") != 3 {
+		t.Errorf("a refused model still reached claude")
+	}
+
+	claudeCaller := mustCaller(t, "claude:s1")
+	if err := Ask(e.cfg, claudeCaller, "codex", "gpt-x", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, claudeCaller, "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := e.call(t, "codex", 0)
+	resumed, _ := e.call(t, "codex", 1)
+	if !containsRun(first, "-m", "gpt-x") || !containsRun(resumed, "-m", "gpt-x", "thread-1", "-") {
+		t.Errorf("Codex model not passed and kept: %q then %q", first, resumed)
+	}
+	if err := Ask(e.cfg, mustCaller(t, "claude:s2"), "", "gpt-x", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "needs a named REVIEWER") {
+		t.Errorf("model without REVIEWER: %v", err)
+	}
+
+	recs := readExchanges(t, e.cfg.StateRoot)
+	if len(recs) != 5 {
+		t.Fatalf("got %d records, want 5", len(recs))
+	}
+	for i, r := range recs[:3] {
+		if r.RequestedModel != "sonnet" || r.Model != "claude-test-model" {
+			t.Errorf("Claude record %d requested %q reported %q", i, r.RequestedModel, r.Model)
+		}
+	}
+	for i, r := range recs[3:] {
+		if r.RequestedModel != "gpt-x" || r.Model != "" {
+			t.Errorf("Codex record %d requested %q reported %q; the reported model must stay empty", i, r.RequestedModel, r.Model)
+		}
+	}
+}
+
+func TestRecordsCarryTheRequestHash(t *testing.T) {
+	e := newFakeEnv(t)
+	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(e.request)
+	recs := readExchanges(t, e.cfg.StateRoot)
+	if len(recs) != 1 || recs[0].RequestSHA256 != sha256Hex(data) || recs[0].RequestedModel != "" || recs[0].ComparisonID != "" {
+		t.Errorf("record = %+v, want the request hash %s", recs, sha256Hex(data))
+	}
+}
+
+// snapshot reads every file under dir, so a test can check it is untouched.
+func snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestCompareAsksOwnThenOtherInFreshSessions(t *testing.T) {
+	for _, own := range []string{"claude", "codex"} {
+		t.Run(own+" caller", func(t *testing.T) {
+			e := newFakeEnv(t)
+			other := otherType(own)
+			caller := mustCaller(t, own+":s1")
+			if err := Ask(e.cfg, caller, other, "", e.request, e.answer()); err != nil {
+				t.Fatal(err)
+			}
+			before := snapshot(t, e.cfg.callerDir(caller))
+			outDir := filepath.Join(e.work, "cmp")
+			cmp, err := Compare(context.Background(), e.cfg, caller, "own-m", "other-m", e.request, outDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			order := strings.Fields(readTrim(filepath.Join(e.log, "order")))
+			if !slices.Equal(order, []string{other, own, other}) {
+				t.Errorf("call order = %q, want the ask, then %s, then %s", order, own, other)
+			}
+			ownArgs, ownCwd := e.call(t, own, 0)
+			otherArgs, otherCwd := e.call(t, other, 1)
+			modelFlag := map[string]string{"claude": "--model", "codex": "-m"}
+			if !containsRun(ownArgs, modelFlag[own], "own-m") || !containsRun(otherArgs, modelFlag[other], "other-m") {
+				t.Errorf("models not passed: own %q, other %q", ownArgs, otherArgs)
+			}
+			for side, cwd := range map[string]string{"own": ownCwd, "other": otherCwd} {
+				if !strings.HasSuffix(cwd, "-compare-"+cmp.ID+"-"+side+"/scratch") {
+					t.Errorf("%s reviewer ran in %s, not a fresh comparison folder", side, cwd)
+				}
+			}
+			if got := readTrim(cmp.OwnPath); got != own+" answer" {
+				t.Errorf("own.md = %q", got)
+			}
+			if got := readTrim(cmp.OtherPath); got != other+" answer" {
+				t.Errorf("other.md = %q", got)
+			}
+			recs := readExchanges(t, e.cfg.StateRoot)
+			if len(recs) != 3 {
+				t.Fatalf("got %d records, want 3", len(recs))
+			}
+			for i, want := range []struct{ reviewer, kind, model string }{{own, "same", "own-m"}, {other, "different", "other-m"}} {
+				r := recs[i+1]
+				if r.ComparisonID != cmp.ID || r.Choice != "compare" || r.Reviewer != want.reviewer || r.Kind != want.kind ||
+					r.RequestedModel != want.model || r.Fallback {
+					t.Errorf("comparison record %d = %+v", i, r)
+				}
+			}
+			if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
+				t.Errorf("archived = %q, want the comparison's Codex session", got)
+			}
+			entries, _ := os.ReadDir(e.cfg.StateRoot)
+			for _, entry := range entries {
+				if strings.Contains(entry.Name(), "-compare-") {
+					t.Errorf("comparison folder %s was not removed", entry.Name())
+				}
+			}
+			if after := snapshot(t, e.cfg.callerDir(caller)); !maps.Equal(before, after) {
+				t.Error("the caller's ask session changed during the comparison")
+			}
+		})
+	}
+}
+
+func TestCompareSendsTheOriginalRequestBytesToBoth(t *testing.T) {
+	e := newFakeEnv(t)
+	original, _ := os.ReadFile(e.request)
+	t.Setenv("FAKE_MUTATE", e.request)
+	if _, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.work, "cmp")); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.ReadFile(e.request); string(now) == string(original) {
+		t.Fatal("the fake reviewer did not rewrite the request file")
+	}
+	for _, f := range []string{"claude-0.stdin", "codex-0.stdin"} {
+		if got, _ := os.ReadFile(filepath.Join(e.log, f)); string(got) != string(original) {
+			t.Errorf("%s = %q, want the original request", f, got)
+		}
+	}
+	for i, r := range readExchanges(t, e.cfg.StateRoot) {
+		if r.RequestSHA256 != sha256Hex(original) {
+			t.Errorf("record %d hash %s, want the original's", i, r.RequestSHA256)
+		}
+	}
+}
+
+func TestCompareRunsTheSecondReviewWhenTheFirstFails(t *testing.T) {
+	e := newFakeEnv(t)
+	t.Setenv("FAKE_FAIL_CLAUDE", "1")
+	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.work, "cmp"))
+	if err == nil || !strings.Contains(err.Error(), "own review (claude)") {
+		t.Fatalf("compare = %v, want the own review's failure", err)
+	}
+	if got := readTrim(cmp.OtherPath); got != "codex answer" {
+		t.Errorf("other.md = %q, want the second review's answer", got)
+	}
+	if _, err := os.Stat(cmp.OwnPath); !os.IsNotExist(err) {
+		t.Errorf("own.md exists after a failed review: %v", err)
+	}
+	recs := readExchanges(t, e.cfg.StateRoot)
+	if len(recs) != 2 || recs[0].ExitCode != 3 || recs[1].ExitCode != 0 {
+		t.Errorf("records = %+v", recs)
+	}
+	entries, _ := os.ReadDir(e.cfg.StateRoot)
+	if len(entries) != 1 {
+		t.Errorf("state root holds %d entries, want only the exchange record", len(entries))
+	}
+}
+
+func TestCompareKeepsAFailedRetirementMarked(t *testing.T) {
+	e := newFakeEnv(t)
+	t.Setenv("FAKE_ARCHIVE", "fail")
+	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.work, "cmp"))
+	if err == nil || !strings.Contains(err.Error(), "archive refused") {
+		t.Fatalf("compare = %v, want the retirement failure", err)
+	}
+	if readTrim(cmp.OwnPath) != "claude answer" || readTrim(cmp.OtherPath) != "codex answer" {
+		t.Error("answers missing after a failed retirement")
+	}
+	marked := filepath.Join(e.cfg.StateRoot, "claude-s1-compare-"+cmp.ID+"-other", retirePendingFile)
+	if _, err := os.Stat(marked); err != nil {
+		t.Errorf("Codex comparison folder not marked for sweep: %v", err)
+	}
+}
+
+func TestCompareRefusesBeforeAnyReview(t *testing.T) {
+	e := newFakeEnv(t)
+	outDir := filepath.Join(e.work, "cmp")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "other.md"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	caller := mustCaller(t, "claude:s1")
+	if _, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, outDir); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("compare into a used OUTDIR: %v", err)
+	}
+	e.removeCLI(t, "codex")
+	if _, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, filepath.Join(e.work, "new")); err == nil || !strings.Contains(err.Error(), "codex is not on PATH") {
+		t.Errorf("compare without codex: %v", err)
+	}
+	if e.calls("claude")+e.calls("codex") != 0 {
+		t.Error("a refused comparison reached a reviewer")
 	}
 }

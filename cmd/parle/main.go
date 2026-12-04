@@ -3,17 +3,21 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/queone/parle/internal/consult"
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.2.0"
+const programVersion = "0.3.0"
 
 const programName = "parle"
 
@@ -25,7 +29,8 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask CALLER [REVIEWER] REQUEST ANSWER", Meaning: "Send the REQUEST file to CALLER's reviewer and write its answer to ANSWER; writes ANSWER and parle state"},
+			{Form: "ask [-m MODEL] CALLER [REVIEWER] REQUEST ANSWER", Meaning: "Send the REQUEST file to CALLER's reviewer and write its answer to ANSWER; writes ANSWER and parle state"},
+			{Form: "compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
 			{Form: "end CALLER", Meaning: "Retire CALLER's reviewer session; writes parle state"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default; writes parle state"},
 			{Form: "help", Meaning: "Print this help; changes no files"},
@@ -34,7 +39,13 @@ func helpPage() usage.Page {
 		CommandsNote: "CALLER is claude:<session-id> or codex:<session-id>. REVIEWER is claude or codex.\n" +
 			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
 			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
+			"compare never falls back, retires both sessions, and can take twice PARLE_LIMIT plus cleanup.\n" +
 			"The reviewer starts in an empty scratch folder, reads the current directory, and writes nothing.",
+		Options: []usage.Row{
+			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
+			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
+			{Form: "-t, --other-model MODEL", Meaning: "compare: the model of the reviewer of the other agent type"},
+		},
 		Extra: &usage.Section{
 			Title: "Environment",
 			Rows: []usage.Row{
@@ -44,7 +55,8 @@ func helpPage() usage.Page {
 		},
 		Examples: []string{
 			"parle ask claude:$CLAUDE_SESSION_ID request.md answer.md",
-			"parle ask claude:$CLAUDE_SESSION_ID claude request.md answer.md",
+			"parle ask -m sonnet claude:$CLAUDE_SESSION_ID claude request.md answer.md",
+			"parle compare -o opus -t gpt-5.5 claude:$CLAUDE_SESSION_ID request.md review-1",
 			"parle end claude:$CLAUDE_SESSION_ID",
 		},
 	}
@@ -69,7 +81,7 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	case "-v", "--version", "version":
 		fmt.Fprintln(stdout, usage.VersionLine(programName, programVersion))
 		return 0
-	case "ask", "end", "sweep":
+	case "ask", "compare", "end", "sweep":
 	default:
 		fmt.Fprintf(stderr, "parle: unknown command %q; run parle --help for usage\n", args[0])
 		return 2
@@ -82,23 +94,53 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	}
 	switch args[0] {
 	case "ask":
-		if len(args) != 4 && len(args) != 5 {
-			fmt.Fprintln(stderr, "parle: use parle ask CALLER [REVIEWER] REQUEST ANSWER")
+		const use = "use parle ask [-m MODEL] CALLER [REVIEWER] REQUEST ANSWER"
+		opts, rest, err := parseOptions(args[1:], map[string]string{"-m": "model", "--model": "model"})
+		if err != nil {
+			fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
 			return 2
 		}
-		caller, err := consult.ParseCaller(args[1])
+		if len(rest) != 3 && len(rest) != 4 {
+			fmt.Fprintln(stderr, "parle: "+use)
+			return 2
+		}
+		caller, err := consult.ParseCaller(rest[0])
 		if err != nil {
 			return fail(stderr, "ask", err)
 		}
-		reviewer, files := "", args[2:]
-		if len(args) == 5 {
-			reviewer, files = args[2], args[3:]
+		reviewer, files := "", rest[1:]
+		if len(rest) == 4 {
+			reviewer, files = rest[1], rest[2:]
 			if reviewer == "" {
 				fmt.Fprintln(stderr, "parle: REVIEWER is empty; name claude or codex, or leave it out")
 				return 2
 			}
 		}
-		return fail(stderr, "ask", consult.Ask(cfg, caller, reviewer, files[0], files[1]))
+		return fail(stderr, "ask", consult.Ask(cfg, caller, reviewer, opts["model"], files[0], files[1]))
+	case "compare":
+		const use = "use parle compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR"
+		opts, rest, err := parseOptions(args[1:], map[string]string{
+			"-o": "own", "--own-model": "own", "-t": "other", "--other-model": "other",
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
+			return 2
+		}
+		if len(rest) != 3 {
+			fmt.Fprintln(stderr, "parle: "+use)
+			return 2
+		}
+		caller, err := consult.ParseCaller(rest[0])
+		if err != nil {
+			return fail(stderr, "compare", err)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		cmp, err := consult.Compare(ctx, cfg, caller, opts["own"], opts["other"], rest[1], rest[2])
+		if cmp.ID != "" {
+			fmt.Fprintf(stdout, "comparison %s\nown: %s\nother: %s\n", cmp.ID, cmp.OwnPath, cmp.OtherPath)
+		}
+		return fail(stderr, "compare", err)
 	case "end":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "parle: use parle end CALLER")
@@ -125,6 +167,36 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 		}
 		return fail(stderr, "sweep", consult.Sweep(cfg, hours))
 	}
+}
+
+// parseOptions takes the options before a command's positional arguments.
+// forms maps each accepted spelling to its key; every option takes a value,
+// given as the next argument or after "=".
+func parseOptions(args []string, forms map[string]string) (map[string]string, []string, error) {
+	opts := map[string]string{}
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if args[0] == "--" {
+			return opts, args[1:], nil
+		}
+		name, value, inline := strings.Cut(args[0], "=")
+		key, ok := forms[name]
+		if !ok {
+			return nil, nil, fmt.Errorf("unknown option %s", name)
+		}
+		if inline {
+			args = args[1:]
+		} else {
+			if len(args) < 2 {
+				return nil, nil, fmt.Errorf("option %s needs a value", name)
+			}
+			value, args = args[1], args[2:]
+		}
+		if value == "" {
+			return nil, nil, fmt.Errorf("option %s needs a non-empty value", name)
+		}
+		opts[key] = value
+	}
+	return opts, args, nil
 }
 
 func fail(stderr io.Writer, op string, err error) int {

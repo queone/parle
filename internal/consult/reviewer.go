@@ -21,6 +21,10 @@ import (
 // timeout(1) reports it.
 const timeoutExitCode = 124
 
+// cancelExitCode is recorded when the caller cancels a reviewer call, as a
+// shell reports an interrupt.
+const cancelExitCode = 130
+
 // archiveLimit bounds one `codex archive` call during retirement.
 const archiveLimit = 10 * time.Second
 
@@ -39,7 +43,9 @@ var claudeReading = []string{
 const codexReadOnly = `sandbox_mode="read-only"`
 
 type reviewerCall struct {
+	ctx     context.Context
 	cfg     Config
+	model   string
 	dir     string
 	scratch string
 	id      string
@@ -59,7 +65,7 @@ type result struct {
 // run starts name with args in the scratch folder, feeds it the request, and
 // writes its stdout to out and its stderr to the caller's log.
 func (c reviewerCall) run(name string, args []string, out io.Writer) (int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), c.cfg.limit())
+	ctx, cancel := context.WithTimeout(c.ctx, c.cfg.limit())
 	defer cancel()
 	logf, err := os.OpenFile(filepath.Join(c.dir, logFile), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -74,6 +80,9 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (int, error
 	// A child the reviewer left behind may hold stdout open after a timeout.
 	cmd.WaitDelay = 2 * time.Second
 	err = cmd.Run()
+	if c.ctx.Err() != nil {
+		return cancelExitCode, fmt.Errorf("%s was cancelled; see %s", name, filepath.Join(c.dir, logFile))
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return timeoutExitCode, fmt.Errorf("%s exceeded its %s limit; see %s; raise PARLE_LIMIT or ask again to resume", name, c.cfg.limit(), filepath.Join(c.dir, logFile))
 	}
@@ -99,6 +108,9 @@ func (c reviewerCall) claude() result {
 	res := result{id: c.id}
 	args := append([]string{"-p"}, claudeReading...)
 	args = append(args, "--add-dir", c.cfg.Dir)
+	if c.model != "" {
+		args = append(args, "--model", c.model)
+	}
 	if c.id != "" {
 		args = append(args, "--resume", c.id)
 	} else {
@@ -183,10 +195,17 @@ func (c reviewerCall) codex() result {
 	res := result{id: c.id}
 	var args []string
 	if c.id != "" {
-		args = []string{"exec", "resume", "-c", codexReadOnly, "--skip-git-repo-check", "--json", "-o", c.answer, c.id, "-"}
+		args = []string{"exec", "resume", "-c", codexReadOnly, "--skip-git-repo-check", "--json", "-o", c.answer}
 	} else {
-		args = []string{"exec", "-s", "read-only", "--skip-git-repo-check", "--json", "-C", c.scratch, "-o", c.answer, "-"}
+		args = []string{"exec", "-s", "read-only", "--skip-git-repo-check", "--json", "-C", c.scratch, "-o", c.answer}
 	}
+	if c.model != "" {
+		args = append(args, "-m", c.model)
+	}
+	if c.id != "" {
+		args = append(args, c.id)
+	}
+	args = append(args, "-")
 	events, err := os.OpenFile(filepath.Join(c.dir, eventsFile), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		res.err = fmt.Errorf("open Codex event log: %w", err)
@@ -285,6 +304,13 @@ type exchange struct {
 	Choice string `json:"choice"`
 	// Fallback is true for an ask that fell back to the caller's own type.
 	Fallback bool `json:"fallback,omitempty"`
+	// RequestSHA256 identifies the exact request bytes the reviewer received.
+	RequestSHA256 string `json:"request_sha256"`
+	// RequestedModel is the model the caller named, empty when none; Model
+	// stays the model the CLI reports.
+	RequestedModel string `json:"requested_model"`
+	// ComparisonID groups the two exchanges of one parle compare run.
+	ComparisonID string `json:"comparison_id,omitempty"`
 }
 
 func appendExchange(root string, rec exchange) error {

@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.3.0 | AC6 parle compare pairs own-type and other-type reviews, with reviewer models |
 | 0.2.0 | AC5 parle picks a reviewer of the other agent type, falling back to its own |
 | 0.1.0 | AC2+AC3+AC4 parle sends read-only reviews to a Claude or Codex reviewer |
 | 0.0.1 | AC1 Adopt Govna canon v0.117.0 and record parle's design and plan |

@@ -27,6 +27,24 @@ parle ask CALLER [REVIEWER] REQUEST ANSWER
 - It falls back to a fresh session of the caller's own type when the other CLI is not on `PATH`, or when its first
   ask fails; it retires the failed session first, and says so on stderr.
 - A named REVIEWER never falls back.
+- `-m, --model MODEL` names the reviewer's model and needs a named REVIEWER, since a model name belongs to one agent
+  type; a resumed session keeps the model it started with, and a different model needs `parle end` first.
+
+To compare an author's own review with an independent one:
+
+```bash
+parle compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR
+```
+
+- parle reads the request once and sends the same bytes to a fresh reviewer of the caller's own agent type, then to
+  a fresh reviewer of the other type, and writes `OUTDIR/own.md` and `OUTDIR/other.md`.
+- `-o, --own-model` and `-t, --other-model` name each reviewer's model. "Own" means the caller's agent type; it
+  matches the caller's model only when `-o` names that model.
+- Each comparison session is new and separate from the caller's `ask` session, and parle retires both at the end.
+- It never falls back to another agent type, runs the second review even when the first fails, and exits non-zero
+  when either review or either retirement fails.
+- An interrupt or termination signal stops further reviews and still retires each started session.
+- One comparison can take up to twice `PARLE_LIMIT`, plus cleanup time.
 - parle writes the reviewer's answer to the ANSWER file.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
 - `parle end CALLER` retires the caller's reviewer session.
@@ -46,8 +64,10 @@ A repository or user that wants `end` and `sweep` to run on their own wires them
 - Each call has a five-minute limit; set `PARLE_LIMIT` in seconds to change it.
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
   owner.
-- Each ask appends one line to `exchanges.jsonl` there: reviewer kind, model, tokens, time, and whether parle
-  chose the reviewer or fell back.
+- Each ask appends one line to `exchanges.jsonl` there: reviewer kind, tokens, time, whether parle chose the
+  reviewer or fell back, the request's `request_sha256`, and a `compare` run's `comparison_id`.
+- `requested_model` is the model the caller named, empty when none; `model` is the model the CLI reports, empty
+  when it reports none, as Codex does.
 
 ## Why
 
