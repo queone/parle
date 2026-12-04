@@ -2,6 +2,31 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.1.0
+
+Added:
+- `parle ask` sends one review request file to a separate Claude or Codex reviewer and writes its answer to a file.
+- A caller's first ask starts its reviewer session; each later ask resumes it.
+- `parle end` retires one caller's reviewer session; `parle sweep` retires the sessions that ended callers left.
+- Each reviewer starts in an empty scratch folder, with read access to the caller's directory.
+- A Claude reviewer runs in plan mode with only Read, Grep, and Glob, and no MCP server.
+- A Codex reviewer runs in its read-only sandbox, which parle restates on every resumed call.
+- `exchanges.jsonl` records the reviewer kind, model, tokens, and time of each ask.
+- `arch.md` records a review of 15 overlapping projects against parle's contract.
+
+Deferred:
+- Secret redaction of reviewer-bound text waits for a choice of patterns.
+
+Decisions:
+- parle is owned Go code that ports the private consult script, since no reviewed project met criteria 3, 4, and 5.
+- A caller may consult a fresh session of its own agent type.
+- parle does not pass Claude's `--restricted`, because that flag skips user-level guard hooks.
+- Codex calls pass `--skip-git-repo-check`, because the scratch folder is not a Git repository.
+
+Risks:
+- Only fake CLIs tested a resumed ask; the first real `consult` or a short live test must confirm it.
+- Codex reports no model, so its exchange records leave the model empty.
+
 ## v0.0.1
 
 Added:

@@ -4,7 +4,44 @@ parle lets a coding agent ask a separate reviewer agent for one bounded, read-on
 Any supported agent can consult any supported agent, including a separate session of its own type.
 Claude and Codex come first.
 
-parle is in planning: it has no code or release yet.
+## Install
+
+```bash
+go install github.com/queone/parle/cmd/parle@latest
+```
+
+parle calls the `claude` and `codex` CLIs already signed in on the machine.
+
+## Usage
+
+The working agent writes its review request to a file and calls:
+
+```bash
+parle ask CALLER REVIEWER REQUEST ANSWER
+```
+
+- CALLER is the working agent's own session: `claude:<session-id>` or `codex:<session-id>`.
+- REVIEWER is `claude` or `codex`, the caller's own type included.
+- parle writes the reviewer's answer to the ANSWER file.
+- The caller's first ask starts its reviewer session; each later ask resumes it.
+- `parle end CALLER` retires the caller's reviewer session.
+- `parle sweep [HOURS]` retires the sessions whose caller ended, or that went unused for HOURS, 24 by default.
+- `parle --help` lists every command and setting.
+
+parle writes no harness settings.
+A repository or user that wants `end` and `sweep` to run on their own wires them to its agents' session hooks.
+
+## Reviewer Controls
+
+- The reviewer starts in an empty scratch folder, so the repository's `AGENTS.md` or `CLAUDE.md` is data to review,
+  not its own instructions.
+- It may read the directory that parle runs in, and the request names the files to review by path.
+- A Claude reviewer runs with `--permission-mode plan`, only the Read, Grep, and Glob tools, and no MCP server.
+- A Codex reviewer runs in its `read-only` sandbox, which parle restates on every resumed call.
+- Each call has a five-minute limit; set `PARLE_LIMIT` in seconds to change it.
+- State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
+  owner.
+- Each ask appends one line to `exchanges.jsonl` there: reviewer kind, model, tokens, and time.
 
 ## Why
 

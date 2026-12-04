@@ -10,10 +10,12 @@ the session lifecycle, the read-only controls, one adapter per agent type, and t
 
 Ideas captured for future reference. [`govna/development-cycle.md`](govna/development-cycle.md) `## Notes` holds the rules for these items.
 
-- IE1: Review the third-party projects that overlap with parle, such as agent-link-mcp, AgentMate, and cross-agent_mcp, against the contract layer in `arch.md` before writing any code; adopt or wrap one only when it carries less supply-chain and privacy risk than about 200 lines of owned code, since a review request sends repository content to a second AI provider; a private consult script of about 180 lines of shell already serves one Claude and Codex pair, so port its logic, not its repository-specific session text, state path, or hooks.
-
 - IE2: Support a review-depth comparison: run the same request through a fresh instance of the working agent's own model and through a different model, each started in an empty scratch folder, and record each exchange's reviewer kind, model, tokens, and time, so a governed repository can compare an author's own review with independent ones.
 
 - IE3: Add a remote adapter, possibly over A2A, with no change to the contract layer; settle first how a remote reviewer stays read-only and keeps repository content private, since parle cannot use a local CLI's sandbox for an agent that runs elsewhere.
 
 - IE4: Decide whether macfit distributes parle, or whether parle ships only through its own releases; confirm first that the name `parle` is free on Homebrew, if parle ships there.
+
+- IE5: Redact secrets from all text that parle sends to a reviewer, as Daption-ciray/claude-codex-consult does, since a review request carries repository content to a second AI provider; decide first which secret patterns to mask and how a reviewer learns a value was masked.
+
+- IE6: Verify a resumed ask with the real CLIs: a second `parle ask` from the same caller must resume the Claude session from its scratch folder with `--resume`, and the Codex session with `exec resume` in its read-only sandbox; only fake CLIs tested resume before the first release, so check it on the first real `consult` or in a short live test.

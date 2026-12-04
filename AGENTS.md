@@ -295,7 +295,6 @@ Note: this rule does not prohibit batching independent commands.
 - Draft no retroactive AC for such a companion change.
 - Draft `govna/ac<N>-<slug>.md` before implementation using `govna/ac-template.md`.
 - Size each AC to its change by the rules in `govna/ac-template.md`.
-- Ask the Director to run `govna audit --with-utilities` before Implement of an AC that adds the first command-line utility.
 
 ### Four-Phase Workflow
 

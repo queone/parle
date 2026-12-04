@@ -1,0 +1,560 @@
+package consult
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const fakeClaude = `#!/bin/sh
+n=$(ls "$FAKE_LOG" | grep -c '^claude-.*\.args$')
+f="$FAKE_LOG/claude-$n"
+pwd -P > "$f.cwd"
+printf '%s\n' "$@" > "$f.args"
+cat > "$f.stdin"
+case "$FAKE_MODE" in
+fail) echo boom >&2; exit 3 ;;
+sleep) sleep 5 ;;
+esac
+printf '{"type":"result","is_error":false,"result":"claude answer","usage":{"input_tokens":10,"cache_creation_input_tokens":2,"cache_read_input_tokens":5,"output_tokens":7},"modelUsage":{"claude-test-model":{}}}\n'
+`
+
+const fakeCodex = `#!/bin/sh
+if [ "$1" = archive ]; then
+	echo "$2" >> "$FAKE_LOG/archived"
+	[ "$FAKE_ARCHIVE" = fail ] && { echo "archive refused" >&2; exit 1; }
+	exit 0
+fi
+n=$(ls "$FAKE_LOG" | grep -c '^codex-.*\.args$')
+f="$FAKE_LOG/codex-$n"
+pwd -P > "$f.cwd"
+printf '%s\n' "$@" > "$f.args"
+cat > "$f.stdin"
+out=""; prev=""
+for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
+echo '{"type":"thread.started","thread_id":"thread-1"}'
+case "$FAKE_MODE" in
+fail) echo boom >&2; exit 3 ;;
+sleep) sleep 5 ;;
+esac
+printf 'codex answer' > "$out"
+echo '{"type":"turn.completed","usage":{"input_tokens":20,"cached_input_tokens":4,"output_tokens":9}}'
+`
+
+type fakeEnv struct {
+	cfg     Config
+	log     string
+	work    string
+	request string
+}
+
+// newFakeEnv puts fake claude and codex binaries first on PATH and returns a
+// config whose state lives in a temporary folder.
+func newFakeEnv(t *testing.T) *fakeEnv {
+	t.Helper()
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	log := filepath.Join(root, "log")
+	work := filepath.Join(root, "work")
+	for _, d := range []string{bin, log, work} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range map[string]string{"claude": fakeClaude, "codex": fakeCodex} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("FAKE_LOG", log)
+	t.Setenv("FAKE_MODE", "")
+	t.Setenv("FAKE_ARCHIVE", "")
+	request := filepath.Join(work, "request.md")
+	if err := os.WriteFile(request, []byte("Review arch.md.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return &fakeEnv{
+		cfg: Config{
+			StateRoot: filepath.Join(root, "state"),
+			Limit:     10 * time.Second,
+			Dir:       work,
+			Now:       time.Now,
+		},
+		log:     log,
+		work:    work,
+		request: request,
+	}
+}
+
+func (e *fakeEnv) answer() string { return filepath.Join(e.work, "answer.md") }
+
+func (e *fakeEnv) call(t *testing.T, agent string, n int) (args []string, cwd string) {
+	t.Helper()
+	base := filepath.Join(e.log, agent+"-"+string(rune('0'+n)))
+	data, err := os.ReadFile(base + ".args")
+	if err != nil {
+		t.Fatalf("no %s call %d: %v", agent, n, err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n"), readTrim(base + ".cwd")
+}
+
+func mustCaller(t *testing.T, s string) Caller {
+	t.Helper()
+	c, err := ParseCaller(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func realPath(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func containsRun(args []string, run ...string) bool {
+	for i := 0; i+len(run) <= len(args); i++ {
+		if slices.Equal(args[i:i+len(run)], run) {
+			return true
+		}
+	}
+	return false
+}
+
+func assertScratchCall(t *testing.T, e *fakeEnv, caller Caller, cwd string) {
+	t.Helper()
+	scratch := filepath.Join(e.cfg.callerDir(caller), scratchDir)
+	if cwd != realPath(t, scratch) {
+		t.Errorf("reviewer ran in %s, want the caller's scratch folder %s", cwd, scratch)
+	}
+	entries, err := os.ReadDir(scratch)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("scratch folder is not empty: %v %v", entries, err)
+	}
+}
+
+func TestClaudeReviewerStartsInScratchThenResumes(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:abc-1")
+	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err != nil {
+		t.Fatalf("first ask: %v", err)
+	}
+	args, cwd := e.call(t, "claude", 0)
+	assertScratchCall(t, e, caller, cwd)
+	for _, run := range [][]string{
+		{"-p", "--permission-mode", "plan", "--tools", "Read,Grep,Glob", "--disallowedTools", "mcp__*", "--strict-mcp-config", "--output-format", "json"},
+		{"--add-dir", e.work},
+	} {
+		if !containsRun(args, run...) {
+			t.Errorf("first call args %q lack %q", args, run)
+		}
+	}
+	id := readTrim(filepath.Join(e.cfg.callerDir(caller), idFile))
+	if !containsRun(args, "--session-id", id) || len(id) != 36 {
+		t.Errorf("first call should start session %q: %q", id, args)
+	}
+	if got := readTrim(e.answer()); got != "claude answer" {
+		t.Errorf("answer = %q", got)
+	}
+	if stdin := readTrim(filepath.Join(e.log, "claude-0.stdin")); stdin != "Review arch.md." {
+		t.Errorf("reviewer got request %q", stdin)
+	}
+
+	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err != nil {
+		t.Fatalf("second ask: %v", err)
+	}
+	args, cwd = e.call(t, "claude", 1)
+	assertScratchCall(t, e, caller, cwd)
+	if !containsRun(args, "--resume", id) || slices.Contains(args, "--session-id") {
+		t.Errorf("second call should resume %q: %q", id, args)
+	}
+	if !containsRun(args, "--permission-mode", "plan", "--tools", "Read,Grep,Glob") {
+		t.Errorf("resumed call drops the read-only controls: %q", args)
+	}
+}
+
+func TestCodexReviewerStartsInScratchThenResumes(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+		t.Fatalf("first ask: %v", err)
+	}
+	args, cwd := e.call(t, "codex", 0)
+	assertScratchCall(t, e, caller, cwd)
+	scratch := filepath.Join(e.cfg.callerDir(caller), scratchDir)
+	want := []string{"exec", "-s", "read-only", "--skip-git-repo-check", "--json", "-C", scratch, "-o", e.answer(), "-"}
+	if !slices.Equal(args, want) {
+		t.Errorf("first call args = %q, want %q", args, want)
+	}
+	if got := readTrim(filepath.Join(e.cfg.callerDir(caller), idFile)); got != "thread-1" {
+		t.Errorf("stored id = %q", got)
+	}
+	if got := readTrim(e.answer()); got != "codex answer" {
+		t.Errorf("answer = %q", got)
+	}
+
+	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+		t.Fatalf("second ask: %v", err)
+	}
+	args, cwd = e.call(t, "codex", 1)
+	assertScratchCall(t, e, caller, cwd)
+	want = []string{"exec", "resume", "-c", `sandbox_mode="read-only"`, "--skip-git-repo-check", "--json", "-o", e.answer(), "thread-1", "-"}
+	if !slices.Equal(args, want) {
+		t.Errorf("second call args = %q, want %q", args, want)
+	}
+}
+
+func TestAskRefusesInvalidInput(t *testing.T) {
+	for _, bad := range []string{"", "claude", "gemini:x", "claude:", "claude:a b", "codex:a/b"} {
+		if _, err := ParseCaller(bad); err == nil {
+			t.Errorf("ParseCaller(%q) accepted a malformed caller", bad)
+		}
+	}
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	if err := Ask(e.cfg, caller, "gemini", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "not claude or codex") {
+		t.Errorf("unknown reviewer: %v", err)
+	}
+	if err := Ask(e.cfg, caller, "codex", filepath.Join(e.work, "missing.md"), e.answer()); err == nil || !strings.Contains(err.Error(), "no request file") {
+		t.Errorf("missing request: %v", err)
+	}
+	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "already has a codex reviewer") {
+		t.Errorf("second reviewer type: %v", err)
+	}
+	if err := writeLine(filepath.Join(e.cfg.callerDir(caller), retirePendingFile), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "retirement is pending") {
+		t.Errorf("ask while retirement pending: %v", err)
+	}
+}
+
+func TestStateFoldersAreOwnerOnly(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{e.cfg.StateRoot, e.cfg.callerDir(caller)} {
+		info, err := os.Stat(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Errorf("%s mode = %v, want 0700", d, info.Mode().Perm())
+		}
+	}
+}
+
+func TestFailedCodexAskKeepsSessionForEnd(t *testing.T) {
+	e := newFakeEnv(t)
+	t.Setenv("FAKE_MODE", "fail")
+	caller := mustCaller(t, "claude:s1")
+	err := Ask(e.cfg, caller, "codex", e.request, e.answer())
+	if err == nil || !strings.Contains(err.Error(), "status 3") {
+		t.Fatalf("failed ask: %v", err)
+	}
+	if got := readTrim(filepath.Join(e.cfg.callerDir(caller), idFile)); got != "thread-1" {
+		t.Errorf("failed ask kept id %q, want thread-1", got)
+	}
+	if err := End(e.cfg, caller); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
+		t.Errorf("archived %q", got)
+	}
+}
+
+func TestEndRecoversCodexIDFromEventLog(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	dir := e.cfg.callerDir(caller)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = writeLine(filepath.Join(dir, reviewerFile), "codex")
+	_ = os.WriteFile(filepath.Join(dir, eventsFile), []byte("not json\n{\"type\":\"thread.started\",\"thread_id\":\"thread-9\"}\n"), 0o600)
+	if err := End(e.cfg, caller); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-9" {
+		t.Errorf("archived %q, want thread-9", got)
+	}
+}
+
+func TestClaudeAskTimesOutAndKeepsSession(t *testing.T) {
+	e := newFakeEnv(t)
+	t.Setenv("FAKE_MODE", "sleep")
+	e.cfg.Limit = 200 * time.Millisecond
+	caller := mustCaller(t, "codex:c1")
+	err := Ask(e.cfg, caller, "claude", e.request, e.answer())
+	if err == nil || !strings.Contains(err.Error(), "exceeded its") {
+		t.Fatalf("timed-out ask: %v", err)
+	}
+	if id := readTrim(filepath.Join(e.cfg.callerDir(caller), idFile)); len(id) != 36 {
+		t.Errorf("timed-out ask kept id %q", id)
+	}
+	recs := readExchanges(t, e.cfg.StateRoot)
+	if len(recs) != 1 || recs[0].ExitCode != timeoutExitCode {
+		t.Errorf("records = %+v, want one with exit code %d", recs, timeoutExitCode)
+	}
+}
+
+func TestEndArchivesCodexAndRemovesFolder(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	e.cfg.Stdout = &out
+	if err := End(e.cfg, caller); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
+		t.Errorf("archived %q", got)
+	}
+	if _, err := os.Stat(e.cfg.callerDir(caller)); !os.IsNotExist(err) {
+		t.Errorf("caller folder remains: %v", err)
+	}
+	if !strings.Contains(out.String(), "retired codex session thread-1") {
+		t.Errorf("end printed %q", out.String())
+	}
+	if err := End(e.cfg, caller); err != nil {
+		t.Errorf("end without a session: %v", err)
+	}
+}
+
+func TestEndLeavesClaudeSessionUnarchived(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:c1")
+	if err := Ask(e.cfg, caller, "claude", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if err := End(e.cfg, caller); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.log, "archived")); !os.IsNotExist(err) {
+		t.Errorf("a Claude session was archived through codex")
+	}
+	if _, err := os.Stat(e.cfg.callerDir(caller)); !os.IsNotExist(err) {
+		t.Errorf("caller folder remains: %v", err)
+	}
+}
+
+func TestEndKeepsFolderMarkedWhenArchiveFails(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	if err := Ask(e.cfg, caller, "codex", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_ARCHIVE", "fail")
+	err := End(e.cfg, caller)
+	if err == nil || !strings.Contains(err.Error(), "archive refused") {
+		t.Fatalf("end with failing archive: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.callerDir(caller), retirePendingFile)); err != nil {
+		t.Errorf("folder not marked for retirement: %v", err)
+	}
+	t.Setenv("FAKE_ARCHIVE", "")
+	if err := Sweep(e.cfg, 24); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(e.cfg.callerDir(caller)); !os.IsNotExist(err) {
+		t.Errorf("sweep left the marked folder: %v", err)
+	}
+}
+
+func TestSweepRetiresOnlyStaleFolders(t *testing.T) {
+	e := newFakeEnv(t)
+	now := time.Now()
+	alive := map[int]bool{101: false, 102: true, 103: true}
+	starts := map[int]string{102: "Thu Dec  4 10:00:00 2026", 103: "Thu Dec  4 09:00:00 2026"}
+	e.cfg.Now = func() time.Time { return now }
+	e.cfg.Alive = func(pid int) bool { return alive[pid] }
+	e.cfg.StartTime = func(pid int) string { return starts[pid] }
+	e.cfg.Stderr = &strings.Builder{}
+
+	type folder struct {
+		name, pid, start string
+		age              time.Duration
+		pending, retired bool
+	}
+	folders := []folder{
+		{name: "claude-ended", pid: "101", retired: true},
+		{name: "claude-replaced", pid: "102", start: "Wed Dec  3 08:00:00 2026", retired: true},
+		{name: "claude-running", pid: "103", start: "Thu Dec  4 09:00:00 2026", age: 48 * time.Hour},
+		{name: "claude-idle", age: 25 * time.Hour, retired: true},
+		{name: "claude-recent", age: time.Hour},
+		{name: "claude-pending", pending: true, retired: true},
+	}
+	for _, f := range folders {
+		dir := filepath.Join(e.cfg.StateRoot, f.name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_ = writeLine(filepath.Join(dir, reviewerFile), "claude")
+		if f.pid != "" {
+			_ = writeLine(filepath.Join(dir, pidFile), f.pid)
+		}
+		if f.start != "" {
+			_ = writeLine(filepath.Join(dir, pidStartFile), f.start)
+		}
+		if f.pending {
+			_ = writeLine(filepath.Join(dir, retirePendingFile), "")
+		}
+		then := now.Add(-f.age)
+		_ = os.Chtimes(dir, then, then)
+	}
+	_ = os.WriteFile(filepath.Join(e.cfg.StateRoot, exchangesFile), []byte("{}\n"), 0o600)
+
+	if err := Sweep(e.cfg, 24); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range folders {
+		_, err := os.Stat(filepath.Join(e.cfg.StateRoot, f.name))
+		if gone := os.IsNotExist(err); gone != f.retired {
+			t.Errorf("%s: retired = %v, want %v", f.name, gone, f.retired)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.StateRoot, exchangesFile)); err != nil {
+		t.Errorf("sweep touched the exchange record: %v", err)
+	}
+}
+
+func TestSweepWithoutStateDoesNothing(t *testing.T) {
+	e := newFakeEnv(t)
+	if err := Sweep(e.cfg, 24); err != nil {
+		t.Errorf("sweep with no state folder: %v", err)
+	}
+}
+
+func readExchanges(t *testing.T, root string) []exchange {
+	t.Helper()
+	f, err := os.Open(filepath.Join(root, exchangesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var recs []exchange
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var r exchange
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			t.Fatalf("bad record %q: %v", sc.Text(), err)
+		}
+		recs = append(recs, r)
+	}
+	return recs
+}
+
+func TestEachAskAppendsOneExchangeRecord(t *testing.T) {
+	e := newFakeEnv(t)
+	sameCaller := mustCaller(t, "claude:s1")
+	otherCaller := mustCaller(t, "codex:c1")
+	if err := Ask(e.cfg, sameCaller, "claude", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, otherCaller, "claude", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, sameCaller, "claude", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	codexCaller := mustCaller(t, "claude:s2")
+	if err := Ask(e.cfg, codexCaller, "codex", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	recs := readExchanges(t, e.cfg.StateRoot)
+	if len(recs) != 4 {
+		t.Fatalf("got %d records, want 4", len(recs))
+	}
+	wantKinds := []string{"same", "different", "same", "different"}
+	for i, r := range recs {
+		if r.Kind != wantKinds[i] {
+			t.Errorf("record %d kind = %q, want %q", i, r.Kind, wantKinds[i])
+		}
+		if _, err := time.Parse(time.RFC3339, r.Time); err != nil {
+			t.Errorf("record %d time %q: %v", i, r.Time, err)
+		}
+		if r.ExitCode != 0 || r.DurationMS < 0 {
+			t.Errorf("record %d = %+v", i, r)
+		}
+	}
+	claudeRec := recs[0]
+	if claudeRec.Caller != "claude" || claudeRec.Reviewer != "claude" || claudeRec.Model != "claude-test-model" ||
+		claudeRec.InputTokens != 17 || claudeRec.OutputTokens != 7 {
+		t.Errorf("Claude record = %+v", claudeRec)
+	}
+	codexRec := recs[3]
+	if codexRec.Reviewer != "codex" || codexRec.Model != "" || codexRec.InputTokens != 20 || codexRec.OutputTokens != 9 {
+		t.Errorf("Codex record = %+v", codexRec)
+	}
+}
+
+func TestParseClaudeResultReportsErrors(t *testing.T) {
+	if _, err := parseClaudeResult([]byte("not json")); err == nil {
+		t.Error("accepted output that is not JSON")
+	}
+	res, err := parseClaudeResult([]byte(`{"is_error":true,"result":"quota spent","modelUsage":{"b":{},"a":{}}}`))
+	if err == nil || !strings.Contains(err.Error(), "quota spent") {
+		t.Errorf("error result: %v", err)
+	}
+	if res.model != "a,b" {
+		t.Errorf("model = %q, want sorted a,b", res.model)
+	}
+}
+
+func TestStateRootAndLimitFromEnvironment(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	cases := []struct {
+		vars map[string]string
+		want string
+	}{
+		{map[string]string{"PARLE_STATE": "/s", "XDG_STATE_HOME": "/x"}, "/s"},
+		{map[string]string{"XDG_STATE_HOME": "/x"}, "/x/parle"},
+		{map[string]string{}, "/home/u/.local/state/parle"},
+	}
+	for _, c := range cases {
+		if got := StateRoot(env(c.vars), "/home/u"); got != c.want {
+			t.Errorf("StateRoot(%v) = %q, want %q", c.vars, got, c.want)
+		}
+	}
+	if d, err := LimitFrom(env(map[string]string{})); err != nil || d != DefaultLimit {
+		t.Errorf("default limit = %v, %v", d, err)
+	}
+	if d, err := LimitFrom(env(map[string]string{"PARLE_LIMIT": "30"})); err != nil || d != 30*time.Second {
+		t.Errorf("limit 30 = %v, %v", d, err)
+	}
+	for _, bad := range []string{"0", "-1", "5m"} {
+		if _, err := LimitFrom(env(map[string]string{"PARLE_LIMIT": bad})); err == nil {
+			t.Errorf("PARLE_LIMIT=%q accepted", bad)
+		}
+	}
+}
+
+func TestOwnerPIDPrefersClaudePID(t *testing.T) {
+	t.Setenv("CLAUDE_PID", "4242")
+	if got := OwnerPID(); got != 4242 {
+		t.Errorf("OwnerPID = %d, want 4242", got)
+	}
+	if !Alive(os.Getpid()) {
+		t.Error("the test process is not alive")
+	}
+	if StartTime(os.Getpid()) == "" {
+		t.Error("no start time for the test process")
+	}
+}
