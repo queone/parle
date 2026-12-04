@@ -2,6 +2,12 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.4.0
+
+Changed:
+- Help examples use `CLAUDE_CODE_SESSION_ID` for Claude callers and show `CODEX_THREAD_ID` for Codex callers.
+- `arch.md` records live reviewer checks of Git metadata and when those checks must repeat.
+
 ## v0.3.1
 
 Decisions:

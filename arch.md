@@ -136,6 +136,11 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 - Each agent CLI already runs headless and resumes sessions (checked 2026-12-03: Claude Code 2.1.335 with `-p`,
   `--resume`, `--allowedTools`, `--permission-mode`, and `mcp serve`; Codex CLI 0.173.0 with `exec`, `resume`, and
   `-s` sandbox modes), so parle stays thin.
+- The read-only claim is observed, not only reasoned from flags (checked 2026-12-04: Claude Code 2.1.337, Codex
+  CLI 0.173.0, macOS). In a scratch git repo with a stale working file, a Claude reviewer could not run `git`, and a
+  Codex reviewer ran `git status` and `git log -1`; every file under `.git` kept its size, times, and hash through
+  each ask and `parle end`, while a plain `git status` on a copy rewrote `.git/index`. Repeat this check when parle
+  changes a reviewer's flags or a new major or minor version of either CLI is adopted.
 - The first release needs only local CLI adapters. A remote adapter, possibly over A2A, comes later and changes
   nothing in the contract layer.
 - A review request sends repository content to a second AI provider, so every adopted dependency must carry less

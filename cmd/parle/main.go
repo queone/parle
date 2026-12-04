@@ -17,7 +17,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.3.1"
+const programVersion = "0.4.0"
 
 const programName = "parle"
 
@@ -54,10 +54,11 @@ func helpPage() usage.Page {
 			},
 		},
 		Examples: []string{
-			"parle ask claude:$CLAUDE_SESSION_ID request.md answer.md",
-			"parle ask -m sonnet claude:$CLAUDE_SESSION_ID claude request.md answer.md",
-			"parle compare -o opus -t gpt-5.5 claude:$CLAUDE_SESSION_ID request.md review-1",
-			"parle end claude:$CLAUDE_SESSION_ID",
+			"parle ask claude:$CLAUDE_CODE_SESSION_ID request.md answer.md",
+			"parle ask codex:$CODEX_THREAD_ID request.md answer.md",
+			"parle ask -m sonnet claude:$CLAUDE_CODE_SESSION_ID claude request.md answer.md",
+			"parle compare -o opus -t gpt-5.5 claude:$CLAUDE_CODE_SESSION_ID request.md review-1",
+			"parle end claude:$CLAUDE_CODE_SESSION_ID",
 		},
 	}
 }

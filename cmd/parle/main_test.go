@@ -53,6 +53,18 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 	}
 }
 
+func TestHelpExamplesUseTheAgentsSessionVariables(t *testing.T) {
+	help, _, _ := runParle(t, false, "--help")
+	for _, caller := range []string{"claude:$CLAUDE_CODE_SESSION_ID", "codex:$CODEX_THREAD_ID"} {
+		if !strings.Contains(help, caller) {
+			t.Errorf("help examples do not show %q", caller)
+		}
+	}
+	if strings.Contains(help, "$CLAUDE_SESSION_ID") {
+		t.Error("help examples use $CLAUDE_SESSION_ID, which Claude Code does not set")
+	}
+}
+
 func TestVersionCommandAndFlagsPrintTheSameLine(t *testing.T) {
 	for _, form := range []string{"version", "-v", "--version"} {
 		got, errOut, code := runParle(t, true, form)
