@@ -1,0 +1,30 @@
+# parle
+
+parle lets a coding agent ask a separate reviewer agent for one bounded, read-only review.
+Any supported agent can consult any supported agent, including a separate session of its own type.
+Claude and Codex come first.
+
+parle is in planning: it has no code or release yet.
+
+## Why
+
+An agent that wrote a change tends to pass its own review, because the review is anchored on its own choices.
+A separate reviewer session drops that context, and a different model adds a second set of blind spots.
+A person can relay a review request by hand; parle makes that exchange fast while keeping the reviewer read-only and
+the person in charge of every approval.
+
+## Governance
+
+Govna makes recurring programming ceremonies more effective and efficient by keeping settled intent, authority, scope, and proof reusable across phases and sessions. It automates deterministic mechanics while leaving decision-bearing choices and every gate with the Director.
+
+[`AGENTS.md`](AGENTS.md) states the working rules for human Directors and agent Operators.
+
+## AC Workflow
+
+An acceptance-criteria document defines one bounded change, its scope, and its tests. The short label AC refers both to that document and to the change it tracks.
+
+Use `Draft → Audit → Refine → Implement → Ratify → Package` for an active AC. Draft writes the document. Audit challenges it without edits. Refine resolves findings in the document. Implement makes and verifies the settled change. Ratify performs final acceptance review. Package prepares the accepted change for release. Lowercase phase names and `package`, `pack`, or `prep` carry the same workflow meanings. Ordinary coding phrases such as `build`, `prepare the build`, and `package the binary` do not advance the workflow.
+
+An explicit agent-mediated request to run `govna audit` also authorizes immediate Audit and Refine for one emitted or reused adoption AC. The executable performs only deterministic comparison and emission. The Operator pauses for every blocker, resumes Refine after each blocker is resolved, runs Pre-Implementation Verification, and stops before Implement. A clean result, a check-mode result, or a pre-emission failure enters no AC phase. A correction to the immutable AC requires a new audit emission.
+
+Audit, Refine, Implement, and Ratify target one eligible AC. The pending release batch contains every unpackaged AC whose implementation is present, including work still awaiting Ratify. Before another AC enters Implement, the Operator privately checks that the projected plus-joined references and a brief result summary can fit one 80-byte message; that calculation does not start Package. Package requires every pending member to be Ratified and targets the complete batch. Use `Package AC<N>+AC<M>` to establish a fitting multi-AC batch. Use standalone `Package`, `package`, `pack`, or `prep` after a complete batch is known. Prep rejects an oversized batch, a partial batch, and a smaller batch that would leave implemented work outside the release.
