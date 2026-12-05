@@ -4,6 +4,13 @@ parle lets a coding agent ask a separate reviewer agent for one bounded, read-on
 Any supported agent can consult any supported agent, including a separate session of its own type.
 Claude and Codex come first.
 
+## Why
+
+An agent that wrote a change tends to pass its own review, because the review is anchored on its own choices.
+A separate reviewer session drops that context, and a different model adds a second set of blind spots.
+A person can relay a review request by hand; parle makes that exchange fast while keeping the reviewer read-only and
+the person in charge of every approval.
+
 ## Install
 
 ```bash
@@ -68,13 +75,6 @@ A repository or user that wants `end` and `sweep` to run on their own wires them
   reviewer or fell back, the request's `request_sha256`, and a `compare` run's `comparison_id`.
 - `requested_model` is the model the caller named, empty when none; `model` is the model the CLI reports, empty
   when it reports none, as Codex does.
-
-## Why
-
-An agent that wrote a change tends to pass its own review, because the review is anchored on its own choices.
-A separate reviewer session drops that context, and a different model adds a second set of blind spots.
-A person can relay a review request by hand; parle makes that exchange fast while keeping the reviewer read-only and
-the person in charge of every approval.
 
 ## Governance
 
