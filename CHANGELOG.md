@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.4.1 | AC7 Adopt Govna canon v0.122.0 and open the README with why parle exists |
 | 0.4.0 | parle fixes session examples and records read-only reviewer checks |
 | 0.3.1 | parle ships only through its own releases, installed with go install |
 | 0.3.0 | AC6 parle compare pairs own-type and other-type reviews, with reviewer models |
