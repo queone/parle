@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.5.2 | AC9 Adopt Govna canon v0.123.0, which makes parle the default consult tool |
 | 0.5.1 | parle cleans up the answer file a killed stdin-form ask leaves behind |
 | 0.5.0 | AC8 parle runs a bounded review exchange from ask and end alone |
 | 0.4.1 | AC7 Adopt Govna canon v0.122.0 and open the README with why parle exists |
