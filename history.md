@@ -2,6 +2,15 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.5.1
+
+Changed:
+- A stdin-form ask keeps its answer in the caller's `.answer` file in the state root, guarded by the caller's lock.
+- The next ask, `end`, or `sweep` removes an answer file that a killed ask left behind.
+
+Decisions:
+- One fixed answer file per caller replaces random names, so the caller's lock tells a leftover from an answer in use.
+
 ## v0.5.0
 
 Added:

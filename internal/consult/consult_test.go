@@ -1035,7 +1035,7 @@ func TestAskStreamWritesOnlyTheAnswerAndCleansUp(t *testing.T) {
 	if !strings.Contains(errOut.String(), "failed its first ask") || !strings.Contains(errOut.String(), "retired codex session thread-1") {
 		t.Errorf("stderr = %q, want the fallback note and the retired-session line", errOut.String())
 	}
-	if left, _ := filepath.Glob(filepath.Join(e.cfg.StateRoot, "answer-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(e.cfg.StateRoot, "*"+answerSuffix)); len(left) != 0 {
 		t.Errorf("answer files left behind: %q", left)
 	}
 	if err := AskStream(e.cfg, caller, "", "", []byte(" \n\t"), &out); err == nil || e.calls("claude") != 1 {
@@ -1489,3 +1489,66 @@ func TestUserFacingTextNamesNoFramework(t *testing.T) {
 
 // frameworkWord finds a governance-framework word in user-facing text.
 var frameworkWord = regexp.MustCompile(`(?i)govna|\bconsult|\bdirector\b|project rules`)
+
+func TestAnswerFileLeftByAKilledAskIsCleanedUp(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	leftover := e.cfg.answerFile(caller)
+	write := func() {
+		t.Helper()
+		if err := os.MkdirAll(e.cfg.StateRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(leftover, []byte("old answer"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The next stdin-form ask replaces a leftover and leaves no file.
+	write()
+	var out strings.Builder
+	if err := AskStream(e.cfg, caller, "codex", "", []byte("Review.\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "codex answer" || exists(leftover) {
+		t.Errorf("stdout %q, leftover kept %v", out.String(), exists(leftover))
+	}
+
+	// A failed stdin-form ask never prints a leftover answer.
+	write()
+	out.Reset()
+	t.Setenv("FAKE_FAIL_CODEX", "1")
+	if err := AskStream(e.cfg, caller, "codex", "", []byte("Review.\n"), &out); err == nil || out.String() != "" || exists(leftover) {
+		t.Errorf("failed ask = %v, stdout %q, leftover kept %v", err, out.String(), exists(leftover))
+	}
+	t.Setenv("FAKE_FAIL_CODEX", "")
+
+	// end removes a leftover, even when the caller has no session folder.
+	write()
+	if err := End(e.cfg, caller); err != nil || exists(leftover) {
+		t.Errorf("end = %v, leftover kept %v", err, exists(leftover))
+	}
+
+	// sweep removes a leftover with the stale folder it retires, but not
+	// while the caller's lock is held.
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	write()
+	release, held, err := lockFile(filepath.Join(e.cfg.StateRoot, caller.key()+lockSuffix))
+	if err != nil || held {
+		t.Fatalf("take the lock: held %v, %v", held, err)
+	}
+	if err := Sweep(e.cfg, 0); err != nil || !exists(leftover) {
+		t.Errorf("sweep while locked = %v, leftover kept %v", err, exists(leftover))
+	}
+	release()
+	if err := Sweep(e.cfg, 0); err != nil || exists(leftover) {
+		t.Errorf("sweep = %v, leftover kept %v", err, exists(leftover))
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

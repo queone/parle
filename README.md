@@ -60,6 +60,8 @@ An exchange runs from a caller's first ask until `parle end`:
 - A damaged exchange record refuses the ask until `parle end` clears it.
 - One caller runs one `ask` or `end` at a time: a second call fails at once while the first holds the caller's lock
   file in the state folder, and `sweep` skips that caller.
+- A stdin-form ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout.
+  The next ask, `end`, or `sweep` removes one that a killed ask left behind.
 
 To compare an author's own review with an independent one:
 

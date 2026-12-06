@@ -15,5 +15,3 @@ Ideas captured for future reference. [`govna/development-cycle.md`](govna/develo
 - IE5: Redact secrets from all text that parle sends to a reviewer, as Daption-ciray/claude-codex-consult does, since a review request carries repository content to a second AI provider; decide first which secret patterns to mask and how a reviewer learns a value was masked.
 
 - IE8: Narrow what a reviewer can read to the files the request names: today a Claude reviewer gets `--add-dir` on the caller's whole directory and the Codex read-only sandbox can read the whole disk, so a reviewer could read sensitive files the request never named; a Codex reviewer raised this in the first live `parle compare`; weigh copying the named files into the scratch folder against per-agent read rules, and decide how the request names its files to parle.
-
-- IE9: Clean up `answer-*` files that a killed stdin-form `parle ask` leaves in the state root; `sweep` skips them today because they are files, not caller folders; decide first how cleanup tells an abandoned file from one a running ask still holds, for example by checking the owner's lock.

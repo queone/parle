@@ -50,6 +50,10 @@ const (
 // the caller's folder, so retiring the folder never removes a held lock.
 const lockSuffix = ".lock"
 
+// answerSuffix ends the answer file of a caller's stdin-form ask, which sits
+// in the state root beside the caller's lock.
+const answerSuffix = ".answer"
+
 var callerPattern = regexp.MustCompile(`^(claude|codex):[A-Za-z0-9._-]+$`)
 
 // Caller is the requesting agent's session: its type and session id.
@@ -405,7 +409,7 @@ func Ask(cfg Config, caller Caller, reviewer, model, requestPath, answerPath str
 	if err != nil {
 		return err
 	}
-	return cfg.ask(caller, reviewer, model, request, answerPath)
+	return cfg.ask(caller, reviewer, model, request, answerPath, nil)
 }
 
 // AskStream is Ask with the request given as bytes and the answer written to
@@ -417,37 +421,32 @@ func AskStream(cfg Config, caller Caller, reviewer, model string, request []byte
 	if len(bytes.TrimSpace(request)) == 0 {
 		return errors.New("the request is empty; pipe the request on stdin or pass REQUEST ANSWER")
 	}
-	if err := os.MkdirAll(cfg.StateRoot, 0o700); err != nil {
-		return fmt.Errorf("create state folder %s: %w; check that the state folder is writable", cfg.StateRoot, err)
-	}
-	f, err := os.CreateTemp(cfg.StateRoot, "answer-*")
-	if err != nil {
-		return fmt.Errorf("create answer file: %w", err)
-	}
-	answerPath := f.Name()
-	f.Close()
-	defer os.Remove(answerPath)
-	if err := cfg.ask(caller, reviewer, model, request, answerPath); err != nil {
-		return err
-	}
-	answer, err := os.ReadFile(answerPath)
-	if err != nil {
-		return fmt.Errorf("read the answer: %w", err)
-	}
-	if _, err := out.Write(answer); err != nil {
-		return fmt.Errorf("write the answer: %w", err)
-	}
-	return nil
+	return cfg.ask(caller, reviewer, model, request, "", out)
+}
+
+// answerFile is where a stdin-form ask keeps the caller's answer until it is
+// copied to stdout. The caller's lock guards it, so a file found while
+// holding the lock is one that a killed ask left behind.
+func (cfg Config) answerFile(c Caller) string {
+	return filepath.Join(cfg.StateRoot, c.key()+answerSuffix)
 }
 
 // ask runs one counted ask under the caller's lock and prints the answer
-// guidance after a successful one.
-func (cfg Config) ask(caller Caller, reviewer, model string, raw []byte, answerPath string) error {
+// guidance after a successful one. With out set, the answer goes to the
+// caller's answer file and then to out, and answerPath is unused.
+func (cfg Config) ask(caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer) error {
 	release, err := cfg.lock(caller)
 	if err != nil {
 		return err
 	}
 	defer release()
+	if out != nil {
+		answerPath = cfg.answerFile(caller)
+		if err := os.Remove(answerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove the old answer file %s: %w", answerPath, err)
+		}
+		defer os.Remove(answerPath)
+	}
 	dir := cfg.callerDir(caller)
 	b, err := loadBudget(dir)
 	if err != nil {
@@ -484,6 +483,15 @@ func (cfg Config) ask(caller Caller, reviewer, model string, raw []byte, answerP
 	}
 	cfg.note("parle: answered by %s; call %d of %d, %s left\n", who, counted.Asks, maxAsks, left(deadline.Sub(cfg.now())))
 	cfg.note("%s\n", reminder)
+	if out != nil {
+		answer, err := os.ReadFile(answerPath)
+		if err != nil {
+			return fmt.Errorf("read the answer: %w", err)
+		}
+		if _, err := out.Write(answer); err != nil {
+			return fmt.Errorf("write the answer: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -750,6 +758,8 @@ func End(cfg Config, caller Caller) error {
 		return err
 	}
 	defer release()
+	// Holding the lock, an answer file is one a killed ask left behind.
+	_ = os.Remove(cfg.answerFile(caller))
 	dir := cfg.callerDir(caller)
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -812,6 +822,8 @@ func Sweep(cfg Config, hours int) error {
 			continue
 		}
 		if cfg.stale(dir, hours) {
+			// Holding the lock, an answer file is one a killed ask left behind.
+			_ = os.Remove(filepath.Join(cfg.StateRoot, e.Name()+answerSuffix))
 			if err := cfg.retire(dir); err != nil {
 				failed++
 				cfg.note("parle: %v\n", err)
