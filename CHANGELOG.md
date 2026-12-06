@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.5.0 | AC8 parle runs a bounded review exchange from ask and end alone |
 | 0.4.1 | AC7 Adopt Govna canon v0.122.0 and open the README with why parle exists |
 | 0.4.0 | parle fixes session examples and records read-only reviewer checks |
 | 0.3.1 | parle ships only through its own releases, installed with go install |

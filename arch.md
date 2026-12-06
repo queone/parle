@@ -44,16 +44,20 @@ model, tokens, and time.
 
 ## Data And Control Flow
 
-1. The Director sends `consult` to the working agent, which names the reviewer and writes the request to a file.
-2. The working agent runs `parle ask` with its own session as CALLER. Without a named reviewer, parle keeps the
-   caller's current reviewer, else picks the other agent type, and falls back to a fresh session of the caller's own
-   type when the other CLI is missing or fails its first ask.
-3. parle starts or resumes the reviewer in the caller's empty scratch folder, so the governed repository's
-   `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions, and gives it read access to
-   the working agent's directory.
-4. The reviewer answers; parle writes the answer file and appends the exchange record.
-5. The working agent addresses each point and reports the exchange to the Director.
-6. `parle end` or `parle sweep` retires the reviewer session when the working agent's session ends.
+1. The working agent's own rules decide when a review happens. The agent reads `parle guide`, then pipes the
+   request to `parle ask`, which finds CALLER from the agent's session variable.
+2. parle takes the caller's lock, so one caller runs one `ask` or `end` at a time, and checks the exchange budget:
+   a fixed number of asks before a fixed deadline. A spent budget ends the exchange with exit status 3.
+3. Without a named reviewer, parle keeps the caller's current reviewer, else picks the other agent type, and falls
+   back to a fresh session of the caller's own type when the other CLI is missing or fails its first ask.
+4. parle puts a read-only header before the request and starts or resumes the reviewer in the caller's empty
+   scratch folder, so the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's
+   own instructions, and gives it read access to the working agent's directory. Each call stops at the earlier of
+   `PARLE_LIMIT` and the exchange deadline.
+5. The reviewer answers; parle writes the answer to stdout or the answer file, appends the exchange record, and
+   prints on stderr the reviewer's name, the budget left, and how to handle the answer.
+6. The working agent addresses each point and reports the exchange to its user.
+7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange.
 
 `parle compare` sends one request's bytes to a fresh reviewer of the caller's own agent type and then to one of
 the other type, each in a state folder of its own, records both under one comparison id, and retires both, so a
@@ -125,10 +129,11 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 
 - parle is a separate tool. Govna, parle, and gard each work alone, and every combination, including none, is a
   normal state.
-- Govna's canon owns the consultation protocol, its `### Consultation` section. The protocol works by hand, with the
-  Director relaying the request; parle only makes it faster.
-- A repository opts in by naming parle as its consultation tool in its `## Project Rules`. The Govna canon never
-  names parle.
+- A governance framework owns who may start an exchange and how its answer is used. parle owns the exchange
+  mechanics: caller detection, the request header, the exchange budget, the lock, and the guidance it prints. A
+  framework's rules point to parle for those mechanics instead of restating them.
+- A governance framework may name parle as its default consultation tool. parle's output never names a framework,
+  and calls the person "your user".
 - parle writes no harness settings. Hook or session-lifecycle wiring is opt-in, per repository or per user.
 - parle must not bypass or reconfigure a guard hook such as gard. A headless reviewer cannot answer a permission
   prompt, so a guard ask in a reviewer session becomes a denial, which is safe while the reviewer only reads. Test

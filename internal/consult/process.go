@@ -2,6 +2,7 @@ package consult
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,6 +30,27 @@ func OwnerPID() int {
 		pid = next
 	}
 	return 0
+}
+
+// lockFile takes an exclusive OS lock on path without waiting, creating the
+// file when needed. held reports that another open file already holds it.
+// The OS drops the lock when its process exits.
+func lockFile(path string) (release func(), held bool, _ error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, fmt.Errorf("open lock %s: %w", path, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, true, nil
+		}
+		return nil, false, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}, false, nil
 }
 
 // Alive reports whether pid still runs.

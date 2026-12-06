@@ -2,9 +2,11 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -14,7 +16,7 @@ import (
 func runParle(t *testing.T, color bool, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 	var out, errOut strings.Builder
-	code = run(args, &out, &errOut, color)
+	code = run(args, strings.NewReader(""), &out, &errOut, color)
 	return out.String(), errOut.String(), code
 }
 
@@ -37,7 +39,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-m MODEL] CALLER [REVIEWER] REQUEST ANSWER", "compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR",
+		"ask [-m MODEL] [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR", "end [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
 		if !strings.Contains(want, form) {
@@ -82,7 +84,8 @@ func TestCommandLineRefusesBadUsage(t *testing.T) {
 		{"ask", "claude:s1"},
 		{"ask", "claude:s1", "r"},
 		{"ask", "claude:s1", "", "r", "a"},
-		{"end"},
+		{"ask", "claude:s1", "codex", "r", "a", "x"},
+		{"end", "claude:s1", "x"},
 		{"sweep", "1", "2"},
 		{"sweep", "soon"},
 	}
@@ -284,3 +287,206 @@ func TestOptionsAreParsedBeforeArguments(t *testing.T) {
 		t.Errorf("model without REVIEWER = %d, %q", code, errOut)
 	}
 }
+
+func runParleIn(t *testing.T, stdin io.Reader, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	var out, errOut strings.Builder
+	code = run(args, stdin, &out, &errOut, false)
+	return out.String(), errOut.String(), code
+}
+
+// useEnv applies a command environment to this process, with no session
+// variables unless a test sets them.
+func useEnv(t *testing.T, e cmdEnv) {
+	t.Helper()
+	for _, kv := range e.env {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW", "FAKE_HANG"} {
+		t.Setenv(k, "")
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestCallerComesFromTheSessionVariablesAtTheCommandLine(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	piped := func() io.Reader { return strings.NewReader("Review this.\n") }
+
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	if _, errOut, code := runParleIn(t, piped(), "ask"); code != 0 || !exists(filepath.Join(e.state, "claude-s1")) {
+		t.Errorf("ask from CLAUDE_CODE_SESSION_ID = %d, %q", code, errOut)
+	}
+	if _, errOut, code := runParle(t, false, "end"); code != 0 || exists(filepath.Join(e.state, "claude-s1")) {
+		t.Errorf("end from CLAUDE_CODE_SESSION_ID = %d, %q", code, errOut)
+	}
+	if _, errOut, code := runParle(t, false, "compare", e.request, filepath.Join(e.root, "cmp")); code != 0 {
+		t.Errorf("compare from CLAUDE_CODE_SESSION_ID = %d, %q", code, errOut)
+	}
+	if got := readFile(filepath.Join(e.log, "order")); got != "codex\nclaude\ncodex" {
+		t.Errorf("compare for a claude caller asked %q", got)
+	}
+
+	t.Setenv("CODEX_THREAD_ID", "t1")
+	if _, _, code := runParleIn(t, piped(), "ask"); code != 0 || !exists(filepath.Join(e.state, "claude-s1")) || exists(filepath.Join(e.state, "codex-t1")) {
+		t.Errorf("with both variables set, Claude's did not win: %d", code)
+	}
+	if _, _, code := runParle(t, false, "ask", "codex:x7", "claude", e.request, filepath.Join(e.root, "a.md")); code != 0 || !exists(filepath.Join(e.state, "codex-x7")) {
+		t.Errorf("an explicit CALLER did not win: %d", code)
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	if _, _, code := runParleIn(t, piped(), "ask", "claude"); code != 0 || !exists(filepath.Join(e.state, "codex-t1")) {
+		t.Errorf("ask from CODEX_THREAD_ID = %d", code)
+	}
+
+	t.Setenv("CODEX_THREAD_ID", "a b")
+	if _, errOut, code := runParle(t, false, "end"); code != 1 || !strings.Contains(errOut, "CODEX_THREAD_ID") {
+		t.Errorf("malformed variable = %d, %q", code, errOut)
+	}
+	t.Setenv("CODEX_THREAD_ID", "")
+	for _, args := range [][]string{{"ask"}, {"compare", e.request, filepath.Join(e.root, "cmp2")}, {"end"}} {
+		_, errOut, code := runParleIn(t, piped(), args...)
+		for _, part := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "claude:<session-id>", "codex:<session-id>"} {
+			if code != 1 || !strings.Contains(errOut, part) {
+				t.Errorf("%q with no variables = %d, %q; want %s", args, code, errOut, part)
+			}
+		}
+	}
+}
+
+func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "claude:s1")
+	if code != 0 || out != "codex answer" {
+		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 3, ") || !strings.Contains(errOut, "then run parle end") {
+		t.Errorf("stderr lacks the answer guidance: %q", errOut)
+	}
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	for name, stdin := range map[string]io.Reader{"whitespace": strings.NewReader(" \n\t\n"), "terminal": devNull} {
+		_, errOut, code := runParleIn(t, stdin, "ask", "claude:s2")
+		if code != 2 || !strings.Contains(errOut, "pipe the request on stdin or pass REQUEST ANSWER") {
+			t.Errorf("%s stdin = %d, %q", name, code, errOut)
+		}
+	}
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", ""); code != 2 || !strings.Contains(errOut, "REVIEWER is empty") {
+		t.Errorf("empty REVIEWER with a piped request = %d, %q", code, errOut)
+	}
+	if got := readFile(filepath.Join(e.log, "order")); got != "codex" {
+		t.Errorf("refused asks reached a reviewer: %q", got)
+	}
+}
+
+func TestFourthAskExitsThreeWithTheRefusalLine(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	for i := range 3 {
+		if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 0 {
+			t.Fatalf("ask %d = %d, %q", i+1, code, errOut)
+		}
+	}
+	out, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1")
+	want := "parle ask: exchange limit reached (3 of 3 asks used); this is not a failure; report to your user, then run parle end; " +
+		"parle end clears exchange state but does not authorize another exchange\n"
+	if code != 3 || errOut != want || out != "" {
+		t.Errorf("fourth ask = %d, %q, %q; want 3 and %q", code, out, errOut, want)
+	}
+	if _, _, code := runParle(t, false, "end", "claude:s1"); code != 0 {
+		t.Fatal("end failed")
+	}
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 0 || !strings.Contains(errOut, "call 1 of 3") {
+		t.Errorf("ask after end = %d, %q", code, errOut)
+	}
+	t.Setenv("PARLE_ASKS", "x")
+	if _, errOut, code := runParle(t, false, "sweep"); code != 1 || !strings.Contains(errOut, "PARLE_ASKS") {
+		t.Errorf("bad PARLE_ASKS = %d, %q", code, errOut)
+	}
+	t.Setenv("PARLE_ASKS", "")
+	t.Setenv("PARLE_WINDOW", "0")
+	if _, errOut, code := runParle(t, false, "sweep"); code != 1 || !strings.Contains(errOut, "PARLE_WINDOW") {
+		t.Errorf("bad PARLE_WINDOW = %d, %q", code, errOut)
+	}
+}
+
+func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	cmd := exec.Command(os.Args[0], "ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "answer.md"))
+	cmd.Env = append(e.env, "PARLE_RUN_MAIN=1", "FAKE_HANG=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stop := func() {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !exists(filepath.Join(e.log, "started")) {
+		if time.Now().After(deadline) {
+			stop()
+			t.Fatal("the paused ask never reached its reviewer")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, args := range [][]string{{"ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "b.md")}, {"end", "codex:c1"}} {
+		if _, errOut, code := runParle(t, false, args...); code != 1 || !strings.Contains(errOut, "still running") {
+			t.Errorf("%q during the paused ask = %d, %q", args[0], code, errOut)
+		}
+	}
+	if _, errOut, code := runParle(t, false, "sweep", "0"); code != 0 || !exists(filepath.Join(e.state, "codex-c1")) {
+		t.Errorf("sweep during the paused ask = %d, %q", code, errOut)
+	}
+	stop()
+	if _, errOut, code := runParle(t, false, "ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "c.md")); code != 0 || !strings.Contains(errOut, "call 2 of 3") {
+		t.Errorf("ask after the paused process ended = %d, %q", code, errOut)
+	}
+	if !exists(filepath.Join(e.state, "codex-c1.lock")) {
+		t.Error("the lock file is not in the state root")
+	}
+}
+
+func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("PARLE_STATE", state)
+	guide, errOut, code := runParle(t, false, "guide")
+	if code != 0 || errOut != "" {
+		t.Fatalf("guide = %d, %q", code, errOut)
+	}
+	for _, part := range []string{
+		"Writing a request", "Send only the open questions and the context they need.",
+		"Name each file by its path instead of pasting it.", "List settled decisions and resolved findings as settled.",
+		"Keep unrelated material and your user's personal details out.", "Ask for the answer format you need.",
+		"Handling the answer", "apply it, explain the disagreement, or bring it to your user as a decision",
+		"Ask again only to send revisions or clarify a finding.",
+		"attributes the reviewer's final answer and lists every unresolved finding", "Then run parle end.",
+		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",
+	} {
+		if !strings.Contains(guide, part) {
+			t.Errorf("guide lacks %q", part)
+		}
+	}
+	if entries, _ := os.ReadDir(state); len(entries) != 0 {
+		t.Errorf("guide wrote %v", entries)
+	}
+	help, _, _ := runParle(t, false, "help")
+	for _, text := range []string{help, guide} {
+		if m := frameworkWord.FindString(text); m != "" {
+			t.Errorf("user-facing text says %q", m)
+		}
+	}
+}
+
+// frameworkWord finds a governance-framework word in user-facing text.
+var frameworkWord = regexp.MustCompile(`(?i)govna|\bconsult|\bdirector\b|project rules`)

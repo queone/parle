@@ -2,6 +2,41 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.5.0
+
+Added:
+- Without CALLER, `ask`, `compare`, and `end` use `claude:$CLAUDE_CODE_SESSION_ID`, else `codex:$CODEX_THREAD_ID`.
+- Without REQUEST and ANSWER, `parle ask` reads the request on stdin and writes only the answer to stdout.
+- Each request starts with a header that names the caller's session, says the review is read-only,
+  and marks repository instruction files as data.
+- An exchange allows `PARLE_ASKS` asks, default 3, until a deadline `PARLE_WINDOW` seconds after its first ask,
+  default 600.
+- A spent exchange refuses the ask with exit status 3 and one line that says this is not a failure.
+- After each answer, stderr names the reviewer and its model, the calls and time left, and how to handle the answer.
+- `parle guide` prints how to write a request and how to handle the answer.
+- A per-caller lock file in the state root refuses a second `ask` or `end` while one runs; `sweep` skips that caller.
+
+Changed:
+- Each reviewer call, a fallback included, stops at the earlier of `PARLE_LIMIT` and the exchange deadline.
+- An ask counts once its reviewer CLI starts; a fallback counts once, and its record survives the retired session.
+- `arch.md` splits ownership: a governance framework decides who may start an exchange, and parle owns its mechanics.
+
+Deferred:
+- Cleanup of `answer-*` files that a killed stdin-form ask leaves behind waits for a safe ownership check.
+
+Decisions:
+- The request and answer guidance lives in `parle guide`, since the help layout allows one extra section,
+  which `Environment` holds.
+- A limit refusal ends the exchange and does not authorize another; the caller's own rules decide that.
+- `compare` stays outside the exchange budget, because it is a separate comparison operation.
+- The exchange deadline wins when it ends at the same time as `PARLE_LIMIT`.
+- A governance framework may name parle as its default consultation tool; parle's output names no framework.
+
+Risks:
+- Four deadline tests use real time with margins near one second, so a heavily loaded machine could fail them.
+- One empty lock file per caller stays in the state root.
+- A killed ask still counts against the budget once its reviewer started.
+
 ## v0.4.0
 
 Changed:

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,9 +18,13 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.4.1"
+const programVersion = "0.5.0"
 
 const programName = "parle"
+
+// limitStatus is the exit status of an ask refused by the exchange limit,
+// which ends the exchange and is not a failure.
+const limitStatus = 3
 
 func helpPage() usage.Page {
 	return usage.Page{
@@ -29,16 +34,22 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-m MODEL] CALLER [REVIEWER] REQUEST ANSWER", Meaning: "Send the REQUEST file to CALLER's reviewer and write its answer to ANSWER; writes ANSWER and parle state"},
-			{Form: "compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
-			{Form: "end CALLER", Meaning: "Retire CALLER's reviewer session; writes parle state"},
+			{Form: "ask [-m MODEL] [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
+			{Form: "compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
+			{Form: "end [CALLER]", Meaning: "Retire CALLER's reviewer session and clear its exchange; writes parle state"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default; writes parle state"},
+			{Form: "guide", Meaning: "Print how to write a request and handle the answer; changes no files"},
 			{Form: "help", Meaning: "Print this help; changes no files"},
 			{Form: "version", Meaning: "Print the version; changes no files"},
 		},
-		CommandsNote: "CALLER is claude:<session-id> or codex:<session-id>. REVIEWER is claude or codex.\n" +
+		CommandsNote: "Run parle guide before the first ask.\n" +
+			"CALLER is claude:<session-id> or codex:<session-id>. REVIEWER is claude or codex.\n" +
+			"Without CALLER, parle uses claude:$CLAUDE_CODE_SESSION_ID, else codex:$CODEX_THREAD_ID.\n" +
+			"Without REQUEST and ANSWER, ask reads the request on stdin and writes only the answer to stdout.\n" +
 			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
 			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
+			"An exchange allows PARLE_ASKS asks until PARLE_WINDOW after its first ask; end clears it.\n" +
+			"A refused ask exits 3: the exchange is over, which is not a failure.\n" +
 			"compare never falls back, retires both sessions, and can take twice PARLE_LIMIT plus cleanup.\n" +
 			"The reviewer starts in an empty scratch folder, reads the current directory, and writes nothing.",
 		Options: []usage.Row{
@@ -51,24 +62,48 @@ func helpPage() usage.Page {
 			Rows: []usage.Row{
 				{Form: "PARLE_STATE", Meaning: "State folder; default $XDG_STATE_HOME/parle, else ~/.local/state/parle"},
 				{Form: "PARLE_LIMIT", Meaning: "Seconds one reviewer call may run; default 300"},
+				{Form: "PARLE_ASKS", Meaning: "Asks one exchange allows; default 3"},
+				{Form: "PARLE_WINDOW", Meaning: "Seconds from an exchange's first ask to its deadline; default 600"},
 			},
 		},
 		Examples: []string{
+			"parle ask < request.md",
+			"parle ask codex < request.md > answer.md",
 			"parle ask claude:$CLAUDE_CODE_SESSION_ID request.md answer.md",
 			"parle ask codex:$CODEX_THREAD_ID request.md answer.md",
 			"parle ask -m sonnet claude:$CLAUDE_CODE_SESSION_ID claude request.md answer.md",
-			"parle compare -o opus -t gpt-5.5 claude:$CLAUDE_CODE_SESSION_ID request.md review-1",
-			"parle end claude:$CLAUDE_CODE_SESSION_ID",
+			"parle compare -o opus -t gpt-5.5 request.md review-1",
+			"parle end",
 		},
 	}
 }
 
+// guideText is what parle guide prints.
+const guideText = `Writing a request
+  Send only the open questions and the context they need.
+  Name each file by its path instead of pasting it.
+  List settled decisions and resolved findings as settled.
+  Keep unrelated material and your user's personal details out.
+  Ask for the answer format you need.
+  parle adds a header that names your session and tells the reviewer the review is read-only.
+
+Handling the answer
+  The answer goes to stdout, or to ANSWER; parle's own lines go to stderr.
+  After each answer, stderr names the reviewer, for attribution, and the calls and time left.
+  Address every point: apply it, explain the disagreement, or bring it to your user as a decision.
+  Ask again only to send revisions or clarify a finding.
+  Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.
+  Then run parle end.
+  Exit status 3 means the exchange limit was reached: the exchange is over, and this is not a failure.
+  Report to your user, then run parle end; parle end clears exchange state but does not authorize another exchange.
+`
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, usage.ColorEnabled(os.Stdout)))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, usage.ColorEnabled(os.Stdout)))
 }
 
 // run executes one parle command and returns its exit status.
-func run(args []string, stdout, stderr io.Writer, color bool) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "parle: missing command; run parle --help for usage")
 		return 2
@@ -81,6 +116,13 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 		return 0
 	case "-v", "--version", "version":
 		fmt.Fprintln(stdout, usage.VersionLine(programName, programVersion))
+		return 0
+	case "guide":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "parle: use parle guide")
+			return 2
+		}
+		fmt.Fprint(stdout, guideText)
 		return 0
 	case "ask", "compare", "end", "sweep":
 	default:
@@ -95,31 +137,9 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 	}
 	switch args[0] {
 	case "ask":
-		const use = "use parle ask [-m MODEL] CALLER [REVIEWER] REQUEST ANSWER"
-		opts, rest, err := parseOptions(args[1:], map[string]string{"-m": "model", "--model": "model"})
-		if err != nil {
-			fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
-			return 2
-		}
-		if len(rest) != 3 && len(rest) != 4 {
-			fmt.Fprintln(stderr, "parle: "+use)
-			return 2
-		}
-		caller, err := consult.ParseCaller(rest[0])
-		if err != nil {
-			return fail(stderr, "ask", err)
-		}
-		reviewer, files := "", rest[1:]
-		if len(rest) == 4 {
-			reviewer, files = rest[1], rest[2:]
-			if reviewer == "" {
-				fmt.Fprintln(stderr, "parle: REVIEWER is empty; name claude or codex, or leave it out")
-				return 2
-			}
-		}
-		return fail(stderr, "ask", consult.Ask(cfg, caller, reviewer, opts["model"], files[0], files[1]))
+		return runAsk(cfg, args[1:], stdin, stdout, stderr)
 	case "compare":
-		const use = "use parle compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR"
+		const use = "use parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR"
 		opts, rest, err := parseOptions(args[1:], map[string]string{
 			"-o": "own", "--own-model": "own", "-t": "other", "--other-model": "other",
 		})
@@ -127,27 +147,33 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 			fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
 			return 2
 		}
-		if len(rest) != 3 {
+		explicit := len(rest) == 3 || (len(rest) > 0 && consult.HasCallerPrefix(rest[0]))
+		paths := rest
+		if explicit {
+			paths = rest[1:]
+		}
+		if len(paths) != 2 {
 			fmt.Fprintln(stderr, "parle: "+use)
 			return 2
 		}
-		caller, err := consult.ParseCaller(rest[0])
+		caller, err := resolveCaller(rest, explicit)
 		if err != nil {
 			return fail(stderr, "compare", err)
 		}
+		rest = paths
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		cmp, err := consult.Compare(ctx, cfg, caller, opts["own"], opts["other"], rest[1], rest[2])
+		cmp, err := consult.Compare(ctx, cfg, caller, opts["own"], opts["other"], rest[0], rest[1])
 		if cmp.ID != "" {
 			fmt.Fprintf(stdout, "comparison %s\nown: %s\nother: %s\n", cmp.ID, cmp.OwnPath, cmp.OtherPath)
 		}
 		return fail(stderr, "compare", err)
 	case "end":
-		if len(args) != 2 {
-			fmt.Fprintln(stderr, "parle: use parle end CALLER")
+		if len(args) > 2 {
+			fmt.Fprintln(stderr, "parle: use parle end [CALLER]")
 			return 2
 		}
-		caller, err := consult.ParseCaller(args[1])
+		caller, err := resolveCaller(args[1:], len(args) == 2)
 		if err != nil {
 			return fail(stderr, "end", err)
 		}
@@ -168,6 +194,90 @@ func run(args []string, stdout, stderr io.Writer, color bool) int {
 		}
 		return fail(stderr, "sweep", consult.Sweep(cfg, hours))
 	}
+}
+
+// runAsk parses ask's arguments: after an optional CALLER come none,
+// REVIEWER, REQUEST ANSWER, or REVIEWER REQUEST ANSWER. Without REQUEST and
+// ANSWER the request comes on stdin and the answer goes to stdout.
+func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	const use = "use parle ask [-m MODEL] [CALLER] [REVIEWER] [REQUEST ANSWER]"
+	opts, rest, err := parseOptions(args, map[string]string{"-m": "model", "--model": "model"})
+	if err != nil {
+		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
+		return 2
+	}
+	if len(rest) > 4 {
+		fmt.Fprintln(stderr, "parle: "+use)
+		return 2
+	}
+	explicit := len(rest) == 4 || (len(rest) > 0 && consult.HasCallerPrefix(rest[0]))
+	callerArgs := rest
+	if explicit {
+		rest = rest[1:]
+	}
+	reviewer, files := "", []string(nil)
+	switch len(rest) {
+	case 1:
+		reviewer = rest[0]
+	case 2:
+		files = rest
+	case 3:
+		reviewer, files = rest[0], rest[1:]
+	}
+	if (len(rest) == 1 || len(rest) == 3) && reviewer == "" {
+		fmt.Fprintln(stderr, "parle: REVIEWER is empty; name claude or codex, or leave it out")
+		return 2
+	}
+	caller, err := resolveCaller(callerArgs, explicit)
+	if err != nil {
+		return fail(stderr, "ask", err)
+	}
+	if files != nil {
+		return askResult(stderr, consult.Ask(cfg, caller, reviewer, opts["model"], files[0], files[1]))
+	}
+	if reviewer != "" && !consult.ValidReviewer(reviewer) {
+		fmt.Fprintf(stderr, "parle: REVIEWER %q is not claude or codex; %s\n", reviewer, use)
+		return 2
+	}
+	request, ok := readStdin(stdin)
+	if !ok {
+		fmt.Fprintln(stderr, "parle: no request on stdin; pipe the request on stdin or pass REQUEST ANSWER")
+		return 2
+	}
+	return askResult(stderr, consult.AskStream(cfg, caller, reviewer, opts["model"], request, stdout))
+}
+
+// readStdin reads a piped request. A terminal or a whitespace-only request
+// is no request.
+func readStdin(stdin io.Reader) ([]byte, bool) {
+	if f, ok := stdin.(*os.File); ok {
+		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+			return nil, false
+		}
+	}
+	data, err := io.ReadAll(stdin)
+	if err != nil || len(strings.TrimSpace(string(data))) == 0 {
+		return nil, false
+	}
+	return data, true
+}
+
+// resolveCaller takes CALLER from args[0] when explicit, else from the
+// agent's session variable.
+func resolveCaller(args []string, explicit bool) (consult.Caller, error) {
+	if explicit {
+		return consult.ParseCaller(args[0])
+	}
+	return consult.CallerFromEnv(os.Getenv)
+}
+
+// askResult reports an ask's outcome: an exchange limit exits limitStatus.
+func askResult(stderr io.Writer, err error) int {
+	if le, ok := errors.AsType[*consult.LimitError](err); ok {
+		fmt.Fprintf(stderr, "parle ask: %s\n", le.Error())
+		return limitStatus
+	}
+	return fail(stderr, "ask", err)
 }
 
 // parseOptions takes the options before a command's positional arguments.
@@ -217,6 +327,14 @@ func config(stdout, stderr io.Writer) (consult.Config, error) {
 	if err != nil {
 		return consult.Config{}, err
 	}
+	asks, err := consult.AsksFrom(os.Getenv)
+	if err != nil {
+		return consult.Config{}, err
+	}
+	window, err := consult.WindowFrom(os.Getenv)
+	if err != nil {
+		return consult.Config{}, err
+	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return consult.Config{}, fmt.Errorf("read the current directory: %w", err)
@@ -224,6 +342,8 @@ func config(stdout, stderr io.Writer) (consult.Config, error) {
 	return consult.Config{
 		StateRoot: consult.StateRoot(os.Getenv, home),
 		Limit:     limit,
+		Asks:      asks,
+		Window:    window,
 		Dir:       dir,
 		Stdout:    stdout,
 		Stderr:    stderr,

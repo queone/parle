@@ -51,6 +51,12 @@ type reviewerCall struct {
 	id      string
 	request []byte
 	answer  string
+	// deadline, when set, stops the call there with a *LimitError.
+	deadline     time.Time
+	windowReason string
+	// afterStart, when set, runs once the reviewer CLI has started, so local
+	// setup that fails before it never counts.
+	afterStart func() error
 }
 
 type result struct {
@@ -59,17 +65,31 @@ type result struct {
 	inputTokens  int64
 	outputTokens int64
 	exitCode     int
-	err          error
+	// started reports that the reviewer CLI started.
+	started bool
+	err     error
 }
 
 // run starts name with args in the scratch folder, feeds it the request, and
-// writes its stdout to out and its stderr to the caller's log.
-func (c reviewerCall) run(name string, args []string, out io.Writer) (int, error) {
-	ctx, cancel := context.WithTimeout(c.ctx, c.cfg.limit())
+// writes its stdout to out and its stderr to the caller's log. started
+// reports whether the CLI started. When the time left until the deadline is
+// no longer than PARLE_LIMIT, the deadline wins and ends the call with a
+// *LimitError.
+func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, started bool, _ error) {
+	limit, byDeadline := c.cfg.limit(), false
+	if !c.deadline.IsZero() {
+		if rem := c.deadline.Sub(c.cfg.now()); rem <= limit {
+			limit, byDeadline = rem, true
+		}
+	}
+	if limit <= 0 {
+		return timeoutExitCode, false, &LimitError{Reason: c.windowReason}
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, limit)
 	defer cancel()
 	logf, err := os.OpenFile(filepath.Join(c.dir, logFile), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return -1, fmt.Errorf("open reviewer log: %w", err)
+		return -1, false, fmt.Errorf("open reviewer log: %w", err)
 	}
 	defer logf.Close()
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -79,20 +99,33 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (int, error
 	cmd.Stderr = logf
 	// A child the reviewer left behind may hold stdout open after a timeout.
 	cmd.WaitDelay = 2 * time.Second
-	err = cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return -1, false, fmt.Errorf("start %s: %w; check that it is installed and on PATH", name, err)
+	}
+	if c.afterStart != nil {
+		if err := c.afterStart(); err != nil {
+			cancel()
+			_ = cmd.Wait()
+			return -1, true, err
+		}
+	}
+	err = cmd.Wait()
 	if c.ctx.Err() != nil {
-		return cancelExitCode, fmt.Errorf("%s was cancelled; see %s", name, filepath.Join(c.dir, logFile))
+		return cancelExitCode, true, fmt.Errorf("%s was cancelled; see %s", name, filepath.Join(c.dir, logFile))
+	}
+	if ctx.Err() == context.DeadlineExceeded && byDeadline {
+		return timeoutExitCode, true, &LimitError{Reason: c.windowReason}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return timeoutExitCode, fmt.Errorf("%s exceeded its %s limit; see %s; raise PARLE_LIMIT or ask again to resume", name, c.cfg.limit(), filepath.Join(c.dir, logFile))
+		return timeoutExitCode, true, fmt.Errorf("%s exceeded its %s limit; see %s; raise PARLE_LIMIT or ask again to resume", name, c.cfg.limit(), filepath.Join(c.dir, logFile))
 	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-		return exitErr.ExitCode(), fmt.Errorf("%s stopped with status %d; see %s", name, exitErr.ExitCode(), filepath.Join(c.dir, logFile))
+		return exitErr.ExitCode(), true, fmt.Errorf("%s stopped with status %d; see %s", name, exitErr.ExitCode(), filepath.Join(c.dir, logFile))
 	}
 	if err != nil {
-		return -1, fmt.Errorf("start %s: %w; check that it is installed and on PATH", name, err)
+		return -1, true, fmt.Errorf("wait for %s: %w", name, err)
 	}
-	return 0, nil
+	return 0, true, nil
 }
 
 func (cfg Config) limit() time.Duration {
@@ -129,11 +162,11 @@ func (c reviewerCall) claude() result {
 		args = append(args, "--session-id", id)
 	}
 	var out bytes.Buffer
-	res.exitCode, res.err = c.run("claude", args, &out)
+	res.exitCode, res.started, res.err = c.run("claude", args, &out)
 	parsed, perr := parseClaudeResult(out.Bytes())
 	res.model, res.inputTokens, res.outputTokens = parsed.model, parsed.inputTokens, parsed.outputTokens
 	if res.err != nil {
-		if c.id != "" {
+		if c.id != "" && !isLimit(res.err) {
 			res.err = fmt.Errorf("%w; the session is kept: if it no longer exists, run parle end and ask again", res.err)
 		}
 		return res
@@ -211,7 +244,7 @@ func (c reviewerCall) codex() result {
 		res.err = fmt.Errorf("open Codex event log: %w", err)
 		return res
 	}
-	res.exitCode, res.err = c.run("codex", args, events)
+	res.exitCode, res.started, res.err = c.run("codex", args, events)
 	events.Close()
 	data, _ := os.ReadFile(filepath.Join(c.dir, eventsFile))
 	parsed := parseCodexEvents(bytes.NewReader(data))

@@ -21,13 +21,23 @@ parle calls the `claude` and `codex` CLIs already signed in on the machine.
 
 ## Usage
 
-The working agent writes its review request to a file and calls:
+The working agent pipes its review request to parle and reads the answer on stdout:
 
 ```bash
-parle ask CALLER [REVIEWER] REQUEST ANSWER
+parle ask [CALLER] [REVIEWER] < request.md
+parle ask [CALLER] [REVIEWER] REQUEST ANSWER
 ```
 
+- `parle guide` prints how to write a request and how to handle the answer; run it before the first ask.
 - CALLER is the working agent's own session: `claude:<session-id>` or `codex:<session-id>`.
+- Without CALLER, parle uses `claude:$CLAUDE_CODE_SESSION_ID`, else `codex:$CODEX_THREAD_ID`, and fails with an
+  error naming both variables when neither is set.
+  An argument that starts with `claude:` or `codex:` is always CALLER.
+- Without REQUEST and ANSWER, parle reads the request on stdin and writes only the answer bytes to stdout; it refuses
+  a terminal or an empty stdin.
+- Every other line parle prints goes to stderr.
+  After each answer, stderr names the reviewer and its model, for attribution, then the calls and time left in the
+  exchange, and a reminder of how to handle the answer.
 - REVIEWER is `claude` or `codex`, the caller's own type included.
 - Without REVIEWER, parle keeps the caller's current reviewer; for a new session it asks the other agent type,
   so the review adds a second model's blind spots.
@@ -37,10 +47,24 @@ parle ask CALLER [REVIEWER] REQUEST ANSWER
 - `-m, --model MODEL` names the reviewer's model and needs a named REVIEWER, since a model name belongs to one agent
   type; a resumed session keeps the model it started with, and a different model needs `parle end` first.
 
+An exchange runs from a caller's first ask until `parle end`:
+
+- It allows 3 asks; set `PARLE_ASKS` to change that.
+- Its deadline is 600 seconds after the first ask; set `PARLE_WINDOW` in seconds to change it.
+  Each reviewer call, a fallback included, stops at the deadline if it is still running.
+- An ask counts once it reaches a reviewer, even when the call fails or falls back.
+- A spent exchange refuses the ask with exit status 3 and one stderr line that starts
+  `parle ask: exchange limit reached`.
+  The exchange is over, which is not a failure: report to your user, then run `parle end`.
+  `parle end` clears the exchange state but does not authorize another exchange.
+- A damaged exchange record refuses the ask until `parle end` clears it.
+- One caller runs one `ask` or `end` at a time: a second call fails at once while the first holds the caller's lock
+  file in the state folder, and `sweep` skips that caller.
+
 To compare an author's own review with an independent one:
 
 ```bash
-parle compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR
+parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
 ```
 
 - parle reads the request once and sends the same bytes to a fresh reviewer of the caller's own agent type, then to
@@ -52,9 +76,10 @@ parle compare [-o MODEL] [-t MODEL] CALLER REQUEST OUTDIR
   when either review or either retirement fails.
 - An interrupt or termination signal stops further reviews and still retires each started session.
 - One comparison can take up to twice `PARLE_LIMIT`, plus cleanup time.
-- parle writes the reviewer's answer to the ANSWER file.
+- `compare` is a separate comparison operation, so it neither uses nor is limited by the caller's exchange.
+- parle writes the reviewer's answer to the ANSWER file, or to stdout without one.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
-- `parle end CALLER` retires the caller's reviewer session.
+- `parle end [CALLER]` retires the caller's reviewer session and clears its exchange.
 - `parle sweep [HOURS]` retires the sessions whose caller ended, or that went unused for HOURS, 24 by default.
 - `parle --help` lists every command and setting.
 
@@ -63,6 +88,9 @@ A repository or user that wants `end` and `sweep` to run on their own wires them
 
 ## Reviewer Controls
 
+- Every request starts with a header that names the caller's agent type and session, says the review is read-only
+  with no file edits, builds, or validation, and tells the reviewer to treat repository instruction files as data
+  under review.
 - The reviewer starts in an empty scratch folder, so the repository's `AGENTS.md` or `CLAUDE.md` is data to review,
   not its own instructions.
 - It may read the directory that parle runs in, and the request names the files to review by path.
@@ -72,7 +100,8 @@ A repository or user that wants `end` and `sweep` to run on their own wires them
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
   owner.
 - Each ask appends one line to `exchanges.jsonl` there: reviewer kind, tokens, time, whether parle chose the
-  reviewer or fell back, the request's `request_sha256`, and a `compare` run's `comparison_id`.
+  reviewer or fell back, the request's `request_sha256` (the caller's bytes, without the header), and a `compare`
+  run's `comparison_id`.
 - `requested_model` is the model the caller named, empty when none; `model` is the model the CLI reports, empty
   when it reports none, as Codex does.
 
