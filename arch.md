@@ -127,17 +127,16 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 
 ## Architecture Notes
 
-- parle is a separate tool. Govna, parle, and gard each work alone, and every combination, including none, is a
-  normal state.
+- parle is a separate tool. Govna and parle each work alone, and both, either, or neither is a normal state.
 - A governance framework owns who may start an exchange and how its answer is used. parle owns the exchange
   mechanics: caller detection, the request header, the exchange budget, the lock, and the guidance it prints. A
   framework's rules point to parle for those mechanics instead of restating them.
 - A governance framework may name parle as its default consultation tool. parle's output never names a framework,
   and calls the person "your user".
 - parle writes no harness settings. Hook or session-lifecycle wiring is opt-in, per repository or per user.
-- parle must not bypass or reconfigure a guard hook such as gard. A headless reviewer cannot answer a permission
-  prompt, so a guard ask in a reviewer session becomes a denial, which is safe while the reviewer only reads. Test
-  parle with and without a guard hook installed.
+- parle must not bypass or reconfigure a guard hook. A headless reviewer cannot answer a permission prompt, so a
+  guard ask in a reviewer session becomes a denial, which is safe while the reviewer only reads. Test parle with
+  and without a guard hook installed.
 - Each agent CLI already runs headless and resumes sessions (checked 2026-12-03: Claude Code 2.1.335 with `-p`,
   `--resume`, `--allowedTools`, `--permission-mode`, and `mcp serve`; Codex CLI 0.173.0 with `exec`, `resume`, and
   `-s` sandbox modes), so parle stays thin.
