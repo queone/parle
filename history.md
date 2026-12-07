@@ -2,6 +2,17 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.7.0
+
+Changed:
+- The answer guidance and `parle guide` tell the caller to give each call's time and the last answer's time
+  since the first ask in its final report, because callers left the stderr timing out of their reports.
+- `parle guide` says stderr gives the time since the first ask after each answer.
+
+Decisions:
+- parle's own guidance asks for the timing; no consumer contract rule repeats it.
+- The report uses the last answer's running total, since `parle end` prints its total after the report.
+
 ## v0.6.0
 
 Added:

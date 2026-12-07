@@ -57,7 +57,8 @@ model, tokens, and time.
 5. The reviewer answers; parle writes the answer to stdout or the answer file, appends the exchange record, and
    prints on stderr the reviewer's name, the call's time, the time since the first ask, the budget left, and how
    to handle the answer.
-6. The working agent addresses each point and reports the exchange to its user.
+6. The working agent addresses each point and reports the exchange to its user, with each call's time and the
+   last answer's time since the first ask.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
    exchange's total time and asks used.
 

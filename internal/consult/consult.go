@@ -291,7 +291,8 @@ func withHeader(c Caller, raw []byte) []byte {
 // reminder is the answer-handling line printed after each successful ask.
 const reminder = "parle: address every point: apply it, explain the disagreement, or bring it to your user as a decision; " +
 	"ask again only to send revisions or clarify a finding; finish with one report to your user that attributes " +
-	"the reviewer's final answer and lists every unresolved finding; then run parle end"
+	"the reviewer's final answer, gives each call's time and the last answer's time since the first ask, " +
+	"and lists every unresolved finding; then run parle end"
 
 // lock takes the caller's lock without waiting, so overlapping calls for one
 // caller fail at once.

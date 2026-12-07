@@ -367,7 +367,8 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	if code != 0 || out != "codex answer" {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 5 took ") || !strings.Contains(errOut, "then run parle end") {
+	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 5 took ") || !strings.Contains(errOut, "then run parle end") ||
+		!strings.Contains(errOut, "gives each call's time and the last answer's time since the first ask") {
 		t.Errorf("stderr lacks the answer guidance: %q", errOut)
 	}
 	devNull, err := os.Open(os.DevNull)
@@ -472,6 +473,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Handling the answer", "apply it, explain the disagreement, or bring it to your user as a decision",
 		"Ask again only to send revisions or clarify a finding.",
 		"attributes the reviewer's final answer and lists every unresolved finding", "Then run parle end.",
+		"Give each call's time and the last answer's time since the first ask in that report.",
 		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",
 	} {
 		if !strings.Contains(guide, part) {

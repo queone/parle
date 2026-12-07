@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.6.0"
+const programVersion = "0.7.0"
 
 const programName = "parle"
 
@@ -89,10 +89,12 @@ const guideText = `Writing a request
 
 Handling the answer
   The answer goes to stdout, or to ANSWER; parle's own lines go to stderr.
-  After each answer, stderr names the reviewer, for attribution, the call's time, and the calls and time left.
+  After each answer, stderr names the reviewer, for attribution, the call's time, the time since the first ask,
+  and the calls and time left.
   Address every point: apply it, explain the disagreement, or bring it to your user as a decision.
   Ask again only to send revisions or clarify a finding.
   Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.
+  Give each call's time and the last answer's time since the first ask in that report.
   Then run parle end.
   Exit status 3 means the exchange limit was reached: the exchange is over, and this is not a failure.
   Report to your user, then run parle end; parle end clears exchange state but does not authorize another exchange.
