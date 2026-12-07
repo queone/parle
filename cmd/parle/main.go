@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.5.2"
+const programVersion = "0.6.0"
 
 const programName = "parle"
 
@@ -61,9 +61,9 @@ func helpPage() usage.Page {
 			Title: "Environment",
 			Rows: []usage.Row{
 				{Form: "PARLE_STATE", Meaning: "State folder; default $XDG_STATE_HOME/parle, else ~/.local/state/parle"},
-				{Form: "PARLE_LIMIT", Meaning: "Seconds one reviewer call may run; default 300"},
-				{Form: "PARLE_ASKS", Meaning: "Asks one exchange allows; default 3"},
-				{Form: "PARLE_WINDOW", Meaning: "Seconds from an exchange's first ask to its deadline; default 600"},
+				{Form: "PARLE_LIMIT", Meaning: "Seconds one reviewer call may run; default 600"},
+				{Form: "PARLE_ASKS", Meaning: "Asks one exchange allows; default 5"},
+				{Form: "PARLE_WINDOW", Meaning: "Seconds from an exchange's first ask to its deadline; default 1800"},
 			},
 		},
 		Examples: []string{
@@ -89,7 +89,7 @@ const guideText = `Writing a request
 
 Handling the answer
   The answer goes to stdout, or to ANSWER; parle's own lines go to stderr.
-  After each answer, stderr names the reviewer, for attribution, and the calls and time left.
+  After each answer, stderr names the reviewer, for attribution, the call's time, and the calls and time left.
   Address every point: apply it, explain the disagreement, or bring it to your user as a decision.
   Ask again only to send revisions or clarify a finding.
   Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.

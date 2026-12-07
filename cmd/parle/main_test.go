@@ -40,6 +40,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 	}
 	for _, form := range []string{
 		"ask [-m MODEL] [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR", "end [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"may run; default 600", "allows; default 5", "its deadline; default 1800",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
 		if !strings.Contains(want, form) {
@@ -366,7 +367,7 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	if code != 0 || out != "codex answer" {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 3, ") || !strings.Contains(errOut, "then run parle end") {
+	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 5 took ") || !strings.Contains(errOut, "then run parle end") {
 		t.Errorf("stderr lacks the answer guidance: %q", errOut)
 	}
 	devNull, err := os.Open(os.DevNull)
@@ -388,24 +389,24 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	}
 }
 
-func TestFourthAskExitsThreeWithTheRefusalLine(t *testing.T) {
+func TestSixthAskExitsThreeWithTheRefusalLine(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
-	for i := range 3 {
+	for i := range 5 {
 		if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 0 {
 			t.Fatalf("ask %d = %d, %q", i+1, code, errOut)
 		}
 	}
 	out, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1")
-	want := "parle ask: exchange limit reached (3 of 3 asks used); this is not a failure; report to your user, then run parle end; " +
+	want := "parle ask: exchange limit reached (5 of 5 asks used); this is not a failure; report to your user, then run parle end; " +
 		"parle end clears exchange state but does not authorize another exchange\n"
 	if code != 3 || errOut != want || out != "" {
-		t.Errorf("fourth ask = %d, %q, %q; want 3 and %q", code, out, errOut, want)
+		t.Errorf("sixth ask = %d, %q, %q; want 3 and %q", code, out, errOut, want)
 	}
 	if _, _, code := runParle(t, false, "end", "claude:s1"); code != 0 {
 		t.Fatal("end failed")
 	}
-	if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 0 || !strings.Contains(errOut, "call 1 of 3") {
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 0 || !strings.Contains(errOut, "call 1 of 5") {
 		t.Errorf("ask after end = %d, %q", code, errOut)
 	}
 	t.Setenv("PARLE_ASKS", "x")
@@ -449,7 +450,7 @@ func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
 		t.Errorf("sweep during the paused ask = %d, %q", code, errOut)
 	}
 	stop()
-	if _, errOut, code := runParle(t, false, "ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "c.md")); code != 0 || !strings.Contains(errOut, "call 2 of 3") {
+	if _, errOut, code := runParle(t, false, "ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "c.md")); code != 0 || !strings.Contains(errOut, "call 2 of 5") {
 		t.Errorf("ask after the paused process ended = %d, %q", code, errOut)
 	}
 	if !exists(filepath.Join(e.state, "codex-c1.lock")) {

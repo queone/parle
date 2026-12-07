@@ -567,7 +567,7 @@ func TestStateRootAndLimitFromEnvironment(t *testing.T) {
 			t.Errorf("StateRoot(%v) = %q, want %q", c.vars, got, c.want)
 		}
 	}
-	if d, err := LimitFrom(env(map[string]string{})); err != nil || d != DefaultLimit {
+	if d, err := LimitFrom(env(map[string]string{})); err != nil || d != 10*time.Minute {
 		t.Errorf("default limit = %v, %v", d, err)
 	}
 	if d, err := LimitFrom(env(map[string]string{"PARLE_LIMIT": "30"})); err != nil || d != 30*time.Second {
@@ -1043,10 +1043,10 @@ func TestAskStreamWritesOnlyTheAnswerAndCleansUp(t *testing.T) {
 	}
 }
 
-func TestAskLimitRefusesTheFourthAskUntilEnd(t *testing.T) {
+func TestAskLimitRefusesTheSixthAskUntilEnd(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "claude:s1")
-	for i := range 3 {
+	for i := range 5 {
 		if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 			t.Fatalf("ask %d: %v", i+1, err)
 		}
@@ -1054,10 +1054,10 @@ func TestAskLimitRefusesTheFourthAskUntilEnd(t *testing.T) {
 	before := readBudget(t, e, caller)
 	err := Ask(e.cfg, caller, "codex", "", e.request, e.answer())
 	le, ok := errors.AsType[*LimitError](err)
-	if !ok || le.Reason != "3 of 3 asks used" {
-		t.Fatalf("fourth ask = %v, want the ask limit", err)
+	if !ok || le.Reason != "5 of 5 asks used" {
+		t.Fatalf("sixth ask = %v, want the ask limit", err)
 	}
-	if e.calls("codex") != 3 || readBudget(t, e, caller) != before {
+	if e.calls("codex") != 5 || readBudget(t, e, caller) != before {
 		t.Errorf("a refused ask reached a reviewer or changed the record")
 	}
 	if err := End(e.cfg, caller); err != nil {
@@ -1080,14 +1080,14 @@ func TestDeadlineRefusesAnAskAtExactlyTheWindow(t *testing.T) {
 	if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	set(t0.Add(599 * time.Second))
+	set(t0.Add(1799 * time.Second))
 	if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
-		t.Fatalf("ask at 599s: %v", err)
+		t.Fatalf("ask at 1799s: %v", err)
 	}
-	set(t0.Add(600 * time.Second))
+	set(t0.Add(1800 * time.Second))
 	err := Ask(e.cfg, caller, "claude", "", e.request, e.answer())
-	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "10m since the first ask" {
-		t.Fatalf("ask at 600s = %v, want the deadline", err)
+	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "30m since the first ask" {
+		t.Fatalf("ask at 1800s = %v, want the deadline", err)
 	}
 	if e.calls("claude") != 2 {
 		t.Errorf("claude ran %d times, want 2", e.calls("claude"))
@@ -1141,7 +1141,7 @@ func TestNoFallbackStartsAfterTheDeadline(t *testing.T) {
 	// The clock passes the deadline once the first reviewer has run.
 	e.cfg.Now = func() time.Time {
 		if _, err := os.Stat(order); err == nil {
-			return t0.Add(11 * time.Minute)
+			return t0.Add(31 * time.Minute)
 		}
 		return t0
 	}
@@ -1291,13 +1291,13 @@ func TestBudgetSurvivesFallbackAndRejectsDamage(t *testing.T) {
 	if b := readBudget(t, e, caller); b.Asks != 1 || !b.First.Equal(t0) {
 		t.Fatalf("record after fallback = %+v", b)
 	}
-	for range 2 {
+	for range 4 {
 		if err := Ask(e.cfg, caller, "", "", e.request, e.answer()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := Ask(e.cfg, caller, "", "", e.request, e.answer()); !isLimit(err) {
-		t.Errorf("fourth ask after a fallback = %v, want the ask limit", err)
+		t.Errorf("sixth ask after a fallback = %v, want the ask limit", err)
 	}
 
 	legacy := mustCaller(t, "claude:old")
@@ -1375,7 +1375,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if err := Ask(e.cfg, mustCaller(t, "codex:t1"), "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	want := "parle: answered by claude (claude-test-model); call 1 of 3, 10m left\n" + reminder + "\n"
+	want := "parle: answered by claude (claude-test-model); call 1 of 5 took 0s; 0s since the first ask, 30m left\n" + reminder + "\n"
 	if errOut.String() != want {
 		t.Errorf("stderr = %q, want %q", errOut.String(), want)
 	}
@@ -1383,7 +1383,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; call 1 of 3, 10m left\n") {
+	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; call 1 of 5 took 0s; 0s since the first ask, 30m left\n") {
 		t.Errorf("codex stderr = %q", errOut.String())
 	}
 	if answer := readTrim(e.answer()); strings.Contains(answer, "parle:") {
@@ -1399,6 +1399,58 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	}
 }
 
+func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
+	e := newFakeEnv(t)
+	var errOut, out strings.Builder
+	e.cfg.Stderr, e.cfg.Stdout = &errOut, &out
+	t0 := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	start, before := t0, 0
+	// Each reviewer call takes 42s: the clock moves once the fake CLI has run.
+	e.cfg.Now = func() time.Time {
+		if e.calls("codex") > before {
+			return start.Add(42 * time.Second)
+		}
+		return start
+	}
+	caller := mustCaller(t, "claude:s1")
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "call 1 of 5 took 42s; 42s since the first ask, 29m left\n"; !strings.Contains(errOut.String(), want) {
+		t.Errorf("first answer line = %q, want %q", errOut.String(), want)
+	}
+	errOut.Reset()
+	start, before = t0.Add(5*time.Minute), 1
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if want := "call 2 of 5 took 42s; 5m42s since the first ask, 24m left\n"; !strings.Contains(errOut.String(), want) {
+		t.Errorf("second answer line = %q, want %q", errOut.String(), want)
+	}
+	if err := End(e.cfg, caller); err != nil {
+		t.Fatal(err)
+	}
+	if want := "parle: the exchange took 5m42s and used 2 asks\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("end printed %q, want it to end with %q", out.String(), want)
+	}
+	// One ask reads as singular; an end without an exchange prints no total.
+	start, before = t0, 2
+	if err := Ask(e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := End(e.cfg, caller); err != nil {
+		t.Fatal(err)
+	}
+	if want := "parle: the exchange took 42s and used 1 ask\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("end after one ask printed %q, want it to end with %q", out.String(), want)
+	}
+	out.Reset()
+	if err := End(e.cfg, caller); err != nil || out.String() != "" {
+		t.Errorf("end without an exchange = %v, printed %q", err, out.String())
+	}
+}
+
 func TestExchangeLimitsReadTheirVariables(t *testing.T) {
 	env := func(k, v string) func(string) string {
 		return func(name string) string {
@@ -1408,13 +1460,13 @@ func TestExchangeLimitsReadTheirVariables(t *testing.T) {
 			return ""
 		}
 	}
-	if n, err := AsksFrom(env("PARLE_ASKS", "")); n != DefaultAsks || err != nil {
+	if n, err := AsksFrom(env("PARLE_ASKS", "")); n != 5 || err != nil {
 		t.Errorf("default asks = %d, %v", n, err)
 	}
 	if n, err := AsksFrom(env("PARLE_ASKS", "5")); n != 5 || err != nil {
 		t.Errorf("PARLE_ASKS=5 = %d, %v", n, err)
 	}
-	if d, err := WindowFrom(env("PARLE_WINDOW", "")); d != DefaultWindow || err != nil {
+	if d, err := WindowFrom(env("PARLE_WINDOW", "")); d != 30*time.Minute || err != nil {
 		t.Errorf("default window = %s, %v", d, err)
 	}
 	if d, err := WindowFrom(env("PARLE_WINDOW", "90")); d != 90*time.Second || err != nil {
@@ -1477,7 +1529,7 @@ func TestUserFacingTextNamesNoFramework(t *testing.T) {
 	_, lockErr := e.cfg.lock(caller)
 	release()
 	texts := []string{
-		string(withHeader(caller, nil)), reminder, (&LimitError{Reason: "3 of 3 asks used"}).Error(),
+		string(withHeader(caller, nil)), reminder, (&LimitError{Reason: "5 of 5 asks used"}).Error(),
 		envErr.Error(), badErr.Error(), lockErr.Error(),
 	}
 	for _, text := range texts {

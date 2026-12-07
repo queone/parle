@@ -49,8 +49,8 @@ parle ask [CALLER] [REVIEWER] REQUEST ANSWER
 
 An exchange runs from a caller's first ask until `parle end`:
 
-- It allows 3 asks; set `PARLE_ASKS` to change that.
-- Its deadline is 600 seconds after the first ask; set `PARLE_WINDOW` in seconds to change it.
+- It allows 5 asks; set `PARLE_ASKS` to change that.
+- Its deadline is 1800 seconds after the first ask; set `PARLE_WINDOW` in seconds to change it.
   Each reviewer call, a fallback included, stops at the deadline if it is still running.
 - An ask counts once it reaches a reviewer, even when the call fails or falls back.
 - A spent exchange refuses the ask with exit status 3 and one stderr line that starts
@@ -81,7 +81,8 @@ parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
 - `compare` is a separate comparison operation, so it neither uses nor is limited by the caller's exchange.
 - parle writes the reviewer's answer to the ANSWER file, or to stdout without one.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
-- `parle end [CALLER]` retires the caller's reviewer session and clears its exchange.
+- `parle end [CALLER]` retires the caller's reviewer session, clears its exchange, and prints the exchange's
+  total time since its first ask and the asks it used.
 - `parle sweep [HOURS]` retires the sessions whose caller ended, or that went unused for HOURS, 24 by default.
 - `parle --help` lists every command and setting.
 
@@ -98,7 +99,7 @@ A repository or user that wants `end` and `sweep` to run on their own wires them
 - It may read the directory that parle runs in, and the request names the files to review by path.
 - A Claude reviewer runs with `--permission-mode plan`, only the Read, Grep, and Glob tools, and no MCP server.
 - A Codex reviewer runs in its `read-only` sandbox, which parle restates on every resumed call.
-- Each call has a five-minute limit; set `PARLE_LIMIT` in seconds to change it.
+- Each call has a ten-minute limit; set `PARLE_LIMIT` in seconds to change it.
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
   owner.
 - Each ask appends one line to `exchanges.jsonl` there: reviewer kind, tokens, time, whether parle chose the

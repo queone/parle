@@ -55,9 +55,11 @@ model, tokens, and time.
    own instructions, and gives it read access to the working agent's directory. Each call stops at the earlier of
    `PARLE_LIMIT` and the exchange deadline.
 5. The reviewer answers; parle writes the answer to stdout or the answer file, appends the exchange record, and
-   prints on stderr the reviewer's name, the budget left, and how to handle the answer.
+   prints on stderr the reviewer's name, the call's time, the time since the first ask, the budget left, and how
+   to handle the answer.
 6. The working agent addresses each point and reports the exchange to its user.
-7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange.
+7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
+   exchange's total time and asks used.
 
 `parle compare` sends one request's bytes to a fresh reviewer of the caller's own agent type and then to one of
 the other type, each in a state folder of its own, records both under one comparison id, and retires both, so a

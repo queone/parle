@@ -2,6 +2,24 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.6.0
+
+Added:
+- After each answer, stderr gives the call's time and the time since the exchange's first ask.
+- `parle end` prints the exchange's total time since its first ask and the asks it used.
+
+Changed:
+- The default exchange window is 1800 seconds, up from 600, because the 10-minute window ended live reviews too early.
+- An exchange allows 5 asks by default, up from 3.
+- The default `PARLE_LIMIT` for one reviewer call is 600 seconds, up from 300.
+
+Decisions:
+- The exchange total is the wall time since the first ask, the same clock that `PARLE_WINDOW` uses.
+
+Risks:
+- The `end` total includes any idle time between the last answer and `parle end`.
+- `parle sweep` retires sessions without printing a total.
+
 ## v0.5.1
 
 Changed:

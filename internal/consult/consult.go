@@ -23,13 +23,13 @@ import (
 )
 
 // DefaultLimit is how long one reviewer call may run.
-const DefaultLimit = 5 * time.Minute
+const DefaultLimit = 10 * time.Minute
 
 // DefaultAsks is how many asks one exchange allows.
-const DefaultAsks = 3
+const DefaultAsks = 5
 
 // DefaultWindow is how long after its first ask an exchange ends.
-const DefaultWindow = 10 * time.Minute
+const DefaultWindow = 30 * time.Minute
 
 // Files inside a caller's state folder.
 const (
@@ -271,6 +271,14 @@ func left(d time.Duration) string {
 	return fmt.Sprintf("%ds", d/time.Second)
 }
 
+// took prints an elapsed time in whole seconds, such as 45s or 12m4s.
+func took(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	return d.Round(time.Second).String()
+}
+
 // withHeader puts the request header before the caller's request bytes.
 func withHeader(c Caller, raw []byte) []byte {
 	h := "Review request from " + c.Type + " session " + c.ID + ".\n" +
@@ -481,7 +489,9 @@ func (cfg Config) ask(caller Caller, reviewer, model string, raw []byte, answerP
 	if usedModel != "" {
 		who += " (" + usedModel + ")"
 	}
-	cfg.note("parle: answered by %s; call %d of %d, %s left\n", who, counted.Asks, maxAsks, left(deadline.Sub(cfg.now())))
+	done := cfg.now()
+	cfg.note("parle: answered by %s; call %d of %d took %s; %s since the first ask, %s left\n",
+		who, counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), left(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
 	if out != nil {
 		answer, err := os.ReadFile(answerPath)
@@ -764,7 +774,19 @@ func End(cfg Config, caller Caller) error {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return cfg.retire(dir)
+	// Read the exchange before retire removes it; a damaged record has no total.
+	b, budgetErr := loadBudget(dir)
+	if err := cfg.retire(dir); err != nil {
+		return err
+	}
+	if budgetErr == nil && b.Asks > 0 && cfg.Stdout != nil {
+		noun := "asks"
+		if b.Asks == 1 {
+			noun = "ask"
+		}
+		fmt.Fprintf(cfg.Stdout, "parle: the exchange took %s and used %d %s\n", took(cfg.now().Sub(b.First)), b.Asks, noun)
+	}
+	return nil
 }
 
 // retire archives a Codex session, leaves a Claude session unresumed, and
