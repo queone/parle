@@ -2,6 +2,20 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.12.0
+
+Changed:
+- Every review request header names the caller's directory, so a reviewer resolves relative paths there.
+- A Codex reviewer starts in an empty scratch folder and before had no sign of where the caller's files were.
+
+Decisions:
+- The header carries the directory instead of the guide asking for absolute paths, so every caller benefits at once.
+
+Risks:
+- No live Codex review ran with the new header before release.
+- A Codex reviewer's provider now sees the caller's directory path, which a Claude reviewer already got through
+  `--add-dir`.
+
 ## v0.11.0
 
 Added:

@@ -57,10 +57,11 @@ model, tokens, and time.
    spent budget ends the exchange with exit status 3.
 3. Without a named reviewer, parle keeps the caller's current reviewer, else picks the other agent type, and falls
    back to a fresh session of the caller's own type when the other CLI is missing or fails its first ask.
-4. parle puts a read-only header before the request and starts or resumes the reviewer in the caller's empty
-   scratch folder, so the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's
-   own instructions, and gives it read access to the working agent's directory. Each call stops at the earlier of
-   `PARLE_LIMIT` and the exchange deadline.
+4. parle puts a header before the request that names the caller's directory, for relative paths, and states the
+   read-only rules. It starts or resumes the reviewer in the caller's empty scratch folder, so the governed
+   repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions, and gives it
+   read access to the working agent's directory. Each call stops at the earlier of `PARLE_LIMIT` and the exchange
+   deadline.
 5. The reviewer answers into the caller's `.answer` file in the state folder; parle copies it to stdout, or
    publishes it to ANSWER: it walks from the temp root to the parle folder through folder handles, checks owner and
    mode on the opened folder, and creates ANSWER exclusively through it, keeping the `.answer` file when that fails.

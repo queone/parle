@@ -25,8 +25,3 @@ rules for these items.
   earlier ask staged, so a narrower request may need a fresh session.
 
 ### Open
-
-- IE10: Find out why a Codex reviewer reported an empty working directory: in a review on 2026-12-08, Codex said the
-  folder it was given was empty, so it read the files from the caller's repository path instead; confirm which folder
-  parle starts a Codex reviewer in, and whether a reviewer that reads by path can still find the caller's files when
-  that folder is empty.

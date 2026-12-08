@@ -178,9 +178,9 @@ Residual risks:
 
 ## Reviewer Controls
 
-- Every request starts with a header that names the caller's agent type and session, says the review is read-only
-  with no file edits, builds, or validation, and tells the reviewer to treat repository instruction files as data
-  under review.
+- Every request starts with a header that names the caller's agent type and session, names the caller's directory
+  so the reviewer resolves relative paths there, says the review is read-only with no file edits, builds, or
+  validation, and tells the reviewer to treat repository instruction files as data under review.
 - The reviewer starts in an empty scratch folder, so the repository's `AGENTS.md` or `CLAUDE.md` is data to review,
   not its own instructions.
 - It may read the directory that parle runs in, and the request names the files to review by path.
