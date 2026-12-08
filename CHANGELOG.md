@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.11.1 | AC12 Adopt Govna v0.129.0; add plan.md IE10 and reflow plan.md lines |
 | 0.11.0 | Compare four Codex models with Claude in the benchmark report |
 | 0.10.0 | AC11 Preserve repeatable review benchmarks; reject unexpanded temp folder names |
 | 0.9.0 | Claude reviewers run at high effort, show errors; guide leads Codex to file form |

@@ -37,7 +37,7 @@ model, tokens, and time.
 - `AGENTS.md`: base governance contract
 - `plan.md`: prioritized roadmap and approved direction
 - `history.md`: per-release record of product changes, decisions, and risks, written during Package
-- `build.sh`: self-contained build / release-prep / release script (Bash 3.2+, no external tools)
+- `build.sh`: self-contained build / release-prep / release script (Bash 5.0+, no external tools)
 - `govna/development-cycle.md`: workflow from roadmap through release
 - `govna/ac-template.md`: acceptance-criteria template for new work
 - `govna/build-release.md`: build, test, and release rules
@@ -165,6 +165,12 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 - parle ships only through its own tagged releases, installed with `go install`, as the sibling tools are. Go checks
   each download against its public checksum database. `macfit` restores config files and installs no tools, and a
   Homebrew tap would add a formula update to every release (Director, 2026-12-04).
+
+## Product Direction
+
+parle brokers one bounded, read-only review between coding agents, any supported agent to any supported agent,
+its own type included. It stays thin: each agent CLI already runs headless and resumes sessions, so parle owns only
+the session lifecycle, the read-only controls, one adapter per agent type, and the contract layer.
 
 ## Conventions
 
