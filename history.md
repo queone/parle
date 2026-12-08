@@ -2,6 +2,23 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.11.0
+
+Added:
+- Four Codex models reviewed the frozen benchmark at medium effort.
+- The run history preserves the interrupted GPT-6.1-Sol attempt alongside its completed retry.
+
+Changed:
+- Claude and Codex results share column widths, local timestamps, and durations rounded to minutes and seconds.
+- Finding counts link to each review's output so readers can inspect the reported severity.
+
+Decisions:
+- Codex costs appear as unavailable because the CLI reported tokens without a dollar amount.
+
+Risks:
+- Codex reported neither the effective model nor the effective effort.
+- The case-variant filesystem claim still lacks runtime confirmation.
+
 ## v0.10.0
 
 Added:

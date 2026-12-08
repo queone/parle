@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "provider": "openai",
+  "interface": "codex exec",
+  "requested_model": "gpt-6-luna",
+  "reported_model": null,
+  "requested_effort": "medium",
+  "reported_effort": null,
+  "final_agent_message": "No issues found. F1 and F2 appear fully resolved in the reviewed source: temporary state is directed outside the resolved worktree, and the adversarial release regressions exercise each guard across stacks and require refusal before push.\n\nThe snapshot has no Git metadata, so I could not inspect a repository diff or confirm diff-specific claims. I reviewed the requested source, templates, spec, and generated evidence directly. I did not run builds, tests, or validation commands.",
+  "partial_agent_messages": [],
+  "turn_completed_usage": {
+    "input_tokens": 357390,
+    "cached_input_tokens": 297216,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 2796,
+    "reasoning_output_tokens": 948
+  },
+  "failure_events": [],
+  "stderr": ""
+}

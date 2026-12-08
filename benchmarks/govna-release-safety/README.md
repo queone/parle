@@ -174,10 +174,15 @@ print(json.dumps(envelope, indent=2))
 ```
 
 Python and the wrapper, not the model, write result files. The Claude budget option bounds reported API spend;
-it does not establish actual billed cost. Codex has no cost cap in this recipe: arrange the authorized provider-side
-spend limit before starting it, or do not run it. Every adapter needs a wall limit and an authorized spend bound.
-Preserve failed attempts and partial usage. Do not infer success from exit 0 or a JSON `subtype` of `success` alone:
-the original interrupted Fable outputs have that subtype but `is_error=true` and exit 1.
+it does not establish actual billed cost. This Codex recipe uses ChatGPT-account authentication. Its JSONL reports
+token usage but no per-call USD cost. ChatGPT-authenticated Codex uses plan allowances and applicable credits;
+API-key authentication uses separate API pricing. Eligible Enterprise or Education workspaces may show credit usage
+and an estimated per-chat cost in ChatGPT Desktop when an admin enables member cost visibility. Those estimates are
+not invoices. See [Codex usage and billing](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
+and [viewing Work and Codex usage](https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop).
+Every adapter needs a wall limit and an authorized spending bound. Preserve failed attempts and partial usage. Do not
+infer success from exit 0 or a JSON `subtype` of `success` alone: the original interrupted Fable outputs have that
+subtype but `is_error=true` and exit 1.
 
 The repeat Claude recipe adds an explicit model and budget to the historical arguments. Give it a new comparison
 variant, such as `claude-read-tools-budgeted-v1`. The Codex recipe uses its read-only shell sandbox and ignores user

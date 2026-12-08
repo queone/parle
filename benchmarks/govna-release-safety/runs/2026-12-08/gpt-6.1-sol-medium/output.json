@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "provider": "openai",
+  "interface": "codex exec",
+  "requested_model": "gpt-6.1-sol",
+  "reported_model": null,
+  "requested_effort": "medium",
+  "reported_effort": null,
+  "final_agent_message": null,
+  "partial_agent_messages": [
+    "I’ll inspect the diff and release paths read-only, focusing on F1/F2 and concrete regressions.\n",
+    "F1 now keeps temporary roots outside the worktree, and F2 tests actual corruption with guard-specific refusals before push; I’m checking the stack hooks and prep boundaries for regressions.\n"
+  ],
+  "turn_completed_usage": null,
+  "failure_events": [
+    {
+      "type": "error",
+      "message": "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 12:22 PM."
+    },
+    {
+      "type": "turn.failed",
+      "message": "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 12:22 PM."
+    }
+  ],
+  "stderr": ""
+}

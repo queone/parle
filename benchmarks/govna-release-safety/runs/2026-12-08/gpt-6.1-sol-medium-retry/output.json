@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "provider": "openai",
+  "interface": "codex exec",
+  "requested_model": "gpt-6.1-sol",
+  "reported_model": null,
+  "requested_effort": "medium",
+  "reported_effort": null,
+  "final_agent_message": "No issues found. F1 and F2 are fully resolved in the inspected source and diff, with no concrete regression or inadequate behavioral regression identified.\n\n- **F1:** Temporary roots are physically resolved, excluded from the worktree, and given writable external fallbacks. Coverage includes every stack, local path variants, cleanup on success/refusal, Rust token stability, and Go compiler temporary state.\n- **F2:** Every stack now receives actual staged-tree, committed-tree, message, cleanliness, and tag-target corruption. Each regression requires the specific guard refusal and no push attempt or remote mutation; parity bindings reference these tests.\n\nNo further implementation correction is indicated. Ratify and Package remain pending Director-owned steps.\n\nReview remained read-only; no builds, tests, or validation were run.",
+  "partial_agent_messages": [],
+  "turn_completed_usage": {
+    "input_tokens": 655349,
+    "cached_input_tokens": 572416,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 2131,
+    "reasoning_output_tokens": 379
+  },
+  "failure_events": [],
+  "stderr": ""
+}

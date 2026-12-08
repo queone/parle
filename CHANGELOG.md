@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.11.0 | Compare four Codex models with Claude in the benchmark report |
 | 0.10.0 | AC11 Preserve repeatable review benchmarks; reject unexpanded temp folder names |
 | 0.9.0 | Claude reviewers run at high effort, show errors; guide leads Codex to file form |
 | 0.8.0 | AC10: Answers go only to private parle.* folders, so Codex rules can allow parle |

@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "run_id": "2026-12-08-gpt-6.1-sol-medium-retry",
+  "source_sha256": {
+    "stdout.jsonl": "c7c6ba0f8055197956f3233e5575c25b1818de9beea5252f685fecc7c8ee0d22",
+    "stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "envelope.json": "42a8924f88d26e9d90e22aff9162793520ecd041ae0ac4f97d3ce2b62bd86c90",
+    "runtime_request": "06abfe65bb3c724f2a3bd186fe124abaf3e06e27291bc02e31275dda18ab9bf6"
+  },
+  "curation": {
+    "removed_fields": [
+      "thread_id",
+      "command-execution event bodies",
+      "account/session metadata"
+    ],
+    "extracted": [
+      "final agent_message",
+      "turn.completed usage",
+      "failure events"
+    ],
+    "personal_path_replacement": "The final answer contained no personal path; session and account metadata were omitted.",
+    "partial_progress": "Not applicable; final answer returned.",
+    "metrics": "Wall duration, exit status, usage, and finding text retained; unavailable values remain null."
+  },
+  "comparison_variant": "codex-readonly-clean-config-v1",
+  "recipe": {
+    "cwd": "fresh empty scratch directory outside extracted inputs",
+    "command": [
+      "codex",
+      "exec",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--ignore-user-config",
+      "--ephemeral",
+      "--model",
+      "gpt-6.1-sol",
+      "-c",
+      "model_reasoning_effort=\"medium\"",
+      "--json",
+      "-"
+    ],
+    "stdin": "Frozen fixture request with only <fixture-root> replaced by this run's reviewed archive path.",
+    "concurrency": "One model call; no other review ran concurrently.",
+    "timeout_seconds": 900
+  },
+  "timestamp_source": "Wrapper UTC process start/end and monotonic elapsed duration.",
+  "fixture_tree_sha256": "57bfac5a9a3f4f1fbf90962be29f46c25d228f1682262f863f885f51e26fcfce",
+  "request_sha256": "06abfe65bb3c724f2a3bd186fe124abaf3e06e27291bc02e31275dda18ab9bf6",
+  "portable_request_sha256": "7c5f00dd47318c382cba247890b943cb41f6cfed4adb386f0246676b887f052c",
+  "cli_version": "0.173.0",
+  "requested_model": "gpt-6.1-sol",
+  "reported_model": null,
+  "requested_effort": "medium",
+  "reported_effort": null,
+  "reported_effort_evidence": "Explicit CLI configuration requested medium; output did not report effective effort.",
+  "process_status": "returned",
+  "exit_code": 0,
+  "wall_seconds": 67.95757454202976,
+  "reported_cost_usd": null,
+  "cost_status": "unavailable; the Codex CLI and ChatGPT account did not report per-attempt cost."
+}
