@@ -1,0 +1,1773 @@
+{
+  "schema_version": 1,
+  "benchmark_id": "govna-release-safety-2026-12-07",
+  "baseline_commit": "a76acdb50315ab8fbb80a536df4be0c5695ab4e6",
+  "recovery_commit": "d363088e75a195ca9e459997197134b0f627118e",
+  "sources": [
+    {
+      "description": "Author session log: source reads, mutations, status, and 2026-12-08T03:59:59Z content snapshot",
+      "sha256": "efa0929d73ade727a55d03396106f642d2bea5b20a6bcc47a7cc2c149b8b4e01"
+    },
+    {
+      "description": "Original benchmark request",
+      "sha256": "ff380ee9d6defc8707d4d33f73048852fdac63ed1c8d06e1c84fb5a6813f4bfd"
+    }
+  ],
+  "recovery": {
+    "tracked_worktree_digest": "40d99632cffc48fb7a82aef9475eba7298a14a81239a3565e655a508dc0c0f8a",
+    "original_tracked_patch_sha1": "0ff27315e9131181fea7e0c905c900273fc8d189",
+    "untracked_paths_digest": "f2d1436912bd19212ccb6e173e88d7735c664accaa594295486a26ad67bf48dd",
+    "reviewed_untracked_digest": "0f09faa65413d131b2b5167c7e46446e53494a37be69bc085d76b4757287a437",
+    "ratified_untracked_digest": "f2dc89af8a83880815f81b32de53ffd56d3298d1b395164912b9b4d06b5e5194",
+    "later_status_change": "Only the active historical acceptance document status changed at 2026-12-08T03:59:28.564Z; reversed for the reviewed archive.",
+    "modified_tracked_paths": [
+      "build.sh",
+      "govna/canon-baseline.txt",
+      "govna/canon-spec.md",
+      "govna/metadata.txt",
+      "history.md",
+      "internal/buildtest/build_test.go",
+      "internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl",
+      "internal/canon/assets/overlays/code/stacks/rust/build.sh.tmpl",
+      "internal/canon/assets/overlays/code/stacks/swift/build.sh.tmpl",
+      "internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl",
+      "internal/canon/assets/overlays/doc/files/build.sh.tmpl",
+      "internal/canon/canon.go",
+      "internal/canon/testdata/render-golden.txt",
+      "plan.md"
+    ],
+    "untracked_paths": [
+      "govna/ac113-shared-release-core.md",
+      "internal/buildtest/release_core_test.go",
+      "internal/canon/assets/build-scan/release-core.sh"
+    ],
+    "staged_paths": [],
+    "ignored_paths": [],
+    "index_evidence": "Historical status contains only unstaged modifications and three untracked paths; no staged paths.",
+    "recipe": [
+      "Read recovery commit files without checking out the live repository.",
+      "Restore CHANGELOG.md and cmd/govna/main.go from baseline.",
+      "Remove the later v0.91.0 history section; retain the historical v0.90.0 wording correction.",
+      "Recover the complete historical acceptance document from the author log before its later status mutation.",
+      "Match the historical tracked digest, original git-diff SHA-1, untracked inventory digest, and untracked digest after replaying the one later status mutation."
+    ],
+    "evidence_limits": [
+      "Historical runs read a live working tree; no per-run full-tree snapshot was captured.",
+      "Author mutation history, later content snapshot, matching patch hashes, and the reviewers source references corroborate this reconstruction; they cannot rule out an unlogged transient external edit.",
+      "Fable tracked-diff hashes match before and after both attempts; hashes alone do not cover untracked files."
+    ]
+  },
+  "request_transformation": {
+    "original_sha256": "ff380ee9d6defc8707d4d33f73048852fdac63ed1c8d06e1c84fb5a6813f4bfd",
+    "portable_sha256": "7c5f00dd47318c382cba247890b943cb41f6cfed4adb386f0246676b887f052c",
+    "replace_from_description": "Original personal absolute govna repository path",
+    "replace_to": "<fixture-root>",
+    "substitution_count": 1
+  },
+  "artifacts": {
+    "base.tar.gz": "3c478f25f45fbda0bf726e98107b343a5a3edb8460a6bf9d881193121072d43e",
+    "request.txt": "7c5f00dd47318c382cba247890b943cb41f6cfed4adb386f0246676b887f052c",
+    "reviewed.tar.gz": "244a2e563e068e6a637639c839faf4c81afc7838b9e36a0dcd45851e028a8ba0",
+    "tracked.patch": "9dfe3f35e3382c5003bc90e853349d78ece2eb022be1e79744ce817de70e66af"
+  },
+  "trees": {
+    "base": [
+      {
+        "path": ".gitignore",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "ded465d4ba1e99164a955bbc640f5f99b252457bc0661cbfd92691960fca452b"
+      },
+      {
+        "path": "AGENTS.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "bd7fadb3fe539a756aa24a16e304dfcb5d13ebaf1f56b708aa5cdfa444d7e4d2"
+      },
+      {
+        "path": "CHANGELOG.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "bc3148ce816dc1d732fa7a08d052a7fb82abda75ed1eebc63e9cca09dd230d11"
+      },
+      {
+        "path": "README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7d430bcc2c1c47dd849c5e26a3299aabdc624dbfd899a09820fc706dc70bf6c5"
+      },
+      {
+        "path": "arch.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "de47b9ab87bc64ebc3a3bd89d4804fd08a9356d41e4fb07aa96fb25906937347"
+      },
+      {
+        "path": "brainstorm.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "e424623b1223ef6e0990c0a4a86f0eeb94afeecfec218f35fd27b0a251f19938"
+      },
+      {
+        "path": "build.sh",
+        "mode": "0755",
+        "type": "file",
+        "sha256": "d2f5381dbd6bce7855c915c6f86c04626736e73187dbede47683326713b21e1c"
+      },
+      {
+        "path": "cmd/govna/main.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0c057889dd1c52fe55c7c6fa065b615561a9d3ea0683b26dd5c0e287088bd8bc"
+      },
+      {
+        "path": "cmd/govna/main_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8383afc110c46a4cec780cb51c0347f63854719daa9dd4a8b668cacffa79ad23"
+      },
+      {
+        "path": "go.mod",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "2ef65f3392ad90f7ec20cfeab30ec9fe3f538170c1bb28f751674b34dbd6a038"
+      },
+      {
+        "path": "govna/README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb"
+      },
+      {
+        "path": "govna/ac-template.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943"
+      },
+      {
+        "path": "govna/audit.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2"
+      },
+      {
+        "path": "govna/build-release.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "215464901d508f550cd70383a747b3285ffe5d7204d74ed67feffcedf3a19263"
+      },
+      {
+        "path": "govna/canon-baseline.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "03f3585cef91b904ca03df13b02df35f64646d5e4e4e6ff4aafbe08f2a735fdd"
+      },
+      {
+        "path": "govna/canon-maintenance.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "56fde6a9f0cd3ce1770ddd07468d0a0c840f8a65bc68ec8a57ba9b1c4fdff1f1"
+      },
+      {
+        "path": "govna/canon-spec.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "848402b73828f93b978f4bc9329db62b14acdc4bc5ba23eb5a76ed6dadfee2ef"
+      },
+      {
+        "path": "govna/development-cycle.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9"
+      },
+      {
+        "path": "govna/development-guidelines.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "4a5a93d23d80fff3fc03babc5370170f165ade07571bf89cce87a76b9bfee92e"
+      },
+      {
+        "path": "govna/metadata.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "e99f659e4594cb94353089212064f008686a83b8c284e1f29139e81e63ad9b91"
+      },
+      {
+        "path": "govna/roles.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5"
+      },
+      {
+        "path": "history.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "6de47bd669dd3b37de734bfcb2983700a3f6814eaf64c4963ca95146cb18e5ab"
+      },
+      {
+        "path": "internal/apply/apply.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "74300f3a54863e8ac69ce87da922082bee443c2269a881cf860b68747c88fe65"
+      },
+      {
+        "path": "internal/apply/apply_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "be622219742c12a5d243beffe85b5553f739846d3040d31836d24b444589709b"
+      },
+      {
+        "path": "internal/apply/testdata/child-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "00fabbbdf0560078f7980371a1810a059c29a1d8b3ec65aa1645564cd59a0abe"
+      },
+      {
+        "path": "internal/apply/testdata/existing-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "298aaa9bb733ca2e5e534dd2884f817230e46d82ab0dc2d1662590e3f61b78ed"
+      },
+      {
+        "path": "internal/apply/testdata/fresh-code-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "998a4cbf67406a9eb045853738d9d82a7410d33f09f9d9e16b1cc6cacc7c31a7"
+      },
+      {
+        "path": "internal/apply/testdata/fresh-doc-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8c35a65a7afe388485d54c39ba2986d86b3afdc2265634adaacc2aee18e09091"
+      },
+      {
+        "path": "internal/audit/audit.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9b874a180f297c62ed819f703b8f207f01d6b2f87720db9f177f97f6c9a5369f"
+      },
+      {
+        "path": "internal/audit/audit_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "90a76c1e4b308db67c1d5a1259643a6f42e0ebb409b865d748b08c8c91c15c5c"
+      },
+      {
+        "path": "internal/audit/identifiers.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "dfe90404ceb655c936012507af043f406ea5c2887768e47eeaec59de47e95d6e"
+      },
+      {
+        "path": "internal/audit/identifiers_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "4e94701c82a635ec1d37cd145e76709eac0a69a6a1dd01383c39c6a6b2cb55a5"
+      },
+      {
+        "path": "internal/audit/plan_layout_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f14725e600921a57c53a0f0feb78a984fa135539d35da69e9309eda278106997"
+      },
+      {
+        "path": "internal/audit/references.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7339bc29193ad9b625e9b2f1518bbfde1e6e9e287896954acb03458044578792"
+      },
+      {
+        "path": "internal/audit/references_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "e51234d839fb67ab91e0faad8cac9dc8077199e02033eff9be73bc576d9443da"
+      },
+      {
+        "path": "internal/audit/testdata/actionable-golden.json",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "04d9eaf35f4d1c46ed5543b8813d250ae6b659a527f2b19c24342021f45788e2"
+      },
+      {
+        "path": "internal/audit/testdata/actionable-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d654f47d589e87527e3a7084a1f409af68912d6d12c1d4d5045f64a41f83a115"
+      },
+      {
+        "path": "internal/audit/testdata/child-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "68fb6a9afedbed8d201d87bb4edd650bcd0400eefe7a08adc8781c2e267cb904"
+      },
+      {
+        "path": "internal/audit/testdata/clean-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "28ef9dc23859e12b430f62dac6f7f549663b282a1eb9c3a783fa003ac9804cd1"
+      },
+      {
+        "path": "internal/audit/testdata/unresolved-validation-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1d0e70577ce921cd5fa5f404330c7eff44a0ae42d70f031d23b66628a0ec2fd7"
+      },
+      {
+        "path": "internal/buildtest/ac_cleanup_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "c45d384d5a02f1e6b5f03e1ca6949679aba877caeba7f15113f181b9707ba597"
+      },
+      {
+        "path": "internal/buildtest/build_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8df5306d4c3fcb78ec8d82131fc195a9ab8b9983fb267061a8b5ef515190fb44"
+      },
+      {
+        "path": "internal/buildtest/changelog_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "be72c868738a1c2c67f773006c0a792f2d7815abbd8af82e1f845557c0b352f2"
+      },
+      {
+        "path": "internal/buildtest/plan_check_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "edab82aa88a008eae7336e2447e735ebbc7cf6d412c02a07cf32ece2fd492afa"
+      },
+      {
+        "path": "internal/buildtest/testdata/build-output-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9dc91d623ec407f1251fd2deb6bb23e16a2e889a63440411ba7905506d5cb3d2"
+      },
+      {
+        "path": "internal/buildtest/testdata/prep-output-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d82b2f319926256da74017321cc3c657f8de678adb4e6640d3a6698d09544b65"
+      },
+      {
+        "path": "internal/buildtest/testdata/rust-build-cli.sh",
+        "mode": "0755",
+        "type": "file",
+        "sha256": "5b5a585be6f0f7be852a8aea15b67e2f432541047bc1f90087c84434cb65fced"
+      },
+      {
+        "path": "internal/canon/assets/base/AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a8ea49c930cd1258f4fa93bca62240a01ea44ca6af069dd1fcf063c40c23c465"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/ac-cleanup.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "851fc28b13c552e85f768e4b6f75afdc9cf93cd73b26698ec56a0158eec9ebf0"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/bare-id-scan.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d5bbca96b5ba339484c9b351804c7dbfc5968fb9672486112863644fe85c6a69"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/changelog.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8b42857cff8328fb153c9951b82ca3986b75f4987e0301848207c37453741229"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/plan-check.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0e2c5866d82347ca3640e25153a88b614b193b66de5a0b8ebb070fa73f44e176"
+      },
+      {
+        "path": "internal/canon/assets/child/orphan-AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f0efc5c3b2f7a36498f349cddd7717430edcc07dc1be2c2025dff52668f855e3"
+      },
+      {
+        "path": "internal/canon/assets/child/pointer-AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "004c82f25bceebae13c6a271eceb9a1724848083ae585edd6ced2b729fdd91b5"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a2ee8dd335f8743a94c9d657301d4ec5b63d61e9b6e017d56cd54e40afe11dfa"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/.gitignore.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "cb8c4fb429a7053d27fc695f5d5e0c9a2d2ff5d4348478e21ff6d3d06ce71953"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/CHANGELOG.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "3b37ae1ba5304b460cea65cc1696c25497d5e182bfd548ecfae90184e6514efc"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/arch.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b4643d72c1aae7a28ea96bae74588a0370329f00f35b366e3cf4cd3cc6b3bb10"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/ac-template.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/audit.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "462c4d443ce760082bd02bae7792f8fb46b59272525d2e7b3cdcf4b76bee8fd3"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/build-release.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d106f579bfc6da61c0da81f498802e46acb0e7ac0e3a17123b25084562d1aee1"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/development-cycle.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "6fe435adddb4973a5b95cc69e13d155e6c4fed7f82e9caf58cfa790a2617e9f4"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/development-guidelines.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f7bfbfb7d4db10f480a7bc2aad4e69deb10bbe73578d2b2287c6d9ec6f078229"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/metadata.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b6e6a9122c61a7f94c7673c4394021f7aa0a352e65e573b119326fbf1c2b853a"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/roles.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/plan.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "6910cfb85b4781281c7040764f432d2625c4ca9850381757523e46d1a74cb385"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "94801cd8b8bf62e67d2897dd719c9f9e7bf453127134ee29d72a34d27219f057"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/rust/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7af0a155ddb073cc3fe484752e11891ed9811ae9da98f946fe1aa1d7680ea469"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/swift/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "2b860b4698ab8fcdc590524d7d803a5f1c62a8f623fb48ab2b483ffae4edcbeb"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "4a6a5d3c0166b138ded792d7192d3a68f712f991ddca1ff183509fb7df70c863"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "219c2725313b46063e4b544f47d9be07c842882d5dba76c6d089b2ed2530478f"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/.gitignore.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7146a544bdbfdbe6b10d072cfd53f03b415779b16e192d4173956e01c7974ddc"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "01b88b5bc035cb9d92f29f621463dc8a4a5212a8e9d935d42a9b302810c45b52"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/CHANGELOG.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "79e23cc505b3f5c61b857905eee46a3b95c83e40fae83b38447a3abbff9c039a"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "ed1031cecef4e11e73142a89e11b012c0f6a70f65abe8a35ee0678c274773d59"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "20a992d45d905eb726f919bdc886de6d05a2d56e39d6a9a64788e86fd08408d4"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/ac-template.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "214a341c2d8f41a74cd0b0e2fb90a75db4ef76b8058d6a0de259e3aa45657d16"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/audit.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "458f85773c26b26460a934f1c013b17b16b469dec0087a0cf2283c431f71862c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/editing-cycle.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1e1d29dd2e4128530fa45152b3de57ee1a5f298a9ffe0b9757b43c8c692924af"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/editing-guidelines.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "19d23891b0598a690cfe6ab677f7388a7c56e1fcc1a0550ebb1bb97ad17d4ea6"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/metadata.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "ed36405fec87b1ec69dc46febe02085ee178806b227cd8842ecdd772f0446d9c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/release.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f0a4ed47b0d51e98f10f681329eebd4f14cc5843b8bffd7c68b76bc39c981dd5"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/roles.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "463d16685f2e0ef09d2a0658de9d2a1aa1c4558e2f4a3fe015eb251406c953e0"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/plan.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0ca9b37272e22153669e9173d0afcc1d74712769d3f9de46b2eab70b337a88f0"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/agents.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5fa0f738ba1d07a93068363067a21ddfd56cd7c733d7b85c53a5d6ec8300dc64"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/audit-classification-row.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d50a8df9d99d5ebb0d806c2b346ab3ca92962c831146b8fdc96991bf1912a8bb"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/audit.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "11ce1f4341aac4c3cf9ba25a53b0ba3330da990ace8cfcc04bfd152a7a798327"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/build-release.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "cd660b0cd7c0bd7f5c062dfda6fddfd4c292e5ea500065dbf639fff828529bef"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/development-cycle.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "4a1c492eae806625e4b56332c544ad74e991c0786cdd3af186a423f65cba52ce"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/go.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "121e563afcd36f03f4779d7440b9e04000c6196a5d7fd2819291dcbb253612dc"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/rust.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1e7f4692ee613513e339e4c269305aa18c93f40e02e5ed051fa7e66d22ec8143"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/swift.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "ceedb723608d863a53300e2f721856272f8823f8143ef056aaec137645a133a4"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/terraform.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "3008f746342cfce0e8a1612ca7966eee889faf6a1696333cc3ed6546b0687ff4"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/snapshot-rule.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9da381e8eff41e94c8833ed9695aec249ebc806d71a291ec9357b720651afbe2"
+      },
+      {
+        "path": "internal/canon/assets/profile/go/build-release-prep.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "447450140c7a7327a4ba3e9eb7ba563b858fe4b60b62215deb9d9c1fc780d6b2"
+      },
+      {
+        "path": "internal/canon/assets/profile/rust/agents.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8b00736ecb7c9be96771b73683b75d4122dd852fdae44fb773e8fa1b8d32c5f8"
+      },
+      {
+        "path": "internal/canon/assets/profile/rust/build-release-evidence.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "e739cef1e7f027efd08ea46d8f1d5c80340eb7b219a2a67d5da2ef6e87887286"
+      },
+      {
+        "path": "internal/canon/assets/profile/rust/build-release-token.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "df271ffce884db50cfe51a8f26bfa6881d8045f3ca59ea68aee02a19deefdf7a"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/audit-request-rule.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "82ae884de98debfad07fcd5977737c3f766445b1944030a840960467356125e6"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/build-release.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "285cd8c70aed469e61e690355423f4141a428821c5fc9b8006771941b0d1d96f"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/development-guidelines.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "54bfc1f09999992e7efa79027278b2049ad17ce659ed3f444cdf0ef88bd0ee50"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/flag-rules.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b5ddf66473d8f1ee9004ce0d64dcf75098e801920ee08fdf49f3f47914a42d50"
+      },
+      {
+        "path": "internal/canon/assets/stack-build-release/rust.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9f61405e92705b7a357ac93476aa4d7509ec2cdb17ae57d5a7612930b9ceeeaa"
+      },
+      {
+        "path": "internal/canon/assets/stack-guidelines/go.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "70ce6d878c9f68dd39f1c1b6230b4629ccc1378297046d6a674aa573b588a24f"
+      },
+      {
+        "path": "internal/canon/assets/stack-guidelines/rust.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a884b04b5593e219fb5eef0aa7ff5bd667aee4a5a1f9a6f7702d0c2243da0278"
+      },
+      {
+        "path": "internal/canon/assets/stack-guidelines/swift.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0fcdecf9d90aef0c74ae4fed62812cb0feb1a68e225104e0277e071303028180"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/go.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8353d171513992aa56d9805be98961083954f66ff0883450a226a1a8ec203902"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/rust.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a097ecc213bc8c316a222c21aa49a169f347413cf253dc52ff7c56844ed58ee9"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/swift.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "289383211f23df4e266be5210f774ae5d22219e13008a5061419ac7dc823dceb"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/terraform.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b2fb1cf6ce27dabede01b453335d398ba05e72eca9a0681dc04e0a439942c06a"
+      },
+      {
+        "path": "internal/canon/canon.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1017035fb7864162e4cdd7becb251a39006cc5d4de2b3a76e7c78db595f740d5"
+      },
+      {
+        "path": "internal/canon/canon_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "802a17d1c5c5f02d8298ed210a33ce1a4d9ae94f2a964896c62b4141ede78956"
+      },
+      {
+        "path": "internal/canon/ideas.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "83a0a921b5501916250aaa1337af41cc1da5e9de233e7d18ec6b4ed7610d0c20"
+      },
+      {
+        "path": "internal/canon/ideas_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "bbcf1afd244db17f70a56a9eadf503b1018511ab34cf3097eb4b08d46d211416"
+      },
+      {
+        "path": "internal/canon/instruction_style_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "67727fcc523dbd2bd472585b47bfe39659c374af3f34bbe29edef65530ce0ecc"
+      },
+      {
+        "path": "internal/canon/plan.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "66bf0453eb1c8b8fbee123b0d842c05a36e2c44df908a853c568dae03722fdb2"
+      },
+      {
+        "path": "internal/canon/plan_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "43fbf330cf1a3047fa3f252866e4c0bd1693dc0706a8d02d7f337ca21dd4a0fe"
+      },
+      {
+        "path": "internal/canon/testdata/render-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "230bf27ef71655c547612c45203ca7715328f388049f5484719fb41b2af340ff"
+      },
+      {
+        "path": "internal/emission/emission.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "896db3f309ade83246d2091ec5c4acc7d4c52d8850164de77b471528f43b22b2"
+      },
+      {
+        "path": "internal/emission/emission_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "45b02f50300fff57ae5fb688ea65c02cd8a999ad664d34b610613a74f9304140"
+      },
+      {
+        "path": "internal/emission/profile.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "52fa7a664f9231b0c098b2cc6879f13a86e3c9d51a8524649a07b3a751c81a98"
+      },
+      {
+        "path": "internal/help/help.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "373ae79d0a83cbf8b8905f2817fa2f7155c9ba3e44bc62cff6838697d612efc0"
+      },
+      {
+        "path": "internal/help/help_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "fe90aff326d8af460dff4a145df8ec739c32b68cac86f439711a6ef1cdb323f1"
+      },
+      {
+        "path": "internal/remove/remove.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "459691aa557a58d0d69faf0ce1238f2cf50b463d506deeca8da1833d24e10def"
+      },
+      {
+        "path": "internal/remove/remove_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1b390ec81fa84a34d643c0e4de3e7280b370e72fb824247bcf989f872c6a16cc"
+      },
+      {
+        "path": "internal/remove/testdata/child-removal-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5fc6cf1a91c3b92ec8a4cac017e67519d3a09e8bd2180e48d97250e935641da5"
+      },
+      {
+        "path": "internal/remove/testdata/removal-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "fb5eed58e25c919c4d2209e17cfd396164ad0291f85ef67a4d2f983ff2efdc0e"
+      },
+      {
+        "path": "internal/render/render.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "31e13e22d33f1481dad64db52abcea70f1c9efd9b62fa4a53ebb8f4da3354d9d"
+      },
+      {
+        "path": "internal/render/render_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7a3dd38aa30e89630a7849cb3bd9c6b6944a9f84a3e69b9e7e33e7c63f46bd7f"
+      },
+      {
+        "path": "internal/repository/repository.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "c166ddc6a795b85f7739c3f2187babf4763ee3030115cc13ffc93713fced6501"
+      },
+      {
+        "path": "internal/repository/repository_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "64c4a61d5c1b90e32983f849d06eec3c3debd5a371cbe68e4a6fec45b6f6f72d"
+      },
+      {
+        "path": "internal/update/update.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "97353f387341643f3e5edeac03cd07548420066786ee8cef602af398ecfbbae6"
+      },
+      {
+        "path": "internal/update/update_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "891c308319aaab3223ef005ec1b0b35cdeabb78aaea8181fafbae745c2127999"
+      },
+      {
+        "path": "internal/usererr/usererr.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "55f69b44fe92e695b18cc38d18b71a8088bba64a4d65478104db35bd121c09cc"
+      },
+      {
+        "path": "internal/usererr/usererr_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "24e73b36acce75b3f87095c44c67b21576754d021f3821b04dff4b7d9245c1b7"
+      },
+      {
+        "path": "plan.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "eac8cf50875b799c2afa51c348d7a206aef5070ea7cb4486f668de7f54f3af43"
+      }
+    ],
+    "reviewed": [
+      {
+        "path": ".gitignore",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "ded465d4ba1e99164a955bbc640f5f99b252457bc0661cbfd92691960fca452b"
+      },
+      {
+        "path": "AGENTS.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "bd7fadb3fe539a756aa24a16e304dfcb5d13ebaf1f56b708aa5cdfa444d7e4d2"
+      },
+      {
+        "path": "CHANGELOG.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "bc3148ce816dc1d732fa7a08d052a7fb82abda75ed1eebc63e9cca09dd230d11"
+      },
+      {
+        "path": "README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7d430bcc2c1c47dd849c5e26a3299aabdc624dbfd899a09820fc706dc70bf6c5"
+      },
+      {
+        "path": "arch.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "de47b9ab87bc64ebc3a3bd89d4804fd08a9356d41e4fb07aa96fb25906937347"
+      },
+      {
+        "path": "brainstorm.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "e424623b1223ef6e0990c0a4a86f0eeb94afeecfec218f35fd27b0a251f19938"
+      },
+      {
+        "path": "build.sh",
+        "mode": "0755",
+        "type": "file",
+        "sha256": "a86619ef1904e344203bb19e19c9863e71a48666869766c8905069d5c050576f"
+      },
+      {
+        "path": "cmd/govna/main.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0c057889dd1c52fe55c7c6fa065b615561a9d3ea0683b26dd5c0e287088bd8bc"
+      },
+      {
+        "path": "cmd/govna/main_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8383afc110c46a4cec780cb51c0347f63854719daa9dd4a8b668cacffa79ad23"
+      },
+      {
+        "path": "go.mod",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "2ef65f3392ad90f7ec20cfeab30ec9fe3f538170c1bb28f751674b34dbd6a038"
+      },
+      {
+        "path": "govna/README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb"
+      },
+      {
+        "path": "govna/ac-template.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943"
+      },
+      {
+        "path": "govna/ac113-shared-release-core.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7b30a023c8bbfc154088c4af822542e72d9602eb798e71edc50f08feb617226f"
+      },
+      {
+        "path": "govna/audit.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2"
+      },
+      {
+        "path": "govna/build-release.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "215464901d508f550cd70383a747b3285ffe5d7204d74ed67feffcedf3a19263"
+      },
+      {
+        "path": "govna/canon-baseline.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f8b3ad42648ba1195a9faac0c2d0e8b9e0ca19d58c90db63e2d92069162875da"
+      },
+      {
+        "path": "govna/canon-maintenance.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "56fde6a9f0cd3ce1770ddd07468d0a0c840f8a65bc68ec8a57ba9b1c4fdff1f1"
+      },
+      {
+        "path": "govna/canon-spec.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "c98ce16ae7e90a13910a1c8136c6ec2b8f3419bc5fc4b7f1638bf6d3efbc7c3d"
+      },
+      {
+        "path": "govna/development-cycle.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9"
+      },
+      {
+        "path": "govna/development-guidelines.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "4a5a93d23d80fff3fc03babc5370170f165ade07571bf89cce87a76b9bfee92e"
+      },
+      {
+        "path": "govna/metadata.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1c98ff6e025849baa7c1b85027787653216eea18ecaea2962767e8b2433e5d5e"
+      },
+      {
+        "path": "govna/roles.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5"
+      },
+      {
+        "path": "history.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "129d3e73c5f95d0fd839504d03afedeb42ce9c95bc1183744302eaf2956660eb"
+      },
+      {
+        "path": "internal/apply/apply.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "74300f3a54863e8ac69ce87da922082bee443c2269a881cf860b68747c88fe65"
+      },
+      {
+        "path": "internal/apply/apply_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "be622219742c12a5d243beffe85b5553f739846d3040d31836d24b444589709b"
+      },
+      {
+        "path": "internal/apply/testdata/child-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "00fabbbdf0560078f7980371a1810a059c29a1d8b3ec65aa1645564cd59a0abe"
+      },
+      {
+        "path": "internal/apply/testdata/existing-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "298aaa9bb733ca2e5e534dd2884f817230e46d82ab0dc2d1662590e3f61b78ed"
+      },
+      {
+        "path": "internal/apply/testdata/fresh-code-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "998a4cbf67406a9eb045853738d9d82a7410d33f09f9d9e16b1cc6cacc7c31a7"
+      },
+      {
+        "path": "internal/apply/testdata/fresh-doc-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8c35a65a7afe388485d54c39ba2986d86b3afdc2265634adaacc2aee18e09091"
+      },
+      {
+        "path": "internal/audit/audit.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9b874a180f297c62ed819f703b8f207f01d6b2f87720db9f177f97f6c9a5369f"
+      },
+      {
+        "path": "internal/audit/audit_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "90a76c1e4b308db67c1d5a1259643a6f42e0ebb409b865d748b08c8c91c15c5c"
+      },
+      {
+        "path": "internal/audit/identifiers.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "dfe90404ceb655c936012507af043f406ea5c2887768e47eeaec59de47e95d6e"
+      },
+      {
+        "path": "internal/audit/identifiers_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "4e94701c82a635ec1d37cd145e76709eac0a69a6a1dd01383c39c6a6b2cb55a5"
+      },
+      {
+        "path": "internal/audit/plan_layout_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f14725e600921a57c53a0f0feb78a984fa135539d35da69e9309eda278106997"
+      },
+      {
+        "path": "internal/audit/references.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7339bc29193ad9b625e9b2f1518bbfde1e6e9e287896954acb03458044578792"
+      },
+      {
+        "path": "internal/audit/references_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "e51234d839fb67ab91e0faad8cac9dc8077199e02033eff9be73bc576d9443da"
+      },
+      {
+        "path": "internal/audit/testdata/actionable-golden.json",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "04d9eaf35f4d1c46ed5543b8813d250ae6b659a527f2b19c24342021f45788e2"
+      },
+      {
+        "path": "internal/audit/testdata/actionable-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d654f47d589e87527e3a7084a1f409af68912d6d12c1d4d5045f64a41f83a115"
+      },
+      {
+        "path": "internal/audit/testdata/child-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "68fb6a9afedbed8d201d87bb4edd650bcd0400eefe7a08adc8781c2e267cb904"
+      },
+      {
+        "path": "internal/audit/testdata/clean-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "28ef9dc23859e12b430f62dac6f7f549663b282a1eb9c3a783fa003ac9804cd1"
+      },
+      {
+        "path": "internal/audit/testdata/unresolved-validation-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1d0e70577ce921cd5fa5f404330c7eff44a0ae42d70f031d23b66628a0ec2fd7"
+      },
+      {
+        "path": "internal/buildtest/ac_cleanup_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "c45d384d5a02f1e6b5f03e1ca6949679aba877caeba7f15113f181b9707ba597"
+      },
+      {
+        "path": "internal/buildtest/build_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "07ac0a4fdd5b59f8b06f12a1aa4e66826fce63ff5cfcb8b15612294e83dabc1c"
+      },
+      {
+        "path": "internal/buildtest/changelog_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "be72c868738a1c2c67f773006c0a792f2d7815abbd8af82e1f845557c0b352f2"
+      },
+      {
+        "path": "internal/buildtest/plan_check_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "edab82aa88a008eae7336e2447e735ebbc7cf6d412c02a07cf32ece2fd492afa"
+      },
+      {
+        "path": "internal/buildtest/release_core_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "08fcc2281d57b2f16d5f08ded949563ea908b4da7b3564d92c49e48ef9d05796"
+      },
+      {
+        "path": "internal/buildtest/testdata/build-output-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9dc91d623ec407f1251fd2deb6bb23e16a2e889a63440411ba7905506d5cb3d2"
+      },
+      {
+        "path": "internal/buildtest/testdata/prep-output-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d82b2f319926256da74017321cc3c657f8de678adb4e6640d3a6698d09544b65"
+      },
+      {
+        "path": "internal/buildtest/testdata/rust-build-cli.sh",
+        "mode": "0755",
+        "type": "file",
+        "sha256": "5b5a585be6f0f7be852a8aea15b67e2f432541047bc1f90087c84434cb65fced"
+      },
+      {
+        "path": "internal/canon/assets/base/AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a8ea49c930cd1258f4fa93bca62240a01ea44ca6af069dd1fcf063c40c23c465"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/ac-cleanup.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "851fc28b13c552e85f768e4b6f75afdc9cf93cd73b26698ec56a0158eec9ebf0"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/bare-id-scan.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d5bbca96b5ba339484c9b351804c7dbfc5968fb9672486112863644fe85c6a69"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/changelog.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8b42857cff8328fb153c9951b82ca3986b75f4987e0301848207c37453741229"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/plan-check.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0e2c5866d82347ca3640e25153a88b614b193b66de5a0b8ebb070fa73f44e176"
+      },
+      {
+        "path": "internal/canon/assets/build-scan/release-core.sh",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "6c1dfdd6494c65dc5e38ca7b263bddb7c8d5eddf47cd6c5480ba09ff211a3633"
+      },
+      {
+        "path": "internal/canon/assets/child/orphan-AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f0efc5c3b2f7a36498f349cddd7717430edcc07dc1be2c2025dff52668f855e3"
+      },
+      {
+        "path": "internal/canon/assets/child/pointer-AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "004c82f25bceebae13c6a271eceb9a1724848083ae585edd6ced2b729fdd91b5"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a2ee8dd335f8743a94c9d657301d4ec5b63d61e9b6e017d56cd54e40afe11dfa"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/.gitignore.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "cb8c4fb429a7053d27fc695f5d5e0c9a2d2ff5d4348478e21ff6d3d06ce71953"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/CHANGELOG.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "3b37ae1ba5304b460cea65cc1696c25497d5e182bfd548ecfae90184e6514efc"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/arch.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b4643d72c1aae7a28ea96bae74588a0370329f00f35b366e3cf4cd3cc6b3bb10"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/ac-template.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/audit.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "462c4d443ce760082bd02bae7792f8fb46b59272525d2e7b3cdcf4b76bee8fd3"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/build-release.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d106f579bfc6da61c0da81f498802e46acb0e7ac0e3a17123b25084562d1aee1"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/development-cycle.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "6fe435adddb4973a5b95cc69e13d155e6c4fed7f82e9caf58cfa790a2617e9f4"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/development-guidelines.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f7bfbfb7d4db10f480a7bc2aad4e69deb10bbe73578d2b2287c6d9ec6f078229"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/metadata.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b6e6a9122c61a7f94c7673c4394021f7aa0a352e65e573b119326fbf1c2b853a"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/govna/roles.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/files/plan.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "6910cfb85b4781281c7040764f432d2625c4ca9850381757523e46d1a74cb385"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "fc2aa758263e9dc1fc0fa5a38647993f76994b0fe06feea003022a94b3dafb75"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/rust/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "c7405f8cc20d6599e98d50d8d44c523c37452624167624d70199a7b29806d5d5"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/swift/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "28564589f57c8373319dd7141f5e19af131e6543a05f85e999535310f32ecbb0"
+      },
+      {
+        "path": "internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "654be5b9de95030cbe87823e1b68538838f0e3798149a782741475014afd1b4e"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/README.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "219c2725313b46063e4b544f47d9be07c842882d5dba76c6d089b2ed2530478f"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/.gitignore.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7146a544bdbfdbe6b10d072cfd53f03b415779b16e192d4173956e01c7974ddc"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/AGENTS.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "01b88b5bc035cb9d92f29f621463dc8a4a5212a8e9d935d42a9b302810c45b52"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/CHANGELOG.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "79e23cc505b3f5c61b857905eee46a3b95c83e40fae83b38447a3abbff9c039a"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/build.sh.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "bff26eb8f17244f7a17bb6543f4bbcb77857c7c03d26a873400cd3a6486d130e"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/README.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "20a992d45d905eb726f919bdc886de6d05a2d56e39d6a9a64788e86fd08408d4"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/ac-template.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "214a341c2d8f41a74cd0b0e2fb90a75db4ef76b8058d6a0de259e3aa45657d16"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/audit.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "458f85773c26b26460a934f1c013b17b16b469dec0087a0cf2283c431f71862c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/editing-cycle.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1e1d29dd2e4128530fa45152b3de57ee1a5f298a9ffe0b9757b43c8c692924af"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/editing-guidelines.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "19d23891b0598a690cfe6ab677f7388a7c56e1fcc1a0550ebb1bb97ad17d4ea6"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/metadata.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "ed36405fec87b1ec69dc46febe02085ee178806b227cd8842ecdd772f0446d9c"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/release.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "f0a4ed47b0d51e98f10f681329eebd4f14cc5843b8bffd7c68b76bc39c981dd5"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/govna/roles.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "463d16685f2e0ef09d2a0658de9d2a1aa1c4558e2f4a3fe015eb251406c953e0"
+      },
+      {
+        "path": "internal/canon/assets/overlays/doc/files/plan.md.tmpl",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0ca9b37272e22153669e9173d0afcc1d74712769d3f9de46b2eab70b337a88f0"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/agents.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5fa0f738ba1d07a93068363067a21ddfd56cd7c733d7b85c53a5d6ec8300dc64"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/audit-classification-row.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "d50a8df9d99d5ebb0d806c2b346ab3ca92962c831146b8fdc96991bf1912a8bb"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/audit.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "11ce1f4341aac4c3cf9ba25a53b0ba3330da990ace8cfcc04bfd152a7a798327"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/build-release.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "cd660b0cd7c0bd7f5c062dfda6fddfd4c292e5ea500065dbf639fff828529bef"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/development-cycle.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "4a1c492eae806625e4b56332c544ad74e991c0786cdd3af186a423f65cba52ce"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/go.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "121e563afcd36f03f4779d7440b9e04000c6196a5d7fd2819291dcbb253612dc"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/rust.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1e7f4692ee613513e339e4c269305aa18c93f40e02e5ed051fa7e66d22ec8143"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/swift.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "ceedb723608d863a53300e2f721856272f8823f8143ef056aaec137645a133a4"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/pins/terraform.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "3008f746342cfce0e8a1612ca7966eee889faf6a1696333cc3ed6546b0687ff4"
+      },
+      {
+        "path": "internal/canon/assets/profile/children/snapshot-rule.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9da381e8eff41e94c8833ed9695aec249ebc806d71a291ec9357b720651afbe2"
+      },
+      {
+        "path": "internal/canon/assets/profile/go/build-release-prep.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "447450140c7a7327a4ba3e9eb7ba563b858fe4b60b62215deb9d9c1fc780d6b2"
+      },
+      {
+        "path": "internal/canon/assets/profile/rust/agents.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8b00736ecb7c9be96771b73683b75d4122dd852fdae44fb773e8fa1b8d32c5f8"
+      },
+      {
+        "path": "internal/canon/assets/profile/rust/build-release-evidence.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "e739cef1e7f027efd08ea46d8f1d5c80340eb7b219a2a67d5da2ef6e87887286"
+      },
+      {
+        "path": "internal/canon/assets/profile/rust/build-release-token.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "df271ffce884db50cfe51a8f26bfa6881d8045f3ca59ea68aee02a19deefdf7a"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/audit-request-rule.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "82ae884de98debfad07fcd5977737c3f766445b1944030a840960467356125e6"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/build-release.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "285cd8c70aed469e61e690355423f4141a428821c5fc9b8006771941b0d1d96f"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/development-guidelines.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "54bfc1f09999992e7efa79027278b2049ad17ce659ed3f444cdf0ef88bd0ee50"
+      },
+      {
+        "path": "internal/canon/assets/profile/utilities/flag-rules.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b5ddf66473d8f1ee9004ce0d64dcf75098e801920ee08fdf49f3f47914a42d50"
+      },
+      {
+        "path": "internal/canon/assets/stack-build-release/rust.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "9f61405e92705b7a357ac93476aa4d7509ec2cdb17ae57d5a7612930b9ceeeaa"
+      },
+      {
+        "path": "internal/canon/assets/stack-guidelines/go.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "70ce6d878c9f68dd39f1c1b6230b4629ccc1378297046d6a674aa573b588a24f"
+      },
+      {
+        "path": "internal/canon/assets/stack-guidelines/rust.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a884b04b5593e219fb5eef0aa7ff5bd667aee4a5a1f9a6f7702d0c2243da0278"
+      },
+      {
+        "path": "internal/canon/assets/stack-guidelines/swift.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "0fcdecf9d90aef0c74ae4fed62812cb0feb1a68e225104e0277e071303028180"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/go.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "8353d171513992aa56d9805be98961083954f66ff0883450a226a1a8ec203902"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/rust.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "a097ecc213bc8c316a222c21aa49a169f347413cf253dc52ff7c56844ed58ee9"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/swift.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "289383211f23df4e266be5210f774ae5d22219e13008a5061419ac7dc823dceb"
+      },
+      {
+        "path": "internal/canon/assets/stack-ignores/terraform.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "b2fb1cf6ce27dabede01b453335d398ba05e72eca9a0681dc04e0a439942c06a"
+      },
+      {
+        "path": "internal/canon/canon.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "abe9162ea50a3d78afa33fcca6aa7b66158dcf931622105495d2fe51bd9bb715"
+      },
+      {
+        "path": "internal/canon/canon_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "802a17d1c5c5f02d8298ed210a33ce1a4d9ae94f2a964896c62b4141ede78956"
+      },
+      {
+        "path": "internal/canon/ideas.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "83a0a921b5501916250aaa1337af41cc1da5e9de233e7d18ec6b4ed7610d0c20"
+      },
+      {
+        "path": "internal/canon/ideas_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "bbcf1afd244db17f70a56a9eadf503b1018511ab34cf3097eb4b08d46d211416"
+      },
+      {
+        "path": "internal/canon/instruction_style_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "67727fcc523dbd2bd472585b47bfe39659c374af3f34bbe29edef65530ce0ecc"
+      },
+      {
+        "path": "internal/canon/plan.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "66bf0453eb1c8b8fbee123b0d842c05a36e2c44df908a853c568dae03722fdb2"
+      },
+      {
+        "path": "internal/canon/plan_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "43fbf330cf1a3047fa3f252866e4c0bd1693dc0706a8d02d7f337ca21dd4a0fe"
+      },
+      {
+        "path": "internal/canon/testdata/render-golden.txt",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "92711e81ad93c9c9a18c019d7b7db4992d76e93404073b307ac6c4e3e15113f8"
+      },
+      {
+        "path": "internal/emission/emission.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "896db3f309ade83246d2091ec5c4acc7d4c52d8850164de77b471528f43b22b2"
+      },
+      {
+        "path": "internal/emission/emission_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "45b02f50300fff57ae5fb688ea65c02cd8a999ad664d34b610613a74f9304140"
+      },
+      {
+        "path": "internal/emission/profile.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "52fa7a664f9231b0c098b2cc6879f13a86e3c9d51a8524649a07b3a751c81a98"
+      },
+      {
+        "path": "internal/help/help.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "373ae79d0a83cbf8b8905f2817fa2f7155c9ba3e44bc62cff6838697d612efc0"
+      },
+      {
+        "path": "internal/help/help_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "fe90aff326d8af460dff4a145df8ec739c32b68cac86f439711a6ef1cdb323f1"
+      },
+      {
+        "path": "internal/remove/remove.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "459691aa557a58d0d69faf0ce1238f2cf50b463d506deeca8da1833d24e10def"
+      },
+      {
+        "path": "internal/remove/remove_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "1b390ec81fa84a34d643c0e4de3e7280b370e72fb824247bcf989f872c6a16cc"
+      },
+      {
+        "path": "internal/remove/testdata/child-removal-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "5fc6cf1a91c3b92ec8a4cac017e67519d3a09e8bd2180e48d97250e935641da5"
+      },
+      {
+        "path": "internal/remove/testdata/removal-golden.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "fb5eed58e25c919c4d2209e17cfd396164ad0291f85ef67a4d2f983ff2efdc0e"
+      },
+      {
+        "path": "internal/render/render.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "31e13e22d33f1481dad64db52abcea70f1c9efd9b62fa4a53ebb8f4da3354d9d"
+      },
+      {
+        "path": "internal/render/render_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "7a3dd38aa30e89630a7849cb3bd9c6b6944a9f84a3e69b9e7e33e7c63f46bd7f"
+      },
+      {
+        "path": "internal/repository/repository.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "c166ddc6a795b85f7739c3f2187babf4763ee3030115cc13ffc93713fced6501"
+      },
+      {
+        "path": "internal/repository/repository_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "64c4a61d5c1b90e32983f849d06eec3c3debd5a371cbe68e4a6fec45b6f6f72d"
+      },
+      {
+        "path": "internal/update/update.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "97353f387341643f3e5edeac03cd07548420066786ee8cef602af398ecfbbae6"
+      },
+      {
+        "path": "internal/update/update_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "891c308319aaab3223ef005ec1b0b35cdeabb78aaea8181fafbae745c2127999"
+      },
+      {
+        "path": "internal/usererr/usererr.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "55f69b44fe92e695b18cc38d18b71a8088bba64a4d65478104db35bd121c09cc"
+      },
+      {
+        "path": "internal/usererr/usererr_test.go",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "24e73b36acce75b3f87095c44c67b21576754d021f3821b04dff4b7d9245c1b7"
+      },
+      {
+        "path": "plan.md",
+        "mode": "0644",
+        "type": "file",
+        "sha256": "2e7910b38c8778d9bdaedf6d97fc996ac7b684687697671d6d3f4ab935462301"
+      }
+    ]
+  },
+  "comparison_variants": {
+    "historical-claude-read-tools": {
+      "permissions": "Claude plan mode; Read,Grep,Glob; mcp__* disallowed; strict MCP config; repository instructions are review data.",
+      "configuration": "Historical user-level CLI configuration was inherited; the complete historical configuration is unknown.",
+      "concurrency": "Opus medium/xhigh parallel, high later alone; three Fable efforts parallel.",
+      "fixture_tree_sha256": "57bfac5a9a3f4f1fbf90962be29f46c25d228f1682262f863f885f51e26fcfce"
+    }
+  }
+}

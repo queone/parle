@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "run_id": "2026-12-07-opus-medium",
+  "source_sha256": {
+    "out.json": "a257d3f2224e0569555354f2b92de70a456f6ed8bb72e44a05d7f14055cce8cb",
+    "time.txt": "e720690b5543ee78fb2294b000aa9bfa72908b236796483c515bc2dd729cc5a2",
+    "err.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reviewer_transcript": "52f6fbf34cf8a3ccaac040c8602d3cdc7b8c3a01f8c28fb59aaddcc4fa0b5426"
+  },
+  "source_timing_text": "exit=0 secs=220",
+  "curation": {
+    "removed_top_level_fields": [
+      "session_id",
+      "uuid",
+      "credential_expires_at"
+    ],
+    "string_replacement": "Personal absolute home-path prefixes replaced with <home> throughout JSON strings.",
+    "answer_derivation": "Curated output.json result plus one trailing newline.",
+    "measurement_values": "Costs, usage, durations, completion flags, and finding text retained."
+  },
+  "timestamp_source": "Historical reviewer transcript first user and last assistant timestamps; message boundaries, not process start/exit.",
+  "historical_recipe": {
+    "cwd": "fresh empty per-effort scratch folder",
+    "command": [
+      "claude",
+      "-p",
+      "--permission-mode",
+      "plan",
+      "--tools",
+      "Read,Grep,Glob",
+      "--disallowedTools",
+      "mcp__*",
+      "--strict-mcp-config",
+      "--output-format",
+      "json",
+      "--add-dir",
+      "<fixture-root>",
+      "--effort",
+      "medium"
+    ],
+    "stdin": "original request bytes",
+    "stdout": "out.json",
+    "stderr": "err.txt",
+    "timing": "date +%s before and after process; status recorded immediately",
+    "concurrency": "parallel with xhigh"
+  },
+  "earlier_attempt": null
+}

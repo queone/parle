@@ -40,6 +40,8 @@ parle ask [CALLER] [REVIEWER] < request.md
   - When ANSWER appears during the ask or cannot be written, parle keeps the answer in the caller's `.answer` file in
     the state folder, names that file, and removes it at the caller's next parle call.
   - Use a new ANSWER name for each ask.
+  - Folder names containing a dot followed by six or more literal `X` characters are refused for ANSWER and OUTDIR.
+    Create the folder with `mktemp -d /tmp/parle.XXXXXXXXXX`, without `-t`; macOS keeps the template literally with `-t`.
 - The stdin form stays supported: without REQUEST and ANSWER, parle reads the request on stdin and writes only the
   answer bytes to stdout; it refuses a terminal or an empty stdin.
 - CALLER is the working agent's own session: `claude:<session-id>` or `codex:<session-id>`.
@@ -108,6 +110,17 @@ parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
 
 parle writes no harness settings.
 A repository or user that wants `end` and `sweep` to run on their own wires them to its agents' session hooks.
+
+## Review Benchmark
+
+[Last Results](benchmarks/govna-release-safety/LAST_RESULTS.md) compares model effort levels, review times,
+reported costs, and discoveries against a frozen govna source snapshot, with a date/time for each last run.
+The [repeat procedure](benchmarks/govna-release-safety/README.md) preserves the original method and detailed commands.
+
+1. Select an explicit model and authorize the run's cost and time bounds.
+2. Choose three effort levels the model supports and prepare fresh copies of the frozen inputs.
+3. Run each review in a fresh session using the documented read-only recipe.
+4. Append the results, assess discoveries, and refresh Last Results while retaining earlier runs.
 
 ## Codex Rules
 

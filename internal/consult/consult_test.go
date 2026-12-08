@@ -1733,6 +1733,60 @@ func TestFileFormAskRefusesAnExistingAnswer(t *testing.T) {
 	budgetUnchanged(t, e, caller)
 }
 
+func TestFileFormAskRefusesUnexpandedFolderTemplatesBeforeReview(t *testing.T) {
+	for _, name := range []string{"parle.XXXXXX", "parle.XXXXXXXXXX.ev9F4W3DXj", "parle.custom.XXXXXXXXX.random"} {
+		t.Run(name, func(t *testing.T) {
+			e := newFakeEnv(t)
+			folder := filepath.Join(e.root, name)
+			if err := os.Mkdir(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			caller := mustCaller(t, "codex:t1")
+			err := Ask(e.cfg, caller, "claude", "", e.request, filepath.Join(folder, "answer.md"))
+			if err == nil || !strings.Contains(err.Error(), "unexpanded mktemp template") ||
+				!strings.Contains(err.Error(), "mktemp -d /tmp/parle.XXXXXXXXXX (without -t)") {
+				t.Fatalf("ask = %v; want template refusal and recovery command", err)
+			}
+			if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
+				t.Errorf("refused answer folder changed: %v, %v", entries, err)
+			}
+			if e.calls("claude")+e.calls("codex") != 0 {
+				t.Error("a refused ask reached a reviewer")
+			}
+			budgetUnchanged(t, e, caller)
+		})
+	}
+}
+
+func TestCompareRefusesUnexpandedFolderTemplatesBeforeCreatingAnything(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+			e := newFakeEnv(t)
+			folder := filepath.Join(e.root, "parle.XXXXXXXXXX.ev9F4W3DXj")
+			if existing {
+				if err := os.Mkdir(folder, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := Compare(context.Background(), e.cfg, mustCaller(t, "codex:t1"), "", "", e.request, folder)
+			if err == nil || !strings.Contains(err.Error(), "unexpanded mktemp template") ||
+				!strings.Contains(err.Error(), "mktemp -d /tmp/parle.XXXXXXXXXX (without -t)") {
+				t.Fatalf("compare = %v; want template refusal and recovery command", err)
+			}
+			if existing {
+				if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
+					t.Errorf("refused output folder changed: %v, %v", entries, err)
+				}
+			} else if _, err := os.Stat(folder); !os.IsNotExist(err) {
+				t.Errorf("refused output folder was created: %v", err)
+			}
+			if e.calls("claude")+e.calls("codex") != 0 || exists(e.cfg.StateRoot) {
+				t.Error("a refused comparison reached a reviewer or changed state")
+			}
+		})
+	}
+}
+
 func TestFileFormAskRefusesSymlinks(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "codex:t1")

@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.9.0"
+const programVersion = "0.10.0"
 
 const programName = "parle"
 
@@ -49,6 +49,7 @@ func helpPage() usage.Page {
 			"Without REQUEST and ANSWER, ask reads the request on stdin and writes only the answer to stdout.\n" +
 			"ANSWER must be a new file in a private parle.* folder below $TMPDIR or /tmp, made with\n" +
 			"mktemp -d /tmp/parle.XXXXXXXXXX; parle writes it only after a successful ask, and never over a file.\n" +
+			"Folder names may not contain a dot followed by six or more literal X characters; do not use mktemp -t.\n" +
 			"compare's OUTDIR is an empty or new parle.* folder there. MODEL may not start with -.\n" +
 			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
 			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
@@ -96,6 +97,7 @@ Running parle
   Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.
   Make one private folder per exchange with mktemp -d /tmp/parle.XXXXXXXXXX,
   or a parle.* folder of mode 0700 inside your own temp folder, and write the request there first.
+  Do not use mktemp -t; parle refuses folder names containing a dot followed by six or more literal X characters.
   Then run parle ask REQUEST ANSWER, and later parle end, each on its own, with literal arguments:
   use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments,
   since a command rule cannot match them.

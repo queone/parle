@@ -1,0 +1,83 @@
+{
+  "duration_api_ms": 239062,
+  "stop_reason": "stop_sequence",
+  "total_cost_usd": 3.9317116,
+  "usage": {
+    "input_tokens": 34,
+    "cache_creation_input_tokens": 159255,
+    "cache_read_input_tokens": 1631798,
+    "output_tokens": 26425,
+    "output_tokens_details": {
+      "thinking_tokens": 20438
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 159255,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-fable-5-2": {
+      "inputTokens": 34,
+      "outputTokens": 26425,
+      "cacheReadInputTokens": 1631798,
+      "cacheCreationInputTokens": 159255,
+      "webSearchRequests": 0,
+      "costUSD": 3.9317116,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 20438,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 159255,
+      "canonicalModel": "claude-fable-5-2",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "api_error",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": true,
+  "num_turns": 43,
+  "subtype": "success",
+  "api_error_status": 429,
+  "result": "You've hit your monthly spend limit. Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.",
+  "type": "result",
+  "duration_ms": 239799,
+  "queued_turn_count": 0,
+  "result_index": 0
+}

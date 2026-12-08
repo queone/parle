@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "run_id": "2026-12-07-fable-medium",
+  "source_sha256": {
+    "out.json": "e4e7786a80b4ed228bc2b5bc718478529ec49a3258e76c807814d4ed737ea717",
+    "time.txt": "206197880115b8ee8eb9d8a8b9fb746402340cb2818e0fc6095efdc13066282e",
+    "err.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reviewer_transcript": "8f196fb4ba66ee9fbd69826bd1cbd814dac8d9c7f5be8e2da3ff08857384bd8e"
+  },
+  "source_timing_text": "exit=0 secs=201",
+  "curation": {
+    "removed_top_level_fields": [
+      "session_id",
+      "uuid",
+      "credential_expires_at"
+    ],
+    "string_replacement": "Personal absolute home-path prefixes replaced with <home> throughout JSON strings.",
+    "answer_derivation": "Curated output.json result plus one trailing newline.",
+    "measurement_values": "Costs, usage, durations, completion flags, and finding text retained."
+  },
+  "timestamp_source": "Historical reviewer transcript first user and last assistant timestamps; message boundaries, not process start/exit.",
+  "historical_recipe": {
+    "cwd": "fresh empty per-effort scratch folder",
+    "command": [
+      "claude",
+      "-p",
+      "--permission-mode",
+      "plan",
+      "--tools",
+      "Read,Grep,Glob",
+      "--disallowedTools",
+      "mcp__*",
+      "--strict-mcp-config",
+      "--output-format",
+      "json",
+      "--add-dir",
+      "<fixture-root>",
+      "--model",
+      "claude-fable-5-2",
+      "--effort",
+      "medium"
+    ],
+    "stdin": "original request bytes",
+    "stdout": "out.json",
+    "stderr": "err.txt",
+    "timing": "date +%s before and after process; status recorded immediately",
+    "concurrency": "parallel with the other two Fable efforts"
+  },
+  "earlier_attempt": "A three-effort Fable attempt at 2026-12-08T03:18:03.262Z returned usage-credit errors before reviews; files were overwritten by the authorized retry. Original launch and summary survive, complete original outputs are not imported."
+}

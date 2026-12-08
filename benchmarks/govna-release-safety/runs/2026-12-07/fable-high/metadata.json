@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "run_id": "2026-12-07-fable-high",
+  "source_sha256": {
+    "out.json": "1b1a1df98c6ecb142fbe6c3b39a4ccadad852e5c147a0a8fe2a4d45c8a4abd9d",
+    "time.txt": "1d3ddcfacbfb3e83b374fa32cf8816e6cd0af7d0e91774e2d34f3e3dbba2efa3",
+    "err.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "reviewer_transcript": "75b4804e39738045104a44dd773b821b43e0abe4b13c0235e73214ea3aa56f4c"
+  },
+  "source_timing_text": "exit=1 secs=240",
+  "curation": {
+    "removed_top_level_fields": [
+      "session_id",
+      "api_error_code",
+      "api_error_type",
+      "api_error",
+      "uuid",
+      "credential_expires_at"
+    ],
+    "string_replacement": "Personal absolute home-path prefixes replaced with <home> throughout JSON strings.",
+    "answer_derivation": "Curated output.json result plus one trailing newline.",
+    "measurement_values": "Costs, usage, durations, completion flags, and finding text retained."
+  },
+  "timestamp_source": "Historical reviewer transcript first user and last assistant timestamps; message boundaries, not process start/exit.",
+  "historical_recipe": {
+    "cwd": "fresh empty per-effort scratch folder",
+    "command": [
+      "claude",
+      "-p",
+      "--permission-mode",
+      "plan",
+      "--tools",
+      "Read,Grep,Glob",
+      "--disallowedTools",
+      "mcp__*",
+      "--strict-mcp-config",
+      "--output-format",
+      "json",
+      "--add-dir",
+      "<fixture-root>",
+      "--model",
+      "claude-fable-5-2",
+      "--effort",
+      "high"
+    ],
+    "stdin": "original request bytes",
+    "stdout": "out.json",
+    "stderr": "err.txt",
+    "timing": "date +%s before and after process; status recorded immediately",
+    "concurrency": "parallel with the other two Fable efforts"
+  },
+  "earlier_attempt": "A three-effort Fable attempt at 2026-12-08T03:18:03.262Z returned usage-credit errors before reviews; files were overwritten by the authorized retry. Original launch and summary survive, complete original outputs are not imported."
+}

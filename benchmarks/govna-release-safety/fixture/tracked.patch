@@ -1,0 +1,3088 @@
+diff --git a/build.sh b/build.sh
+index d4f4665..df097f9 100755
+--- a/build.sh
++++ b/build.sh
+@@ -15,17 +15,14 @@ if [ "${BASH_VERSINFO[0]}" -lt 5 ]; then
+ fi
+ set -euo pipefail
+ 
+-_rel_tag_for_recovery=''
+ _rel_assume_yes=0
+ _rel_push_branch_args=(push origin)
+ _staticcheck_path=''
+ _staticcheck_pin='honnef.co/go/tools/cmd/staticcheck@v0.8.2'
+-_git_err=''
+ _prep_warning=''
+ _prep_bump_err=''
+ _prep_vtargets=''
+ _prep_ctargets=''
+-_prep_owned_dir=''
+ _build_owned_dir=''
+ _build_install_temps=()
+ 
+@@ -177,42 +174,6 @@ _validate_release_message() { # $1=prefix $2=message
+   esac
+ }
+ 
+-# _go_quote STR -> Go %q rendering (strconv.Quote), byte-safe. Escapes \ and ",
+-# the named control escapes \a \b \t \n \v \f \r, and any other control byte
+-# (<0x20) or DEL (0x7f) as \xHH; printable ASCII and high bytes pass through.
+-# Processed in LC_ALL=C so iteration is per byte. NUL cannot occur in a CLI
+-# argument, so byte 0 need not be handled.
+-#
+-# Bounded output-parity exception: invalid-UTF-8 high bytes
+-# (e.g. 0xff) and non-printable Unicode runes (e.g. U+200B) are passed through
+-# rather than \xHH/\uXXXX-escaped, because full strconv.Quote Unicode
+-# classification is not portable in Bash 3.2. This affects only the %q *display*
+-# surfaces (release-message line, commit-plan line, error messages); the raw
+-# message bytes handed to `git commit -m` are never quoted and are unchanged.
+-_go_quote() {
+-  printf '%s' "$1" | LC_ALL=C awk '
+-    BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; printf "\"" }
+-    { if (NR > 1) printf "\\n"
+-      n = length($0)
+-      for (i = 1; i <= n; i++) {
+-        c = substr($0, i, 1); b = ord[c]
+-        if (c == "\\") printf "\\\\"
+-        else if (c == "\"") printf "\\\""
+-        else if (b == 7) printf "\\a"
+-        else if (b == 8) printf "\\b"
+-        else if (b == 9) printf "\\t"
+-        else if (b == 10) printf "\\n"
+-        else if (b == 11) printf "\\v"
+-        else if (b == 12) printf "\\f"
+-        else if (b == 13) printf "\\r"
+-        else if (b < 32 || b == 127) printf "\\x%02x", b
+-        else printf "%s", c
+-      }
+-    }
+-    END { printf "\"" }
+-  '
+-}
+-
+ # ════════════════════════════════════════════════════════════════════════════
+ # Build pipeline
+ # ════════════════════════════════════════════════════════════════════════════
+@@ -1085,18 +1046,51 @@ rel_usage() {
+ }
+ 
+ # rel_run TAG MESSAGE
++# Release hooks for the shared release core.
++_release_stack_validate() { # $1=tag $2=message
++  _ensure_git_repo
++}
++
++_release_stack_sequence() {
++  if _release_has_utilities; then
++    printf '%s\n' '- validate every utility declaration'
++    printf '%s\n' '- compile each utility once from clean committed HEAD'
++    printf '%s\n' '- validate every compiled utility version and provenance'
++    printf '%s\n' '- atomically install every validated utility and recheck it'
++  else
++    printf '%s\n' '- release the library from its tag; compile and install no utility'
++  fi
++}
++
++_release_stack_after_commit() { # $1=tag
++  _release_compile_validate_install "$1" || {
++    _failure 'release: utility compilation, validation, or installation failed; no tag or push was attempted'
++    _failure 'recovery: fix the reported problem and rerun the same two-argument release command'
++    return 1
++  }
++  _release_after_commit_done='release compilation and installation'
++}
++
++_release_stack_tag() { # $1=tag $2=message $3=completed steps
++  _rel_step 'git tag' "$3" tag "$1"
++}
++
+ rel_run() {
+-  local tag="$1" message="$2" rc=0 cleanup_rc=0
++  local tag="$1" message="$2" rc=0 cleanup_rc=0 temp_root
+   _build_install_temps=()
+-  _build_owned_dir=$(mktemp -d "$(_tmp_root)/govna-go-release.XXXXXX") || {
++  temp_root=$(_release_temp_root release) || return 1
++  _build_owned_dir=$(mktemp -d "$temp_root/govna-go-release.XXXXXX") || {
+     _failure 'release: create invocation-owned temporary directory failed'
+     return 1
+   }
++  local TMPDIR="$temp_root"
++  export TMPDIR
+   trap '_cleanup_build_owned' EXIT
+   trap '_release_signal_exit 129' HUP
+   trap '_release_signal_exit 130' INT
+   trap '_release_signal_exit 143' TERM
+-  _rel_run_inner "$tag" "$message" || rc=$?
++  _release_core_dir="$_build_owned_dir"
++  _release_core_run "$tag" "$message" || rc=$?
+   _cleanup_build_owned || cleanup_rc=$?
+   trap - EXIT HUP INT TERM
+   [ "$rc" -ne 0 ] && return "$rc"
+@@ -1110,14 +1104,6 @@ _release_signal_exit() { # $1=conventional signal exit status
+   exit "$status"
+ }
+ 
+-# _rel_refuse_detached_head — fail before the approval prompt when HEAD is
+-# detached, because the branch push cannot succeed after the tag push.
+-_rel_refuse_detached_head() {
+-  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+-  _failure 'release: HEAD is detached; check out the release branch and rerun the release command'
+-  return 1
+-}
+-
+ # _rel_choose_branch_push — set _rel_push_branch_args to the branch push: the
+ # stack's push when the branch tracks an upstream, or a push that sets origin
+ # as the upstream when it has none.
+@@ -1129,196 +1115,6 @@ _rel_choose_branch_push() {
+   fi
+ }
+ 
+-_rel_run_inner() {
+-  local tag="$1" message="$2" candidate_tree approved_head='' base_tree retry=0 status
+-  _rel_tag_for_recovery="$tag"
+-
+-  _ensure_git_repo || return 1
+-  _rel_refuse_detached_head || return 1
+-  _rel_choose_branch_push
+-  _release_validate_prepared "$tag" "$message" || return 1
+-  candidate_tree=$(_capture_worktree_tree "$_build_owned_dir/candidate.index") || return 1
+-  status=$(git status --porcelain --untracked-files=all 2>/dev/null) || {
+-    _failure 'release: inspect index and working tree failed'
+-    return 1
+-  }
+-  # A repository with no commits has no HEAD: the release creates the first
+-  # commit, so the candidate is compared with the empty tree and never retried.
+-  if _head_is_unborn; then
+-    base_tree=$(_empty_tree) || {
+-      _failure 'release: resolve the empty tree failed; check the Git installation and retry'
+-      return 1
+-    }
+-  else
+-    approved_head=$(git rev-parse HEAD 2>/dev/null) || {
+-      _failure 'release: resolve HEAD failed'
+-      return 1
+-    }
+-    base_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || base_tree=''
+-  fi
+-  if [ -n "$approved_head" ] && [ -z "$status" ]; then
+-    if [ "$(git show -s --format=%B HEAD 2>/dev/null)" != "$message" ]; then
+-      _failure 'release: clean tree is not a retry because the full HEAD commit message differs from the release message'
+-      return 1
+-    fi
+-    retry=1
+-  elif [ "$candidate_tree" = "$base_tree" ]; then
+-    _failure 'release: no candidate tree changes are available to commit'
+-    return 1
+-  fi
+-
+-  printf '%s %s\n' "$(yel7 'release tag:')" "$(grn3 "$tag")"
+-  printf '%s %s\n' "$(yel7 'release message:')" "$(grn3 "$(_go_quote "$message")")"
+-  printf '%s %s\n' "$(yel7 'remote:')" "$(cya4 'origin')"
+-  if [ "$retry" -eq 1 ]; then
+-    printf '%s\n' "$(yel7 "$(printf '\nRetry commit files:')")"
+-    git diff-tree --no-commit-id --name-status -r HEAD || return 1
+-  elif [ -n "$approved_head" ]; then
+-    printf '%s\n' "$(yel7 "$(printf '\nCandidate tree files:')")"
+-    git diff --name-status HEAD "$candidate_tree" || return 1
+-  else
+-    printf '%s\n' "$(yel7 "$(printf '\nCandidate tree files:')")"
+-    git diff --name-status "$base_tree" "$candidate_tree" || return 1
+-  fi
+-
+-  printf '%s\n' "$(yel7 "$(printf '\nrelease sequence:')")"
+-  if [ "$retry" -eq 1 ]; then
+-    printf '%s\n' '- reuse the displayed clean HEAD commit'
+-  else
+-    printf '%s\n' '- git add -A and verify the staged tree'
+-    printf -- '- git commit -m %s and verify the committed tree\n' "$(_go_quote "$message")"
+-  fi
+-  if _release_has_utilities; then
+-    printf '%s\n' '- validate every utility declaration'
+-    printf '%s\n' '- compile each utility once from clean committed HEAD'
+-    printf '%s\n' '- validate every compiled utility version and provenance'
+-    printf '%s\n' '- atomically install every validated utility and recheck it'
+-  else
+-    printf '%s\n' '- release the library from its tag; compile and install no utility'
+-  fi
+-  printf '%s\n' "- git tag $tag"
+-  printf '%s\n' "- git push origin $tag"
+-  printf '%s\n' "- git ${_rel_push_branch_args[*]}"
+-
+-  printf '%s' "$(yel7 'Review the file list and sequence above. Proceed with release? (y/N): ')"
+-  local answer=''
+-  if [ "$_rel_assume_yes" -eq 1 ]; then
+-    answer=y
+-    printf '%s\n' 'y (--yes)'
+-  else
+-    IFS= read -r answer || true
+-  fi
+-  case "$answer" in
+-  y | Y) ;;
+-  *)
+-    printf 'release aborted\n' >&2
+-    return 1
+-    ;;
+-  esac
+-
+-  local current_tree completed=''
+-  if [ "$retry" -eq 1 ]; then
+-    [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
+-      _failure 'release: retry tree changed after approval'
+-      return 1
+-    }
+-    [ "$(git rev-parse HEAD 2>/dev/null)" = "$approved_head" ] || {
+-      _failure 'release: retry HEAD changed after approval'
+-      return 1
+-    }
+-    [ "$(git show -s --format=%B HEAD 2>/dev/null)" = "$message" ] || {
+-      _failure 'release: retry commit message changed after approval'
+-      return 1
+-    }
+-    _release_validate_prepared "$tag" "$message" || return 1
+-    completed='git commit (retry)'
+-  else
+-    current_tree=$(_capture_worktree_tree "$_build_owned_dir/recheck.index") || return 1
+-    [ "$current_tree" = "$candidate_tree" ] || {
+-      _failure 'release: candidate tree changed after approval; nothing was staged'
+-      return 1
+-    }
+-    _rel_step 'git add' "$completed" add -A -- . || return 1
+-    completed='git add'
+-    [ "$(git write-tree 2>/dev/null)" = "$candidate_tree" ] || {
+-      _failure 'release: staged tree differs from the approved candidate; inspect the index before retrying'
+-      return 1
+-    }
+-    _rel_step 'git commit' "$completed" commit -m "$message" || return 1
+-    completed='git add, git commit'
+-    _verify_release_commit "$candidate_tree" "$message" || return 1
+-  fi
+-
+-  _release_compile_validate_install "$tag" || {
+-    _failure 'release: utility compilation, validation, or installation failed; no tag or push was attempted'
+-    _failure 'recovery: fix the reported problem and rerun the same two-argument release command'
+-    return 1
+-  }
+-  completed="$completed, release compilation and installation"
+-  _rel_step 'git tag' "$completed" tag "$tag" || return 1
+-  completed="$completed, git tag"
+-  [ "$(git rev-parse "$tag^{commit}" 2>/dev/null)" = "$(git rev-parse HEAD 2>/dev/null)" ] || {
+-    _failure 'release: created tag does not identify verified HEAD; push was not attempted'
+-    return 1
+-  }
+-  _rel_step 'git push tag' "$completed" push origin "$tag" || return 1
+-  completed="$completed, git push tag"
+-  _rel_step 'git push branch' "$completed" "${_rel_push_branch_args[@]}" || return 1
+-}
+-
+-# _head_is_unborn — succeed when the current branch has no commit yet.
+-_head_is_unborn() {
+-  local ref
+-  ref=$(git symbolic-ref -q HEAD 2>/dev/null) || return 1
+-  ! git rev-parse -q --verify "$ref" >/dev/null 2>&1
+-}
+-
+-# _empty_tree — print the ID of the tree with no entries.
+-_empty_tree() {
+-  git hash-object -t tree /dev/null 2>/dev/null
+-}
+-
+-_capture_worktree_tree() { # $1=temporary index path $2=error prefix (optional)
+-  local index="$1" prefix="${2:-release}" tree
+-  rm -f -- "$index"
+-  # A repository with no commits starts from an empty temporary index.
+-  if ! _head_is_unborn; then
+-    GIT_INDEX_FILE="$index" git read-tree HEAD >/dev/null 2>&1 || {
+-      _failure "$prefix: initialize temporary candidate index failed"
+-      return 1
+-    }
+-  fi
+-  GIT_INDEX_FILE="$index" git add -A -- . >/dev/null 2>&1 || {
+-    _failure "$prefix: capture candidate files in temporary index failed"
+-    return 1
+-  }
+-  tree=$(GIT_INDEX_FILE="$index" git write-tree 2>/dev/null) || {
+-    _failure "$prefix: write candidate tree failed"
+-    return 1
+-  }
+-  printf '%s' "$tree"
+-}
+-
+-_verify_release_commit() { # $1=approved tree $2=message
+-  local approved_tree="$1" message="$2" committed_tree
+-  committed_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || {
+-    _failure 'release: resolve committed tree failed'
+-    return 1
+-  }
+-  [ "$committed_tree" = "$approved_tree" ] || {
+-    _failure 'release: new commit differs from the approved candidate tree'
+-    return 1
+-  }
+-  [ "$(git show -s --format=%B HEAD 2>/dev/null)" = "$message" ] || {
+-    _failure 'release: new commit message differs from the approved release message'
+-    return 1
+-  }
+-  [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
+-    _failure 'release: working tree is not clean after commit'
+-    return 1
+-  }
+-}
+-
+ _release_validate_prepared() { # $1=tag $2=message
+   local tag="$1" message="$2" version="${1#v}" root="$PWD" path kind actual cmd_dir decls
+   [ "$tag" = "v$version" ] && _is_strict_stable_semver "$version" || {
+@@ -1481,73 +1277,17 @@ EOF
+   printf '    verified installed: %s\n' "$(cya4 "$(_utility_count_label "${#targets[@]}")")"
+ }
+ 
+-# _rel_step NAME COMPLETED gitargs... — run one git step; on failure emit the
+-# recovery message (depending on which steps already completed) and fail.
+-_rel_step() {
+-  local name="$1" completed="$2"
+-  shift 2
+-  if _run_git "$name" "$@"; then
+-    return 0
+-  fi
+-  _recovery_error "$name" "$_rel_tag_for_recovery" "$completed" "$_git_err" >&2
+-  return 1
+-}
+-
+-# _recovery_error STEP TAG COMPLETED GITERR — mirrors reltool.recoveryError. The
+-# leading line is "STEP failed: GITERR", and GITERR is itself "STEP failed: exit
+-# status N", reproducing reltool's doubled wording verbatim.
+-_recovery_error() {
+-  local step="$1" tag="$2" completed="$3" giterr="$4"
+-  printf '%s failed: %s\n' "$step" "$giterr"
+-  [ -z "$completed" ] && return 0
+-  printf '\ncompleted before failure: %s\n' "$completed"
+-  case ",$completed," in
+-  *", git push tag,"*)
+-    printf '\nrecovery: tag %s was pushed but the branch push failed\n' "$tag"
+-    printf '  to retry: git %s\n' "${_rel_push_branch_args[*]}"
+-    ;;
+-  *", git tag,"*)
+-    printf '\nrecovery: tag %s exists locally but was not pushed\n' "$tag"
+-    printf '  to retry push: git push origin %s && git %s\n' "$tag" "${_rel_push_branch_args[*]}"
+-    printf '  to remove tag: git tag -d %s\n' "$tag"
+-    ;;
+-  *"git commit"*)
+-    printf '\nrecovery: the approved release commit exists without tag %s\n' "$tag"
+-    printf '  fix the reported problem, then rerun the same two-argument release command\n'
+-    ;;
+-  *"git add"*)
+-    printf '\nrecovery: the repository index may contain the approved candidate\n'
+-    printf '  inspect the index and working tree before retrying the release command\n'
+-    ;;
+-  esac
+-}
+-
+-_ensure_git_repo() {
+-  local out rc=0
+-  out=$(git rev-parse --is-inside-work-tree 2>&1) || rc=$?
+-  if [ "$rc" -ne 0 ]; then
+-    printf 'verify git repo: exit status %d: %s\n' "$rc" "$(_trim "$out")" >&2
+-    return 1
+-  fi
+-  [ "$(_trim "$out")" = true ] || {
+-    printf 'current directory is not inside a git work tree\n' >&2
+-    return 1
+-  }
+-}
+-
+-# _run_git NAME gitargs... — echo "running: git ..." then run git. On failure,
+-# record "NAME failed: exit status N" in _git_err and return 1 (the caller
+-# decides how to surface it, matching reltool's return-don't-print structure).
+-_run_git() {
+-  local name="$1"
+-  shift
+-  printf '%s %s\n' "$(yel7 'running:')" "$(grn3 "git $*")"
+-  local rc=0
+-  git "$@" || rc=$?
+-  if [ "$rc" -ne 0 ]; then
+-    _git_err="$name failed: exit status $rc"
+-    return 1
++_ensure_git_repo() {
++  local out rc=0
++  out=$(git rev-parse --is-inside-work-tree 2>&1) || rc=$?
++  if [ "$rc" -ne 0 ]; then
++    printf 'verify git repo: exit status %d: %s\n' "$rc" "$(_trim "$out")" >&2
++    return 1
+   fi
++  [ "$(_trim "$out")" = true ] || {
++    printf 'current directory is not inside a git work tree\n' >&2
++    return 1
++  }
+ }
+ 
+ # ════════════════════════════════════════════════════════════════════════════
+@@ -1575,11 +1315,14 @@ EOF
+ 
+ # prep_run DRY VERSION MESSAGE.
+ prep_run() {
+-  local dry="$1" version="$2" message="$3" rc=0 cleanup_rc=0
+-  _prep_owned_dir=$(mktemp -d "$(_tmp_root)/govna-go-prep.XXXXXX") || {
++  local dry="$1" version="$2" message="$3" rc=0 cleanup_rc=0 temp_root
++  temp_root=$(_release_temp_root prep) || return 1
++  _prep_owned_dir=$(mktemp -d "$temp_root/govna-go-prep.XXXXXX") || {
+     printf 'prep: create invocation-owned temporary directory failed\n' >&2
+     return 1
+   }
++  local TMPDIR="$temp_root"
++  export TMPDIR
+   trap '_cleanup_prep_owned' EXIT
+   trap '_prep_signal_exit 129' HUP
+   trap '_prep_signal_exit 130' INT
+@@ -1591,19 +1334,6 @@ prep_run() {
+   return "$cleanup_rc"
+ }
+ 
+-_cleanup_prep_owned() {
+-  local path="$_prep_owned_dir"
+-  _prep_owned_dir=''
+-  [ -z "$path" ] || [ ! -d "$path" ] || rm -rf -- "$path"
+-}
+-
+-_prep_signal_exit() { # $1=conventional signal exit status
+-  local status="$1"
+-  trap - EXIT HUP INT TERM
+-  if ! _cleanup_prep_owned; then :; fi
+-  exit "$status"
+-}
+-
+ _prep_run_inner() {
+   local dry="$1" version="$2" message="$3"
+   local root="$PWD"
+@@ -1660,14 +1390,10 @@ _prep_run_inner() {
+     return 0
+   fi
+ 
+-  # Phase 6: capture the pre-write tree. The dry run skips it, so a dry run
+-  # writes no Git objects; prep still fails here before it edits any file.
+-  local before_tree after_tree expected_paths actual_paths
+-  before_tree=$(_capture_worktree_tree "$_prep_owned_dir/before.index" prep) || return 1
+-
+-  # Phase 6b: record the exact planned path set.
+-  expected_paths=$(_prep_expected_paths "$root" "$vtargets" "$ctargets" "$acfiles" "$ielines")
+-  _prep_prepare_expected_files "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$ielines" || return 1
++  # Phase 6: capture the pre-write tree and prepare every planned file. The
++  # dry run skips it, so a dry run writes no Git objects; prep still fails here
++  # before it edits any file.
++  _prep_plan_begin "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" || return 1
+ 
+   # Phase 7a: apply version bumps.
+   local path kind
+@@ -1699,18 +1425,8 @@ EOF
+   _prep_sweep_plan "$root" "$ielines" || return 1
+ 
+   # Phase 8: reject every result outside the planned transformations.
+-  after_tree=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep) || return 1
+-  actual_paths=$(git diff --name-only "$before_tree" "$after_tree" 2>/dev/null) || {
+-    printf 'prep: compare planned and resulting trees failed\n' >&2
+-    return 1
+-  }
+-  if [ "$actual_paths" != "$expected_paths" ]; then
+-    printf 'prep: resulting paths differ from the planned transformations\nplanned:\n%s\nresult:\n%s\n' \
+-      "$expected_paths" "$actual_paths" >&2
+-    return 1
+-  fi
+-  _prep_verify_expected_files "$root" "$vtargets" "$ctargets" "$ielines" || return 1
+-  _prep_verify_result "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" || return 1
++  _prep_plan_verify "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" '' || return 1
++  _prep_verify_version_targets "$vtargets" "$vstripped" || return 1
+   while IFS="$(printf '\t')" read -r path kind; do
+     [ "$kind" = readmeUsage ] && printf 'prep: verified README usage line in %s\n' "${path#"$root"/}"
+   done <<EOF
+@@ -2027,91 +1743,11 @@ _validate_prepared_changelogs() { # $1=root $2=version $3=message
+   }
+ }
+ 
+-_prep_expected_paths() { # root vtargets ctargets acfiles ielines
+-  local root="$1" vtargets="$2" ctargets="$3" acfiles="$4" ielines="$5" path kind tab
+-  tab=$(printf '\t')
+-  {
+-    while IFS="$tab" read -r path kind; do
+-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+-    done <<EOF
+-$vtargets
+-EOF
+-    while IFS= read -r path; do
+-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+-    done <<EOF
+-$ctargets
+-EOF
+-    while IFS= read -r path; do
+-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+-    done <<EOF
+-$acfiles
+-EOF
+-    [ -z "$ielines" ] || printf '%s\n' 'plan.md'
+-  } | LC_ALL=C sort -u
+-}
+-
+-_prep_prepare_expected_files() { # root vtargets ctargets version message ielines
+-  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" ielines="$6"
+-  local expected_root="$_prep_owned_dir/expected" path kind relative tab
+-  tab=$(printf '\t')
+-  while IFS="$tab" read -r path kind; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
+-    cp "$path" "$expected_root/$relative" || return 1
+-    _prep_apply_version_bump "$expected_root/$relative" "$kind" "$version" || return 1
+-  done <<EOF
+-$vtargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
+-    cp "$path" "$expected_root/$relative" || return 1
+-    _prep_apply_changelog_insert "$expected_root/$relative" "$version" "$message" || return 1
+-  done <<EOF
+-$ctargets
+-EOF
+-  if [ -n "$ielines" ]; then
+-    mkdir -p "$expected_root" || return 1
+-    cp "$root/plan.md" "$expected_root/plan.md" || return 1
+-    _prep_remove_ie_lines "$expected_root" "$ielines" || return 1
+-  fi
+-}
+-
+-_prep_verify_expected_files() { # root vtargets ctargets ielines
+-  local root="$1" vtargets="$2" ctargets="$3" ielines="$4"
+-  local expected_root="$_prep_owned_dir/expected" path kind relative tab
+-  tab=$(printf '\t')
+-  while IFS="$tab" read -r path kind; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    cmp -s "$expected_root/$relative" "$path" || {
+-      printf 'prep: %s differs from its planned version transformation\n' "$relative" >&2
+-      return 1
+-    }
+-  done <<EOF
+-$vtargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    cmp -s "$expected_root/$relative" "$path" || {
+-      printf 'prep: %s differs from its planned changelog transformation\n' "$relative" >&2
+-      return 1
+-    }
+-  done <<EOF
+-$ctargets
+-EOF
+-  if [ -n "$ielines" ] && ! cmp -s "$expected_root/plan.md" "$root/plan.md"; then
+-    printf 'prep: plan.md differs from its planned pointer removals\n' >&2
+-    return 1
+-  fi
+-}
+-
+-_prep_verify_result() { # root vtargets ctargets version message acfiles ielines
+-  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" acfiles="$6" ielines="$7"
+-  local path kind actual line tab
++# _prep_verify_version_targets checks that each resulting version target holds
++# the release version.
++_prep_verify_version_targets() { # vtargets version
++  local vtargets="$1" version="$2"
++  local path kind actual tab
+   tab=$(printf '\t')
+   while IFS="$tab" read -r path kind; do
+     [ -n "$path" ] || continue
+@@ -2127,33 +1763,6 @@ _prep_verify_result() { # root vtargets ctargets version message acfiles ielines
+     fi
+   done <<EOF
+ $vtargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    _validate_changelog_release_row "$path" "$version" "$message" || {
+-      printf 'prep: %s\n' "$_prep_cl_err" >&2
+-      return 1
+-    }
+-  done <<EOF
+-$ctargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    if [ -e "$path" ] || [ -L "$path" ]; then
+-      printf 'prep: planned AC deletion remains: %s\n' "$path" >&2
+-      return 1
+-    fi
+-  done <<EOF
+-$acfiles
+-EOF
+-  while IFS= read -r line; do
+-    [ -n "$line" ] || continue
+-    if [ -f "$root/plan.md" ] && grep -Fqx -- "$line" "$root/plan.md"; then
+-      printf 'prep: planned plan.md pointer remains: %s\n' "$(_trim "$line")" >&2
+-      return 1
+-    fi
+-  done <<EOF
+-$ielines
+ EOF
+ }
+ 
+@@ -2947,6 +2556,559 @@ EOF
+ }
+ # --- end AC cleanup ---
+ 
++# --- release core (one fragment in every build script) ---
++# Go's release and prep safety checks, shared by every stack. Release records
++# the candidate tree before approval, refuses a later change, verifies the
++# staged and committed trees, reuses an approved commit on a rerun, and tags
++# only verified HEAD. Prep compares the paths and content it changed with the
++# ones it planned. Each stack defines _release_stack_validate,
++# _release_stack_sequence, _release_stack_after_commit, _release_stack_tag,
++# _release_validate_prepared, _rel_choose_branch_push, _prep_apply_version_bump
++# for its version targets, and _failure.
++
++_git_err=''
++_rel_tag_for_recovery=''
++_rel_tag_annotate="${_rel_tag_annotate:-0}" # DOC sets 1 for an annotated tag
++_release_core_dir=''
++_release_after_commit_done=''
++_prep_owned_dir=''
++_prep_before_tree=''
++_prep_required_paths=''
++
++_go_quote() {
++  printf '%s' "$1" | LC_ALL=C awk '
++    BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; printf "\"" }
++    { if (NR > 1) printf "\\n"
++      n = length($0)
++      for (i = 1; i <= n; i++) {
++        c = substr($0, i, 1); b = ord[c]
++        if (c == "\\") printf "\\\\"
++        else if (c == "\"") printf "\\\""
++        else if (b == 7) printf "\\a"
++        else if (b == 8) printf "\\b"
++        else if (b == 9) printf "\\t"
++        else if (b == 10) printf "\\n"
++        else if (b == 11) printf "\\v"
++        else if (b == 12) printf "\\f"
++        else if (b == 13) printf "\\r"
++        else if (b < 32 || b == 127) printf "\\x%02x", b
++        else printf "%s", c
++      }
++    }
++    END { printf "\"" }
++  '
++}
++
++_run_git() {
++  local name="$1"
++  shift
++  printf '%s %s\n' "$(yel7 'running:')" "$(grn3 "git $*")"
++  local rc=0
++  git "$@" || rc=$?
++  if [ "$rc" -ne 0 ]; then
++    _git_err="$name failed: exit status $rc"
++    return 1
++  fi
++}
++
++_rel_step() {
++  local name="$1" completed="$2"
++  shift 2
++  if _run_git "$name" "$@"; then
++    return 0
++  fi
++  _recovery_error "$name" "$_rel_tag_for_recovery" "$completed" "$_git_err" >&2
++  return 1
++}
++
++_recovery_error() {
++  local step="$1" tag="$2" completed="$3" giterr="$4"
++  printf '%s failed: %s\n' "$step" "$giterr"
++  [ -z "$completed" ] && return 0
++  printf '\ncompleted before failure: %s\n' "$completed"
++  case ",$completed," in
++  *", git push tag,"*)
++    printf '\nrecovery: tag %s was pushed but the branch push failed\n' "$tag"
++    printf '  to retry: git %s\n' "${_rel_push_branch_args[*]}"
++    ;;
++  *", git tag,"*)
++    printf '\nrecovery: tag %s exists locally but was not pushed\n' "$tag"
++    printf '  to retry push: git push origin %s && git %s\n' "$tag" "${_rel_push_branch_args[*]}"
++    printf '  to remove tag: git tag -d %s\n' "$tag"
++    ;;
++  *"git commit"*)
++    printf '\nrecovery: the approved release commit exists without tag %s\n' "$tag"
++    printf '  fix the reported problem, then rerun the same two-argument release command\n'
++    ;;
++  *"git add"*)
++    printf '\nrecovery: the repository index may contain the approved candidate\n'
++    printf '  inspect the index and working tree before retrying the release command\n'
++    ;;
++  esac
++}
++
++_rel_refuse_detached_head() {
++  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
++  _failure 'release: HEAD is detached; check out the release branch and rerun the release command'
++  return 1
++}
++
++_head_is_unborn() {
++  local ref
++  ref=$(git symbolic-ref -q HEAD 2>/dev/null) || return 1
++  ! git rev-parse -q --verify "$ref" >/dev/null 2>&1
++}
++
++_empty_tree() {
++  git hash-object -t tree /dev/null 2>/dev/null
++}
++
++_capture_worktree_tree() { # $1=temporary index path $2=error prefix (optional)
++  local index="$1" prefix="${2:-release}" tree
++  rm -f -- "$index"
++  # A repository with no commits starts from an empty temporary index.
++  if ! _head_is_unborn; then
++    GIT_INDEX_FILE="$index" git read-tree HEAD >/dev/null 2>&1 || {
++      _failure "$prefix: initialize temporary candidate index failed"
++      return 1
++    }
++  fi
++  GIT_INDEX_FILE="$index" git add -A -- . >/dev/null 2>&1 || {
++    _failure "$prefix: capture candidate files in temporary index failed"
++    return 1
++  }
++  tree=$(GIT_INDEX_FILE="$index" git write-tree 2>/dev/null) || {
++    _failure "$prefix: write candidate tree failed"
++    return 1
++  }
++  printf '%s' "$tree"
++}
++
++_verify_release_commit() { # $1=approved tree $2=message
++  local approved_tree="$1" message="$2" committed_tree
++  committed_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || {
++    _failure 'release: resolve committed tree failed'
++    return 1
++  }
++  [ "$committed_tree" = "$approved_tree" ] || {
++    _failure 'release: new commit differs from the approved candidate tree'
++    return 1
++  }
++  [ "$(git show -s --format=%B HEAD 2>/dev/null)" = "$message" ] || {
++    _failure 'release: new commit message differs from the approved release message'
++    return 1
++  }
++  [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
++    _failure 'release: working tree is not clean after commit'
++    return 1
++  }
++}
++
++_release_core_run() { # $1=tag $2=message; needs _release_core_dir
++  local tag="$1" message="$2" candidate_tree approved_head='' base_tree retry=0 status
++  _rel_tag_for_recovery="$tag"
++
++  _release_stack_validate "$tag" "$message" || return 1
++  _rel_refuse_detached_head || return 1
++  _rel_choose_branch_push
++  _release_validate_prepared "$tag" "$message" || return 1
++  candidate_tree=$(_capture_worktree_tree "$_release_core_dir/candidate.index") || return 1
++  status=$(git status --porcelain --untracked-files=all 2>/dev/null) || {
++    _failure 'release: inspect index and working tree failed'
++    return 1
++  }
++  # A repository with no commits has no HEAD: the release creates the first
++  # commit, so the candidate is compared with the empty tree and never retried.
++  if _head_is_unborn; then
++    base_tree=$(_empty_tree) || {
++      _failure 'release: resolve the empty tree failed; check the Git installation and retry'
++      return 1
++    }
++  else
++    approved_head=$(git rev-parse HEAD 2>/dev/null) || {
++      _failure 'release: resolve HEAD failed'
++      return 1
++    }
++    base_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || base_tree=''
++  fi
++  if [ -n "$approved_head" ] && [ -z "$status" ]; then
++    if [ "$(git show -s --format=%B HEAD 2>/dev/null)" != "$message" ]; then
++      _failure 'release: clean tree is not a retry because the full HEAD commit message differs from the release message'
++      return 1
++    fi
++    retry=1
++  elif [ "$candidate_tree" = "$base_tree" ]; then
++    _failure 'release: no candidate tree changes are available to commit'
++    return 1
++  fi
++
++  printf '%s %s\n' "$(yel7 'release tag:')" "$(grn3 "$tag")"
++  printf '%s %s\n' "$(yel7 'release message:')" "$(grn3 "$(_go_quote "$message")")"
++  printf '%s %s\n' "$(yel7 'remote:')" "$(cya4 'origin')"
++  if [ "$retry" -eq 1 ]; then
++    printf '%s\n' "$(yel7 "$(printf '\nRetry commit files:')")"
++    git diff-tree --no-commit-id --name-status -r HEAD || return 1
++  elif [ -n "$approved_head" ]; then
++    printf '%s\n' "$(yel7 "$(printf '\nCandidate tree files:')")"
++    git diff --name-status HEAD "$candidate_tree" || return 1
++  else
++    printf '%s\n' "$(yel7 "$(printf '\nCandidate tree files:')")"
++    git diff --name-status "$base_tree" "$candidate_tree" || return 1
++  fi
++
++  printf '%s\n' "$(yel7 "$(printf '\nrelease sequence:')")"
++  if [ "$retry" -eq 1 ]; then
++    printf '%s\n' '- reuse the displayed clean HEAD commit'
++  else
++    printf '%s\n' '- git add -A and verify the staged tree'
++    printf -- '- git commit -m %s and verify the committed tree\n' "$(_go_quote "$message")"
++  fi
++  _release_stack_sequence
++  if [ "$_rel_tag_annotate" -eq 1 ]; then
++    printf -- '- git tag -a %s -m %s\n' "$tag" "$(_go_quote "$message")"
++  else
++    printf '%s\n' "- git tag $tag"
++  fi
++  printf '%s\n' "- git push origin $tag"
++  printf '%s\n' "- git ${_rel_push_branch_args[*]}"
++
++  printf '%s' "$(yel7 'Review the file list and sequence above. Proceed with release? (y/N): ')"
++  local answer=''
++  if [ "$_rel_assume_yes" -eq 1 ]; then
++    answer=y
++    printf '%s\n' 'y (--yes)'
++  else
++    IFS= read -r answer || true
++  fi
++  case "$answer" in
++  y | Y) ;;
++  *)
++    printf 'release aborted\n' >&2
++    return 1
++    ;;
++  esac
++
++  local current_tree completed=''
++  if [ "$retry" -eq 1 ]; then
++    [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
++      _failure 'release: retry tree changed after approval'
++      return 1
++    }
++    [ "$(git rev-parse HEAD 2>/dev/null)" = "$approved_head" ] || {
++      _failure 'release: retry HEAD changed after approval'
++      return 1
++    }
++    [ "$(git show -s --format=%B HEAD 2>/dev/null)" = "$message" ] || {
++      _failure 'release: retry commit message changed after approval'
++      return 1
++    }
++    _release_validate_prepared "$tag" "$message" || return 1
++    completed='git commit (retry)'
++  else
++    current_tree=$(_capture_worktree_tree "$_release_core_dir/recheck.index") || return 1
++    [ "$current_tree" = "$candidate_tree" ] || {
++      _failure 'release: candidate tree changed after approval; nothing was staged'
++      return 1
++    }
++    _rel_step 'git add' "$completed" add -A -- . || return 1
++    completed='git add'
++    [ "$(git write-tree 2>/dev/null)" = "$candidate_tree" ] || {
++      _failure 'release: staged tree differs from the approved candidate; inspect the index before retrying'
++      return 1
++    }
++    _rel_step 'git commit' "$completed" commit -m "$message" || return 1
++    completed='git add, git commit'
++    _verify_release_commit "$candidate_tree" "$message" || return 1
++  fi
++
++  _release_after_commit_done=''
++  _release_stack_after_commit "$tag" || return 1
++  [ -z "$_release_after_commit_done" ] || completed="$completed, $_release_after_commit_done"
++  _release_stack_tag "$tag" "$message" "$completed" || return 1
++  completed="$completed, git tag"
++  [ "$(git rev-parse "$tag^{commit}" 2>/dev/null)" = "$(git rev-parse HEAD 2>/dev/null)" ] || {
++    _failure 'release: created tag does not identify verified HEAD; push was not attempted'
++    return 1
++  }
++  _rel_step 'git push tag' "$completed" push origin "$tag" || return 1
++  completed="$completed, git push tag"
++  _rel_step 'git push branch' "$completed" "${_rel_push_branch_args[@]}" || return 1
++}
++
++# _release_temp_root resolves a writable temporary root outside the worktree,
++# including when TMPDIR is relative or points through a symbolic link.
++_release_temp_root() { # $1=operation for failure context
++  local operation="$1" worktree candidate resolved
++  worktree=$(git rev-parse --show-toplevel 2>/dev/null) || worktree="$PWD"
++  worktree=$(cd "$worktree" && pwd -P) || return 1
++  for candidate in "${TMPDIR:-/tmp}" /tmp /var/tmp; do
++    resolved=$(cd "$candidate" 2>/dev/null && pwd -P) || continue
++    [ -w "$resolved" ] || continue
++    case "$resolved/" in "$worktree/"*) continue ;; esac
++    printf '%s\n' "$resolved"
++    return 0
++  done
++  _failure "$operation: no writable temporary directory outside the worktree; set TMPDIR to an external writable directory and retry"
++  return 1
++}
++
++# _release_core_main runs _release_core_run with an invocation-owned
++# directory for its candidate index, removed on every handled exit.
++_release_core_main() { # $1=tag $2=message
++  local rc=0 temp_root
++  temp_root=$(_release_temp_root release) || return 1
++  _release_core_dir=$(mktemp -d "$temp_root/govna-release.XXXXXX") || {
++    _failure 'release: create invocation-owned temporary directory failed'
++    return 1
++  }
++  local TMPDIR="$temp_root"
++  export TMPDIR
++  trap '_release_core_cleanup' EXIT
++  trap '_release_core_signal_exit 129' HUP
++  trap '_release_core_signal_exit 130' INT
++  trap '_release_core_signal_exit 143' TERM
++  _release_core_run "$1" "$2" || rc=$?
++  _release_core_cleanup
++  trap - EXIT HUP INT TERM
++  return "$rc"
++}
++
++_release_core_cleanup() {
++  [ -z "$_release_core_dir" ] || [ ! -d "$_release_core_dir" ] || rm -rf -- "$_release_core_dir"
++  _release_core_dir=''
++}
++
++_release_core_signal_exit() { # $1=conventional signal exit status
++  trap - EXIT HUP INT TERM
++  _release_core_cleanup
++  exit "$1"
++}
++
++_cleanup_prep_owned() {
++  local path="$_prep_owned_dir"
++  _prep_owned_dir=''
++  [ -z "$path" ] || [ ! -d "$path" ] || rm -rf -- "$path"
++}
++
++_prep_signal_exit() { # $1=conventional signal exit status
++  local status="$1"
++  trap - EXIT HUP INT TERM
++  if ! _cleanup_prep_owned; then :; fi
++  exit "$status"
++}
++
++# _prep_owned_open creates the invocation-owned prep directory and removes it
++# on every handled exit; _prep_owned_close removes it and clears the traps.
++_prep_owned_open() {
++  local temp_root
++  temp_root=$(_release_temp_root prep) || return 1
++  _prep_owned_dir=$(mktemp -d "$temp_root/govna-prep.XXXXXX") || {
++    printf 'prep: create invocation-owned temporary directory failed\n' >&2
++    return 1
++  }
++  export TMPDIR="$temp_root"
++  trap '_cleanup_prep_owned' EXIT
++  trap '_prep_signal_exit 129' HUP
++  trap '_prep_signal_exit 130' INT
++  trap '_prep_signal_exit 143' TERM
++}
++
++_prep_owned_close() {
++  _cleanup_prep_owned
++  trap - EXIT HUP INT TERM
++}
++
++_prep_trim_line() { # $1=line -> the line without leading and trailing space
++  local s="$1"
++  s="${s#"${s%%[![:space:]]*}"}"
++  s="${s%"${s##*[![:space:]]}"}"
++  printf '%s' "$s"
++}
++
++_prep_expected_paths() { # root vtargets ctargets acfiles ielines
++  local root="$1" vtargets="$2" ctargets="$3" acfiles="$4" ielines="$5" path kind tab
++  tab=$(printf '\t')
++  {
++    while IFS="$tab" read -r path kind; do
++      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
++    done <<EOF
++$vtargets
++EOF
++    while IFS= read -r path; do
++      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
++    done <<EOF
++$ctargets
++EOF
++    while IFS= read -r path; do
++      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
++    done <<EOF
++$acfiles
++EOF
++    [ -z "$ielines" ] || printf '%s\n' 'plan.md'
++  } | LC_ALL=C sort -u
++}
++
++_prep_prepare_expected_files() { # root vtargets ctargets version message ielines
++  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" ielines="$6"
++  local expected_root="$_prep_owned_dir/expected" path kind relative tab
++  tab=$(printf '\t')
++  while IFS="$tab" read -r path kind; do
++    [ -n "$path" ] || continue
++    relative="${path#"$root"/}"
++    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
++    cp "$path" "$expected_root/$relative" || return 1
++    _prep_apply_version_bump "$expected_root/$relative" "$kind" "$version" || return 1
++  done <<EOF
++$vtargets
++EOF
++  while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    relative="${path#"$root"/}"
++    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
++    cp "$path" "$expected_root/$relative" || return 1
++    _prep_apply_changelog_insert "$expected_root/$relative" "$version" "$message" || return 1
++  done <<EOF
++$ctargets
++EOF
++  if [ -n "$ielines" ]; then
++    mkdir -p "$expected_root" || return 1
++    cp "$root/plan.md" "$expected_root/plan.md" || return 1
++    _prep_remove_ie_lines "$expected_root" "$ielines" || return 1
++  fi
++}
++
++_prep_verify_expected_files() { # root vtargets ctargets ielines
++  local root="$1" vtargets="$2" ctargets="$3" ielines="$4"
++  local expected_root="$_prep_owned_dir/expected" path kind relative tab
++  tab=$(printf '\t')
++  while IFS="$tab" read -r path kind; do
++    [ -n "$path" ] || continue
++    relative="${path#"$root"/}"
++    cmp -s "$expected_root/$relative" "$path" || {
++      printf 'prep: %s differs from its planned version transformation\n' "$relative" >&2
++      return 1
++    }
++  done <<EOF
++$vtargets
++EOF
++  while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    relative="${path#"$root"/}"
++    cmp -s "$expected_root/$relative" "$path" || {
++      printf 'prep: %s differs from its planned changelog transformation\n' "$relative" >&2
++      return 1
++    }
++  done <<EOF
++$ctargets
++EOF
++  if [ -n "$ielines" ] && ! cmp -s "$expected_root/plan.md" "$root/plan.md"; then
++    printf 'prep: plan.md differs from its planned pointer removals\n' >&2
++    return 1
++  fi
++}
++
++_prep_verify_shared_result() { # root ctargets version message acfiles ielines
++  local root="$1" ctargets="$2" version="$3" message="$4" acfiles="$5" ielines="$6"
++  local path line
++  while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    _validate_changelog_release_row "$path" "$version" "$message" || {
++      printf 'prep: %s\n' "$_prep_cl_err" >&2
++      return 1
++    }
++  done <<EOF
++$ctargets
++EOF
++  while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    if [ -e "$path" ] || [ -L "$path" ]; then
++      printf 'prep: planned AC deletion remains: %s\n' "$path" >&2
++      return 1
++    fi
++  done <<EOF
++$acfiles
++EOF
++  while IFS= read -r line; do
++    [ -n "$line" ] || continue
++    if [ -f "$root/plan.md" ] && grep -Fqx -- "$line" "$root/plan.md"; then
++      printf 'prep: planned plan.md pointer remains: %s\n' "$(_prep_trim_line "$line")" >&2
++      return 1
++    fi
++  done <<EOF
++$ielines
++EOF
++}
++
++# _prep_plan_begin captures the tree before prep's first build or write and
++# prepares the expected content of every planned file. A planned file whose
++# expected content equals its current content need not change.
++_prep_plan_begin() { # root vtargets ctargets version message acfiles ielines
++  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" acfiles="$6" ielines="$7"
++  local planned path
++  _prep_before_tree=$(_capture_worktree_tree "$_prep_owned_dir/before.index" prep) || return 1
++  _prep_prepare_expected_files "$root" "$vtargets" "$ctargets" "$version" "$message" "$ielines" || return 1
++  planned=$(_prep_expected_paths "$root" "$vtargets" "$ctargets" "$acfiles" "$ielines")
++  _prep_required_paths=$(
++    while IFS= read -r path; do
++      [ -n "$path" ] || continue
++      if [ -f "$_prep_owned_dir/expected/$path" ] && cmp -s "$_prep_owned_dir/expected/$path" "$root/$path"; then
++        continue
++      fi
++      printf '%s\n' "$path"
++    done <<EOF
++$planned
++EOF
++  )
++}
++
++# _prep_check_planned_paths fails unless the changed paths are the required
++# ones plus any path that matches a pattern in optional.
++_prep_check_planned_paths() { # before after required optional(newline-separated patterns)
++  local before="$1" after="$2" required="$3" optional="$4" actual path pattern allowed bad=0
++  actual=$(git diff --name-only "$before" "$after" 2>/dev/null) || {
++    printf 'prep: compare planned and resulting trees failed\n' >&2
++    return 1
++  }
++  while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    printf '%s\n' "$actual" | grep -Fqx -- "$path" || bad=1
++  done <<EOF
++$required
++EOF
++  while IFS= read -r path; do
++    [ -n "$path" ] || continue
++    printf '%s\n' "$required" | grep -Fqx -- "$path" && continue
++    allowed=0
++    while IFS= read -r pattern; do
++      [ -n "$pattern" ] || continue
++      # shellcheck disable=SC2053 # pattern is a glob on purpose
++      [[ "$path" == $pattern ]] && allowed=1
++    done <<EOF
++$optional
++EOF
++    [ "$allowed" -eq 1 ] || bad=1
++  done <<EOF
++$actual
++EOF
++  if [ "$bad" -ne 0 ]; then
++    printf 'prep: resulting paths differ from the planned transformations\nplanned:\n%s\nresult:\n%s\n' \
++      "$required" "$actual" >&2
++    return 1
++  fi
++}
++
++# _prep_plan_verify captures the tree after prep's last write and any
++# post-change build, then checks the changed paths and every planned file.
++_prep_plan_verify() { # root vtargets ctargets version message acfiles ielines optional
++  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" acfiles="$6" ielines="$7" optional="$8"
++  local after
++  after=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep) || return 1
++  _prep_check_planned_paths "$_prep_before_tree" "$after" "$_prep_required_paths" "$optional" || return 1
++  _prep_verify_expected_files "$root" "$vtargets" "$ctargets" "$ielines" || return 1
++  _prep_verify_shared_result "$root" "$ctargets" "$version" "$message" "$acfiles" "$ielines"
++}
++# --- end release core ---
++
+ main() {
+   _color_init
+   _pin_go_toolchain
+diff --git a/govna/canon-baseline.txt b/govna/canon-baseline.txt
+index 360eeca..1f5ac8a 100644
+--- a/govna/canon-baseline.txt
++++ b/govna/canon-baseline.txt
+@@ -1,17 +1,17 @@
+ govna-canon-baseline-v1
+-canon_version = v0.127.0
++canon_version = v0.128.0
+ .gitignore	full	ded465d4ba1e99164a955bbc640f5f99b252457bc0661cbfd92691960fca452b
+ AGENTS.md	before:## Project Rules	4b2ced167ffc9610984c4be6b4080e0b01c120ee7b3823f1b498e85311f93131
+ CHANGELOG.md	full	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ README.md	full	05db53185cc58b7dc9d0a09a3c3aab4d6861e4ff9bcc495f80e90ec3fee4dc90
+ arch.md	full	ea4275dca89eeed6360cf6624d5b19da8d6bcea5180bfd41bd5abfdbce00beff
+-build.sh	full	d02630731c098f88e2daaebd6a695c1051edb621a41b1260612fb1ff58b4e4a5
++build.sh	full	6e320a6d5ac28d1675e2492f371ddfa8e7a9021894bd1cf56d9e46ca52b46bf5
+ govna/README.md	full	5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb
+ govna/ac-template.md	full	b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943
+ govna/audit.md	full	29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2
+ govna/build-release.md	before:## Project Practices	238105bdff79f9549774fa08810b419ba7aab073e31689c230643335584da3e7
+ govna/development-cycle.md	full	1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9
+ govna/development-guidelines.md	before:## Project Practices	f09f916086a834988bec7b55658e9de6085abfa7e3134e8e6eb011b2f74081a0
+-govna/metadata.txt	full	e99f659e4594cb94353089212064f008686a83b8c284e1f29139e81e63ad9b91
++govna/metadata.txt	full	1c98ff6e025849baa7c1b85027787653216eea18ecaea2962767e8b2433e5d5e
+ govna/roles.md	full	37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5
+ plan.md	full	854f224faf8caf2c977e0d858e70fb79a05a3b5c4aa04b91ffdf437024a77611
+diff --git a/govna/canon-spec.md b/govna/canon-spec.md
+index 94643cb..0899d5c 100644
+--- a/govna/canon-spec.md
++++ b/govna/canon-spec.md
+@@ -314,6 +314,23 @@ Pass `--json` to print a machine-readable report (`header`: invocation, canon SH
+ - Push the branch with `git push -u origin HEAD` when it has no upstream.
+ - Keep each stack's branch push when the branch has an upstream.
+ 
++- Accept a repository with no commits during release prep.
++- Skip the pre-write Git tree capture during a release-prep dry run.
++- Capture the complete candidate Git tree without changing the repository index.
++- Create the first commit during release in a repository with no commits.
++- Display the candidate files and exact release sequence before approval.
++- Reject a changed candidate tree after approval.
++- Verify the staged and committed trees against the approved candidate.
++- Require the release commit to use the exact approved message.
++- Reuse an approved retry commit only when the tag is absent, Git state is clean, the full commit message matches, and prepared metadata matches.
++- Keep release and prep safety checks in one fragment that every build script renders.
++- Keep prep and release temporary state outside the resolved worktree when `TMPDIR` points inside it.
++- Accept only `y` or `Y` at the release approval prompt.
++- Require a clean working tree after the release commit.
++- Require the release tag to identify the verified commit before pushing.
++- Compare prep's resulting paths with its planned transformations after its last write and post-change build.
++- Verify each planned version bump, CHANGELOG row, AC deletion, and `plan.md` sweep against its expected result.
++
+ ## Child Repositories
+ 
+ - Read `govna/children.txt` at the start of every build in every stack.
+@@ -368,8 +385,8 @@ Pass `--json` to print a machine-readable report (`header`: invocation, canon SH
+ - Keep every prep dry run from creating Git objects.
+ 
+ Note: ordinary builds give a stronger guarantee than the boundary needs, so a build leaves `.git` byte-identical.
+-Go prep's first snapshot holds content that prep then replaces or deletes, such as old version lines and the AC file.
+-Go release captures its candidate before the approval prompt, so a declined release leaves unreachable objects for Git to prune.
++Prep's first snapshot holds content that prep then replaces or deletes, such as old version lines and the AC file.
++Release captures its candidate before the approval prompt, so a declined release leaves unreachable objects for Git to prune.
+ The snapshots prove that the candidate stays the same through staging and commit; they do not replace build validation.
+ 
+ ## Go
+@@ -401,17 +418,8 @@ The snapshots prove that the candidate stays the same through staging and commit
+ - Bump the single detected `programVersion` during release prep.
+ - Derive the primary utility name from the `go.mod` module path without its major-version suffix.
+ - Reject a release tag at v2 or later when the `go.mod` module path lacks the matching `/v<major>` suffix.
+-- Accept a repository with no commits during release prep.
+-- Skip the pre-write Git tree capture during a release-prep dry run.
+ - Accept command names for scoped builds while retaining package-wide shared validation.
+-- Capture the complete candidate Git tree without changing the repository index.
+-- Create the first commit during release in a repository with no commits.
+-- Display the candidate files and exact release sequence before approval.
+-- Reject a changed candidate tree after approval.
+-- Verify the staged and committed trees against the approved candidate.
+-- Require the release commit to use the exact approved message.
+ - Require clean committed `HEAD` before release compilation.
+-- Reuse an approved retry commit only when the tag is absent, Git state is clean, the full commit message matches, and prepared metadata matches.
+ - Compile each discovered utility once in byte order with `go build -mod=readonly -buildvcs=true -o <temporary-output> -ldflags '-s -w' ./cmd/<target>`.
+ - Run no canonical validation phase during release compilation.
+ - Validate every compiled utility version and committed-HEAD provenance before installation.
+@@ -437,6 +445,7 @@ The snapshots prove that the candidate stays the same through staging and commit
+ - Install binaries into `$CARGO_HOME/bin`, or `$HOME/.cargo/bin` when `CARGO_HOME` is unset.
+ - Bump the root package version during release prep.
+ - Refresh `Cargo.lock` during release prep.
++- Allow `Cargo.lock` to change or stay unchanged during release prep.
+ - Accept declared binary names for scoped builds.
+ - Preserve package-wide shared validation during scoped builds.
+ - Require one literal `PROGRAM_VERSION: &str` strict stable SemVer declaration in each declared binary path.
+@@ -449,6 +458,7 @@ The snapshots prove that the candidate stays the same through staging and commit
+ - Run recursive formatting checks and module validation.
+ - Keep Terraform working data in repository-local ignored artifact directories.
+ - Derive release versions from Git tags without a source version bump.
++- Allow `.terraform.lock.hcl` files to change during release prep.
+ - Reject scoped builds because Terraform validation is repository-wide.
+ 
+ ## Swift
+@@ -488,7 +498,7 @@ The snapshots prove that the candidate stays the same through staging and commit
+ `./build.sh prep` performs release bookkeeping in every CODE stack. Go and Terraform prep perform bookkeeping only. Rust prep adds a fallback pre-change full build when validation evidence is missing or stale and one post-change full build after its writes. Swift prep runs the canonical build before its writes and again with installation after them unless `-B` skips both. Every stack follows these bookkeeping phases:
+ 
+ 1. **Validate inputs.** Require strict stable SemVer and one non-empty, single-line, table-safe message of no more than 80 bytes.
+-2. **Validate git state.** Inside a git work tree, target tag does not exist yet, HEAD is not at the latest tag with a clean working tree. Go accepts a repository with no commits.
++2. **Validate git state.** Inside a git work tree, target tag does not exist yet, HEAD is not at the latest tag with a clean working tree. Every stack accepts a repository with no commits.
+ 3. **Scan Markdown identifiers.** Run the scan in `## Markdown Identifier Check` and stop on any finding before any write, including under `--dry-run` or `-n`.
+ 4. **Process version targets.**
+    - Detect every version target.
+diff --git a/govna/metadata.txt b/govna/metadata.txt
+index 8c960ff..d9cf7ed 100644
+--- a/govna/metadata.txt
++++ b/govna/metadata.txt
+@@ -1,4 +1,4 @@
+ schema_version = 1
+-canon_version = v0.127.0
++canon_version = v0.128.0
+ repo_type = CODE
+ code_stack = Go
+diff --git a/history.md b/history.md
+index fa7fe98..2c25797 100644
+--- a/history.md
++++ b/history.md
+@@ -17,8 +17,8 @@ Changed:
+ - Rust and Swift print Go's `prep: deleted <path>` and `prep: removed plan.md IE line:` lines with absolute paths,
+   and Rust's `--dry-run` lists AC files by absolute path.
+ - Swift rewrites `plan.md` in place; before, its `mv` of a `mktemp` file left `plan.md` with mode 0600.
+-- Terraform prep runs its version-target, CHANGELOG, and AC checks before the pre-check build, whose `terraform fmt`
+-  and `init` can write; this also makes the previous release's CHANGELOG checks run before any write in Terraform.
++- Terraform prep runs its version-target, CHANGELOG, and AC checks before the pre-check build, whose `terraform init`
++  can write; this also makes the previous release's CHANGELOG checks run before any write in Terraform.
+ - The shared bash core idea in `plan.md` moves its remaining steps in two changes: AC deletion with the `plan.md`
+   sweep, then git-state checks, tag, and push together with the idea of giving every stack Go's release guarantees.
+ - Canon v0.127.0.
+diff --git a/internal/buildtest/build_test.go b/internal/buildtest/build_test.go
+index 8b23562..6643064 100644
+--- a/internal/buildtest/build_test.go
++++ b/internal/buildtest/build_test.go
+@@ -164,6 +164,25 @@ func TestSupportedProfileCommandParity(t *testing.T) {
+ 	}
+ 	for i := range profiles {
+ 		profiles[i].bindings = append(profiles[i].bindings, sharedScan...)
++		profiles[i].bindings = append(profiles[i].bindings,
++			binding{claim: "Accept a repository with no commits during release prep.", implementation: "_head_is_unborn", regression: "TestPrepWithoutCommits"},
++			binding{claim: "Capture the complete candidate Git tree without changing the repository index.", implementation: "GIT_INDEX_FILE=", regression: "TestReleaseCoreCandidateAndRetry"},
++			binding{claim: "Display the candidate files and exact release sequence before approval.", implementation: "Candidate tree files:", regression: "TestReleaseCoreCandidateAndRetry"},
++			binding{claim: "Verify the staged and committed trees against the approved candidate.", implementation: "_verify_release_commit", regression: "TestReleaseCoreRejectsCorruptedResults"},
++			binding{claim: "Require the release commit to use the exact approved message.", implementation: "new commit message differs from the approved release message", regression: "TestReleaseCoreRejectsCorruptedResults"},
++			binding{claim: "Require the release tag to identify the verified commit before pushing.", implementation: "created tag does not identify verified HEAD", regression: "TestReleaseCoreRejectsCorruptedResults"},
++			binding{claim: "Require a clean working tree after the release commit.", implementation: "working tree is not clean after commit", regression: "TestReleaseCoreRejectsCorruptedResults"},
++			binding{claim: "Keep prep and release temporary state outside the resolved worktree when `TMPDIR` points inside it.", implementation: "_release_temp_root", regression: "TestPrepAndReleaseKeepTemporaryStateOutsideWorktree"},
++		)
++		profiles[i].bindings = append(profiles[i].bindings,
++			binding{claim: "Keep release and prep safety checks in one fragment that every build script renders.", implementation: "# --- release core (one fragment in every build script) ---", regression: "TestReleaseCoreIsSharedByEveryScript"},
++			binding{claim: "Reject a changed candidate tree after approval.", implementation: "candidate tree changed after approval; nothing was staged", regression: "TestReleaseCoreCandidateAndRetry"},
++			binding{claim: "Reuse an approved retry commit only when the tag is absent, Git state is clean, the full commit message matches, and prepared metadata matches.", implementation: "reuse the displayed clean HEAD commit", regression: "TestReleaseCoreCandidateAndRetry"},
++			binding{claim: "Create the first commit during release in a repository with no commits.", implementation: "_head_is_unborn", regression: "TestFirstReleaseWithoutCommitsSetsUpstream"},
++			binding{claim: "Compare prep's resulting paths with its planned transformations after its last write and post-change build.", implementation: "_prep_plan_verify", regression: "TestPrepCoreRejectsUnplannedChanges"},
++			binding{claim: "Verify each planned version bump, CHANGELOG row, AC deletion, and `plan.md` sweep against its expected result.", implementation: "_prep_verify_expected_files", regression: "TestPrepCoreRejectsUnplannedChanges"},
++			binding{claim: "Skip the pre-write Git tree capture during a release-prep dry run.", implementation: "_prep_plan_begin", regression: "TestPrepDryRunWritesNoGitObjectsPerStack"},
++		)
+ 		if profiles[i].name == "DOC" {
+ 			profiles[i].bindings = append(profiles[i].bindings,
+ 				binding{claim: "Scan only root `AGENTS.md`, `README.md`, `plan.md`, `CHANGELOG.md`, and every Markdown file under `govna/` for bare AC, AT, and IE identifiers.", implementation: "AGENTS.md | README.md | plan.md | CHANGELOG.md | govna/*) ;;", regression: scanTest},
+@@ -204,7 +223,7 @@ func TestSupportedProfileCommandParity(t *testing.T) {
+ 	}
+ 
+ 	root := repoRoot(t)
+-	goRegressions := string(mustRead(t, filepath.Join(root, "internal/buildtest/build_test.go"))) + string(mustRead(t, filepath.Join(root, "internal/buildtest/plan_check_test.go"))) + string(mustRead(t, filepath.Join(root, "internal/buildtest/changelog_test.go"))) + string(mustRead(t, filepath.Join(root, "internal/buildtest/ac_cleanup_test.go")))
++	goRegressions := string(mustRead(t, filepath.Join(root, "internal/buildtest/release_core_test.go"))) + string(mustRead(t, filepath.Join(root, "internal/buildtest/build_test.go"))) + string(mustRead(t, filepath.Join(root, "internal/buildtest/plan_check_test.go"))) + string(mustRead(t, filepath.Join(root, "internal/buildtest/changelog_test.go"))) + string(mustRead(t, filepath.Join(root, "internal/buildtest/ac_cleanup_test.go")))
+ 	rustRegressions := string(mustRead(t, filepath.Join(root, "internal/buildtest/testdata/rust-build-cli.sh")))
+ 	spec := string(mustRead(t, filepath.Join(root, "govna/canon-spec.md")))
+ 	for _, profile := range profiles {
+@@ -384,6 +403,7 @@ func TestRenderedGoHelperClosure(t *testing.T) {
+ 		"_prep_apply_changelog_insert",
+ 		"_prep_apply_readme_usage",
+ 		"_prep_apply_version_bump",
++		"_prep_check_planned_paths",
+ 		"_prep_delete_ac_files",
+ 		"_prep_detect_changelog_targets",
+ 		"_prep_detect_version_targets",
+@@ -394,12 +414,15 @@ func TestRenderedGoHelperClosure(t *testing.T) {
+ 		"_prep_module_basename",
+ 		"_prep_module_path",
+ 		"_prep_parse_ac_refs",
++		"_prep_plan_begin",
++		"_prep_plan_verify",
+ 		"_prep_prepare_expected_files",
+ 		"_prep_print_dry_run",
+ 		"_prep_remove_ie_lines",
+ 		"_prep_run_inner",
+ 		"_prep_strip_module_major",
+ 		"_prep_sweep_plan",
++		"_prep_trim_line",
+ 		"_prep_validate_ac_selection",
+ 		"_prep_validate_git_state",
+ 		"_prep_validate_module_major",
+@@ -407,17 +430,24 @@ func TestRenderedGoHelperClosure(t *testing.T) {
+ 		"_prep_validate_readme_usage",
+ 		"_prep_validate_version_plan",
+ 		"_prep_verify_expected_files",
+-		"_prep_verify_result",
++		"_prep_verify_shared_result",
++		"_prep_verify_version_targets",
+ 		"_print_coverage_summary",
+ 		"_readme_usage_line",
+ 		"_readme_usage_version",
+ 		"_recovery_error",
+ 		"_rel_choose_branch_push",
+ 		"_rel_refuse_detached_head",
+-		"_rel_run_inner",
+ 		"_rel_step",
+ 		"_release_compile_validate_install",
++		"_release_core_cleanup",
++		"_release_core_run",
+ 		"_release_has_utilities",
++		"_release_stack_after_commit",
++		"_release_stack_sequence",
++		"_release_stack_tag",
++		"_release_stack_validate",
++		"_release_temp_root",
+ 		"_release_validate_prepared",
+ 		"_run_git",
+ 		"_scan_nested_fences",
+@@ -3077,7 +3107,8 @@ func renderedBuildScript(t *testing.T, path string) []byte {
+ 
+ func gitFixture(t *testing.T, dir string, args ...string) {
+ 	t.Helper()
+-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
++	// Keep fixture setup from leaving background writes in object-store snapshots.
++	cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", dir}, args...)...)
+ 	if out, err := cmd.CombinedOutput(); err != nil {
+ 		t.Fatalf("git %v: %v: %s", args, err, out)
+ 	}
+@@ -3360,6 +3391,8 @@ func prepareProfileReleaseFixture(t *testing.T, config canon.Config, dir, versio
+ 	gitFixture(t, dir, "config", "user.email", "fixture@example.com")
+ 	gitFixture(t, dir, "add", ".")
+ 	gitFixture(t, dir, "commit", "-qm", "baseline")
++	// A prepared release leaves its changes uncommitted for release to commit.
++	writeBuildFixture(t, filepath.Join(dir, "notes.txt"), []byte("pending release change\n"), 0o644)
+ }
+ 
+ func gitState(t *testing.T, dir string) string {
+@@ -3821,6 +3854,9 @@ func prepareUnbornReleaseFixture(t *testing.T, config canon.Config, dir, version
+ 		if file.Path == "build.sh" {
+ 			script = file.Content
+ 		}
++		if file.Path == ".gitignore" {
++			writeBuildFixture(t, filepath.Join(dir, file.Path), file.Content, 0o644)
++		}
+ 	}
+ 	if len(script) == 0 {
+ 		t.Fatal("render omits build.sh")
+@@ -3942,7 +3978,7 @@ func TestReleaseKeepsBranchPushWithUpstream(t *testing.T) {
+ 			}
+ 			want := "- git push origin\n"
+ 			if p.config.Stack == "Swift" {
+-				want = "  git push origin HEAD\n"
++				want = "- git push origin HEAD\n"
+ 			}
+ 			if view := approvalView(out); !strings.Contains(view, want) || strings.Contains(out, "push -u") {
+ 				t.Fatalf("release with upstream changed the branch push, want %q:\n%s", want, out)
+diff --git a/internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl b/internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl
+index 2e6692c..266890f 100644
+--- a/internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl
++++ b/internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl
+@@ -15,17 +15,14 @@ if [ "${BASH_VERSINFO[0]}" -lt 5 ]; then
+ fi
+ set -euo pipefail
+ 
+-_rel_tag_for_recovery=''
+ _rel_assume_yes=0
+ _rel_push_branch_args=(push origin)
+ _staticcheck_path=''
+ _staticcheck_pin='honnef.co/go/tools/cmd/staticcheck@v0.8.2'
+-_git_err=''
+ _prep_warning=''
+ _prep_bump_err=''
+ _prep_vtargets=''
+ _prep_ctargets=''
+-_prep_owned_dir=''
+ _build_owned_dir=''
+ _build_install_temps=()
+ 
+@@ -177,42 +174,6 @@ _validate_release_message() { # $1=prefix $2=message
+   esac
+ }
+ 
+-# _go_quote STR -> Go %q rendering (strconv.Quote), byte-safe. Escapes \ and ",
+-# the named control escapes \a \b \t \n \v \f \r, and any other control byte
+-# (<0x20) or DEL (0x7f) as \xHH; printable ASCII and high bytes pass through.
+-# Processed in LC_ALL=C so iteration is per byte. NUL cannot occur in a CLI
+-# argument, so byte 0 need not be handled.
+-#
+-# Bounded output-parity exception: invalid-UTF-8 high bytes
+-# (e.g. 0xff) and non-printable Unicode runes (e.g. U+200B) are passed through
+-# rather than \xHH/\uXXXX-escaped, because full strconv.Quote Unicode
+-# classification is not portable in Bash 3.2. This affects only the %q *display*
+-# surfaces (release-message line, commit-plan line, error messages); the raw
+-# message bytes handed to `git commit -m` are never quoted and are unchanged.
+-_go_quote() {
+-  printf '%s' "$1" | LC_ALL=C awk '
+-    BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; printf "\"" }
+-    { if (NR > 1) printf "\\n"
+-      n = length($0)
+-      for (i = 1; i <= n; i++) {
+-        c = substr($0, i, 1); b = ord[c]
+-        if (c == "\\") printf "\\\\"
+-        else if (c == "\"") printf "\\\""
+-        else if (b == 7) printf "\\a"
+-        else if (b == 8) printf "\\b"
+-        else if (b == 9) printf "\\t"
+-        else if (b == 10) printf "\\n"
+-        else if (b == 11) printf "\\v"
+-        else if (b == 12) printf "\\f"
+-        else if (b == 13) printf "\\r"
+-        else if (b < 32 || b == 127) printf "\\x%02x", b
+-        else printf "%s", c
+-      }
+-    }
+-    END { printf "\"" }
+-  '
+-}
+-
+ # ════════════════════════════════════════════════════════════════════════════
+ # Build pipeline
+ # ════════════════════════════════════════════════════════════════════════════
+@@ -1049,18 +1010,51 @@ rel_usage() {
+ }
+ 
+ # rel_run TAG MESSAGE
++# Release hooks for the shared release core.
++_release_stack_validate() { # $1=tag $2=message
++  _ensure_git_repo
++}
++
++_release_stack_sequence() {
++  if _release_has_utilities; then
++    printf '%s\n' '- validate every utility declaration'
++    printf '%s\n' '- compile each utility once from clean committed HEAD'
++    printf '%s\n' '- validate every compiled utility version and provenance'
++    printf '%s\n' '- atomically install every validated utility and recheck it'
++  else
++    printf '%s\n' '- release the library from its tag; compile and install no utility'
++  fi
++}
++
++_release_stack_after_commit() { # $1=tag
++  _release_compile_validate_install "$1" || {
++    _failure 'release: utility compilation, validation, or installation failed; no tag or push was attempted'
++    _failure 'recovery: fix the reported problem and rerun the same two-argument release command'
++    return 1
++  }
++  _release_after_commit_done='release compilation and installation'
++}
++
++_release_stack_tag() { # $1=tag $2=message $3=completed steps
++  _rel_step 'git tag' "$3" tag "$1"
++}
++
+ rel_run() {
+-  local tag="$1" message="$2" rc=0 cleanup_rc=0
++  local tag="$1" message="$2" rc=0 cleanup_rc=0 temp_root
+   _build_install_temps=()
+-  _build_owned_dir=$(mktemp -d "$(_tmp_root)/govna-go-release.XXXXXX") || {
++  temp_root=$(_release_temp_root release) || return 1
++  _build_owned_dir=$(mktemp -d "$temp_root/govna-go-release.XXXXXX") || {
+     _failure 'release: create invocation-owned temporary directory failed'
+     return 1
+   }
++  local TMPDIR="$temp_root"
++  export TMPDIR
+   trap '_cleanup_build_owned' EXIT
+   trap '_release_signal_exit 129' HUP
+   trap '_release_signal_exit 130' INT
+   trap '_release_signal_exit 143' TERM
+-  _rel_run_inner "$tag" "$message" || rc=$?
++  _release_core_dir="$_build_owned_dir"
++  _release_core_run "$tag" "$message" || rc=$?
+   _cleanup_build_owned || cleanup_rc=$?
+   trap - EXIT HUP INT TERM
+   [ "$rc" -ne 0 ] && return "$rc"
+@@ -1074,14 +1068,6 @@ _release_signal_exit() { # $1=conventional signal exit status
+   exit "$status"
+ }
+ 
+-# _rel_refuse_detached_head — fail before the approval prompt when HEAD is
+-# detached, because the branch push cannot succeed after the tag push.
+-_rel_refuse_detached_head() {
+-  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+-  _failure 'release: HEAD is detached; check out the release branch and rerun the release command'
+-  return 1
+-}
+-
+ # _rel_choose_branch_push — set _rel_push_branch_args to the branch push: the
+ # stack's push when the branch tracks an upstream, or a push that sets origin
+ # as the upstream when it has none.
+@@ -1093,196 +1079,6 @@ _rel_choose_branch_push() {
+   fi
+ }
+ 
+-_rel_run_inner() {
+-  local tag="$1" message="$2" candidate_tree approved_head='' base_tree retry=0 status
+-  _rel_tag_for_recovery="$tag"
+-
+-  _ensure_git_repo || return 1
+-  _rel_refuse_detached_head || return 1
+-  _rel_choose_branch_push
+-  _release_validate_prepared "$tag" "$message" || return 1
+-  candidate_tree=$(_capture_worktree_tree "$_build_owned_dir/candidate.index") || return 1
+-  status=$(git status --porcelain --untracked-files=all 2>/dev/null) || {
+-    _failure 'release: inspect index and working tree failed'
+-    return 1
+-  }
+-  # A repository with no commits has no HEAD: the release creates the first
+-  # commit, so the candidate is compared with the empty tree and never retried.
+-  if _head_is_unborn; then
+-    base_tree=$(_empty_tree) || {
+-      _failure 'release: resolve the empty tree failed; check the Git installation and retry'
+-      return 1
+-    }
+-  else
+-    approved_head=$(git rev-parse HEAD 2>/dev/null) || {
+-      _failure 'release: resolve HEAD failed'
+-      return 1
+-    }
+-    base_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || base_tree=''
+-  fi
+-  if [ -n "$approved_head" ] && [ -z "$status" ]; then
+-    if [ "$(git show -s --format=%B HEAD 2>/dev/null)" != "$message" ]; then
+-      _failure 'release: clean tree is not a retry because the full HEAD commit message differs from the release message'
+-      return 1
+-    fi
+-    retry=1
+-  elif [ "$candidate_tree" = "$base_tree" ]; then
+-    _failure 'release: no candidate tree changes are available to commit'
+-    return 1
+-  fi
+-
+-  printf '%s %s\n' "$(yel7 'release tag:')" "$(grn3 "$tag")"
+-  printf '%s %s\n' "$(yel7 'release message:')" "$(grn3 "$(_go_quote "$message")")"
+-  printf '%s %s\n' "$(yel7 'remote:')" "$(cya4 'origin')"
+-  if [ "$retry" -eq 1 ]; then
+-    printf '%s\n' "$(yel7 "$(printf '\nRetry commit files:')")"
+-    git diff-tree --no-commit-id --name-status -r HEAD || return 1
+-  elif [ -n "$approved_head" ]; then
+-    printf '%s\n' "$(yel7 "$(printf '\nCandidate tree files:')")"
+-    git diff --name-status HEAD "$candidate_tree" || return 1
+-  else
+-    printf '%s\n' "$(yel7 "$(printf '\nCandidate tree files:')")"
+-    git diff --name-status "$base_tree" "$candidate_tree" || return 1
+-  fi
+-
+-  printf '%s\n' "$(yel7 "$(printf '\nrelease sequence:')")"
+-  if [ "$retry" -eq 1 ]; then
+-    printf '%s\n' '- reuse the displayed clean HEAD commit'
+-  else
+-    printf '%s\n' '- git add -A and verify the staged tree'
+-    printf -- '- git commit -m %s and verify the committed tree\n' "$(_go_quote "$message")"
+-  fi
+-  if _release_has_utilities; then
+-    printf '%s\n' '- validate every utility declaration'
+-    printf '%s\n' '- compile each utility once from clean committed HEAD'
+-    printf '%s\n' '- validate every compiled utility version and provenance'
+-    printf '%s\n' '- atomically install every validated utility and recheck it'
+-  else
+-    printf '%s\n' '- release the library from its tag; compile and install no utility'
+-  fi
+-  printf '%s\n' "- git tag $tag"
+-  printf '%s\n' "- git push origin $tag"
+-  printf '%s\n' "- git ${_rel_push_branch_args[*]}"
+-
+-  printf '%s' "$(yel7 'Review the file list and sequence above. Proceed with release? (y/N): ')"
+-  local answer=''
+-  if [ "$_rel_assume_yes" -eq 1 ]; then
+-    answer=y
+-    printf '%s\n' 'y (--yes)'
+-  else
+-    IFS= read -r answer || true
+-  fi
+-  case "$answer" in
+-  y | Y) ;;
+-  *)
+-    printf 'release aborted\n' >&2
+-    return 1
+-    ;;
+-  esac
+-
+-  local current_tree completed=''
+-  if [ "$retry" -eq 1 ]; then
+-    [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
+-      _failure 'release: retry tree changed after approval'
+-      return 1
+-    }
+-    [ "$(git rev-parse HEAD 2>/dev/null)" = "$approved_head" ] || {
+-      _failure 'release: retry HEAD changed after approval'
+-      return 1
+-    }
+-    [ "$(git show -s --format=%B HEAD 2>/dev/null)" = "$message" ] || {
+-      _failure 'release: retry commit message changed after approval'
+-      return 1
+-    }
+-    _release_validate_prepared "$tag" "$message" || return 1
+-    completed='git commit (retry)'
+-  else
+-    current_tree=$(_capture_worktree_tree "$_build_owned_dir/recheck.index") || return 1
+-    [ "$current_tree" = "$candidate_tree" ] || {
+-      _failure 'release: candidate tree changed after approval; nothing was staged'
+-      return 1
+-    }
+-    _rel_step 'git add' "$completed" add -A -- . || return 1
+-    completed='git add'
+-    [ "$(git write-tree 2>/dev/null)" = "$candidate_tree" ] || {
+-      _failure 'release: staged tree differs from the approved candidate; inspect the index before retrying'
+-      return 1
+-    }
+-    _rel_step 'git commit' "$completed" commit -m "$message" || return 1
+-    completed='git add, git commit'
+-    _verify_release_commit "$candidate_tree" "$message" || return 1
+-  fi
+-
+-  _release_compile_validate_install "$tag" || {
+-    _failure 'release: utility compilation, validation, or installation failed; no tag or push was attempted'
+-    _failure 'recovery: fix the reported problem and rerun the same two-argument release command'
+-    return 1
+-  }
+-  completed="$completed, release compilation and installation"
+-  _rel_step 'git tag' "$completed" tag "$tag" || return 1
+-  completed="$completed, git tag"
+-  [ "$(git rev-parse "$tag^{commit}" 2>/dev/null)" = "$(git rev-parse HEAD 2>/dev/null)" ] || {
+-    _failure 'release: created tag does not identify verified HEAD; push was not attempted'
+-    return 1
+-  }
+-  _rel_step 'git push tag' "$completed" push origin "$tag" || return 1
+-  completed="$completed, git push tag"
+-  _rel_step 'git push branch' "$completed" "${_rel_push_branch_args[@]}" || return 1
+-}
+-
+-# _head_is_unborn — succeed when the current branch has no commit yet.
+-_head_is_unborn() {
+-  local ref
+-  ref=$(git symbolic-ref -q HEAD 2>/dev/null) || return 1
+-  ! git rev-parse -q --verify "$ref" >/dev/null 2>&1
+-}
+-
+-# _empty_tree — print the ID of the tree with no entries.
+-_empty_tree() {
+-  git hash-object -t tree /dev/null 2>/dev/null
+-}
+-
+-_capture_worktree_tree() { # $1=temporary index path $2=error prefix (optional)
+-  local index="$1" prefix="${2:-release}" tree
+-  rm -f -- "$index"
+-  # A repository with no commits starts from an empty temporary index.
+-  if ! _head_is_unborn; then
+-    GIT_INDEX_FILE="$index" git read-tree HEAD >/dev/null 2>&1 || {
+-      _failure "$prefix: initialize temporary candidate index failed"
+-      return 1
+-    }
+-  fi
+-  GIT_INDEX_FILE="$index" git add -A -- . >/dev/null 2>&1 || {
+-    _failure "$prefix: capture candidate files in temporary index failed"
+-    return 1
+-  }
+-  tree=$(GIT_INDEX_FILE="$index" git write-tree 2>/dev/null) || {
+-    _failure "$prefix: write candidate tree failed"
+-    return 1
+-  }
+-  printf '%s' "$tree"
+-}
+-
+-_verify_release_commit() { # $1=approved tree $2=message
+-  local approved_tree="$1" message="$2" committed_tree
+-  committed_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || {
+-    _failure 'release: resolve committed tree failed'
+-    return 1
+-  }
+-  [ "$committed_tree" = "$approved_tree" ] || {
+-    _failure 'release: new commit differs from the approved candidate tree'
+-    return 1
+-  }
+-  [ "$(git show -s --format=%B HEAD 2>/dev/null)" = "$message" ] || {
+-    _failure 'release: new commit message differs from the approved release message'
+-    return 1
+-  }
+-  [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
+-    _failure 'release: working tree is not clean after commit'
+-    return 1
+-  }
+-}
+-
+ _release_validate_prepared() { # $1=tag $2=message
+   local tag="$1" message="$2" version="${1#v}" root="$PWD" path kind actual cmd_dir decls
+   [ "$tag" = "v$version" ] && _is_strict_stable_semver "$version" || {
+@@ -1445,47 +1241,6 @@ EOF
+   printf '    verified installed: %s\n' "$(cya4 "$(_utility_count_label "${#targets[@]}")")"
+ }
+ 
+-# _rel_step NAME COMPLETED gitargs... — run one git step; on failure emit the
+-# recovery message (depending on which steps already completed) and fail.
+-_rel_step() {
+-  local name="$1" completed="$2"
+-  shift 2
+-  if _run_git "$name" "$@"; then
+-    return 0
+-  fi
+-  _recovery_error "$name" "$_rel_tag_for_recovery" "$completed" "$_git_err" >&2
+-  return 1
+-}
+-
+-# _recovery_error STEP TAG COMPLETED GITERR — mirrors reltool.recoveryError. The
+-# leading line is "STEP failed: GITERR", and GITERR is itself "STEP failed: exit
+-# status N", reproducing reltool's doubled wording verbatim.
+-_recovery_error() {
+-  local step="$1" tag="$2" completed="$3" giterr="$4"
+-  printf '%s failed: %s\n' "$step" "$giterr"
+-  [ -z "$completed" ] && return 0
+-  printf '\ncompleted before failure: %s\n' "$completed"
+-  case ",$completed," in
+-  *", git push tag,"*)
+-    printf '\nrecovery: tag %s was pushed but the branch push failed\n' "$tag"
+-    printf '  to retry: git %s\n' "${_rel_push_branch_args[*]}"
+-    ;;
+-  *", git tag,"*)
+-    printf '\nrecovery: tag %s exists locally but was not pushed\n' "$tag"
+-    printf '  to retry push: git push origin %s && git %s\n' "$tag" "${_rel_push_branch_args[*]}"
+-    printf '  to remove tag: git tag -d %s\n' "$tag"
+-    ;;
+-  *"git commit"*)
+-    printf '\nrecovery: the approved release commit exists without tag %s\n' "$tag"
+-    printf '  fix the reported problem, then rerun the same two-argument release command\n'
+-    ;;
+-  *"git add"*)
+-    printf '\nrecovery: the repository index may contain the approved candidate\n'
+-    printf '  inspect the index and working tree before retrying the release command\n'
+-    ;;
+-  esac
+-}
+-
+ _ensure_git_repo() {
+   local out rc=0
+   out=$(git rev-parse --is-inside-work-tree 2>&1) || rc=$?
+@@ -1499,21 +1254,6 @@ _ensure_git_repo() {
+   }
+ }
+ 
+-# _run_git NAME gitargs... — echo "running: git ..." then run git. On failure,
+-# record "NAME failed: exit status N" in _git_err and return 1 (the caller
+-# decides how to surface it, matching reltool's return-don't-print structure).
+-_run_git() {
+-  local name="$1"
+-  shift
+-  printf '%s %s\n' "$(yel7 'running:')" "$(grn3 "git $*")"
+-  local rc=0
+-  git "$@" || rc=$?
+-  if [ "$rc" -ne 0 ]; then
+-    _git_err="$name failed: exit status $rc"
+-    return 1
+-  fi
+-}
+-
+ # ════════════════════════════════════════════════════════════════════════════
+ # Release-prep path
+ # ════════════════════════════════════════════════════════════════════════════
+@@ -1539,11 +1279,14 @@ EOF
+ 
+ # prep_run DRY VERSION MESSAGE.
+ prep_run() {
+-  local dry="$1" version="$2" message="$3" rc=0 cleanup_rc=0
+-  _prep_owned_dir=$(mktemp -d "$(_tmp_root)/govna-go-prep.XXXXXX") || {
++  local dry="$1" version="$2" message="$3" rc=0 cleanup_rc=0 temp_root
++  temp_root=$(_release_temp_root prep) || return 1
++  _prep_owned_dir=$(mktemp -d "$temp_root/govna-go-prep.XXXXXX") || {
+     printf 'prep: create invocation-owned temporary directory failed\n' >&2
+     return 1
+   }
++  local TMPDIR="$temp_root"
++  export TMPDIR
+   trap '_cleanup_prep_owned' EXIT
+   trap '_prep_signal_exit 129' HUP
+   trap '_prep_signal_exit 130' INT
+@@ -1555,19 +1298,6 @@ prep_run() {
+   return "$cleanup_rc"
+ }
+ 
+-_cleanup_prep_owned() {
+-  local path="$_prep_owned_dir"
+-  _prep_owned_dir=''
+-  [ -z "$path" ] || [ ! -d "$path" ] || rm -rf -- "$path"
+-}
+-
+-_prep_signal_exit() { # $1=conventional signal exit status
+-  local status="$1"
+-  trap - EXIT HUP INT TERM
+-  if ! _cleanup_prep_owned; then :; fi
+-  exit "$status"
+-}
+-
+ _prep_run_inner() {
+   local dry="$1" version="$2" message="$3"
+   local root="$PWD"
+@@ -1624,14 +1354,10 @@ _prep_run_inner() {
+     return 0
+   fi
+ 
+-  # Phase 6: capture the pre-write tree. The dry run skips it, so a dry run
+-  # writes no Git objects; prep still fails here before it edits any file.
+-  local before_tree after_tree expected_paths actual_paths
+-  before_tree=$(_capture_worktree_tree "$_prep_owned_dir/before.index" prep) || return 1
+-
+-  # Phase 6b: record the exact planned path set.
+-  expected_paths=$(_prep_expected_paths "$root" "$vtargets" "$ctargets" "$acfiles" "$ielines")
+-  _prep_prepare_expected_files "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$ielines" || return 1
++  # Phase 6: capture the pre-write tree and prepare every planned file. The
++  # dry run skips it, so a dry run writes no Git objects; prep still fails here
++  # before it edits any file.
++  _prep_plan_begin "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" || return 1
+ 
+   # Phase 7a: apply version bumps.
+   local path kind
+@@ -1663,18 +1389,8 @@ EOF
+   _prep_sweep_plan "$root" "$ielines" || return 1
+ 
+   # Phase 8: reject every result outside the planned transformations.
+-  after_tree=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep) || return 1
+-  actual_paths=$(git diff --name-only "$before_tree" "$after_tree" 2>/dev/null) || {
+-    printf 'prep: compare planned and resulting trees failed\n' >&2
+-    return 1
+-  }
+-  if [ "$actual_paths" != "$expected_paths" ]; then
+-    printf 'prep: resulting paths differ from the planned transformations\nplanned:\n%s\nresult:\n%s\n' \
+-      "$expected_paths" "$actual_paths" >&2
+-    return 1
+-  fi
+-  _prep_verify_expected_files "$root" "$vtargets" "$ctargets" "$ielines" || return 1
+-  _prep_verify_result "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" || return 1
++  _prep_plan_verify "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" '' || return 1
++  _prep_verify_version_targets "$vtargets" "$vstripped" || return 1
+   while IFS="$(printf '\t')" read -r path kind; do
+     [ "$kind" = readmeUsage ] && printf 'prep: verified README usage line in %s\n' "${path#"$root"/}"
+   done <<EOF
+@@ -1991,91 +1707,11 @@ _validate_prepared_changelogs() { # $1=root $2=version $3=message
+   }
+ }
+ 
+-_prep_expected_paths() { # root vtargets ctargets acfiles ielines
+-  local root="$1" vtargets="$2" ctargets="$3" acfiles="$4" ielines="$5" path kind tab
+-  tab=$(printf '\t')
+-  {
+-    while IFS="$tab" read -r path kind; do
+-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+-    done <<EOF
+-$vtargets
+-EOF
+-    while IFS= read -r path; do
+-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+-    done <<EOF
+-$ctargets
+-EOF
+-    while IFS= read -r path; do
+-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+-    done <<EOF
+-$acfiles
+-EOF
+-    [ -z "$ielines" ] || printf '%s\n' 'plan.md'
+-  } | LC_ALL=C sort -u
+-}
+-
+-_prep_prepare_expected_files() { # root vtargets ctargets version message ielines
+-  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" ielines="$6"
+-  local expected_root="$_prep_owned_dir/expected" path kind relative tab
+-  tab=$(printf '\t')
+-  while IFS="$tab" read -r path kind; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
+-    cp "$path" "$expected_root/$relative" || return 1
+-    _prep_apply_version_bump "$expected_root/$relative" "$kind" "$version" || return 1
+-  done <<EOF
+-$vtargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
+-    cp "$path" "$expected_root/$relative" || return 1
+-    _prep_apply_changelog_insert "$expected_root/$relative" "$version" "$message" || return 1
+-  done <<EOF
+-$ctargets
+-EOF
+-  if [ -n "$ielines" ]; then
+-    mkdir -p "$expected_root" || return 1
+-    cp "$root/plan.md" "$expected_root/plan.md" || return 1
+-    _prep_remove_ie_lines "$expected_root" "$ielines" || return 1
+-  fi
+-}
+-
+-_prep_verify_expected_files() { # root vtargets ctargets ielines
+-  local root="$1" vtargets="$2" ctargets="$3" ielines="$4"
+-  local expected_root="$_prep_owned_dir/expected" path kind relative tab
+-  tab=$(printf '\t')
+-  while IFS="$tab" read -r path kind; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    cmp -s "$expected_root/$relative" "$path" || {
+-      printf 'prep: %s differs from its planned version transformation\n' "$relative" >&2
+-      return 1
+-    }
+-  done <<EOF
+-$vtargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    relative="${path#"$root"/}"
+-    cmp -s "$expected_root/$relative" "$path" || {
+-      printf 'prep: %s differs from its planned changelog transformation\n' "$relative" >&2
+-      return 1
+-    }
+-  done <<EOF
+-$ctargets
+-EOF
+-  if [ -n "$ielines" ] && ! cmp -s "$expected_root/plan.md" "$root/plan.md"; then
+-    printf 'prep: plan.md differs from its planned pointer removals\n' >&2
+-    return 1
+-  fi
+-}
+-
+-_prep_verify_result() { # root vtargets ctargets version message acfiles ielines
+-  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" acfiles="$6" ielines="$7"
+-  local path kind actual line tab
++# _prep_verify_version_targets checks that each resulting version target holds
++# the release version.
++_prep_verify_version_targets() { # vtargets version
++  local vtargets="$1" version="$2"
++  local path kind actual tab
+   tab=$(printf '\t')
+   while IFS="$tab" read -r path kind; do
+     [ -n "$path" ] || continue
+@@ -2091,33 +1727,6 @@ _prep_verify_result() { # root vtargets ctargets version message acfiles ielines
+     fi
+   done <<EOF
+ $vtargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    _validate_changelog_release_row "$path" "$version" "$message" || {
+-      printf 'prep: %s\n' "$_prep_cl_err" >&2
+-      return 1
+-    }
+-  done <<EOF
+-$ctargets
+-EOF
+-  while IFS= read -r path; do
+-    [ -n "$path" ] || continue
+-    if [ -e "$path" ] || [ -L "$path" ]; then
+-      printf 'prep: planned AC deletion remains: %s\n' "$path" >&2
+-      return 1
+-    fi
+-  done <<EOF
+-$acfiles
+-EOF
+-  while IFS= read -r line; do
+-    [ -n "$line" ] || continue
+-    if [ -f "$root/plan.md" ] && grep -Fqx -- "$line" "$root/plan.md"; then
+-      printf 'prep: planned plan.md pointer remains: %s\n' "$(_trim "$line")" >&2
+-      return 1
+-    fi
+-  done <<EOF
+-$ielines
+ EOF
+ }
+ 
+@@ -2493,6 +2102,8 @@ EOF
+ 
+ {{AC_CLEANUP}}
+ 
++{{RELEASE_CORE}}
++
+ main() {
+   _color_init
+   _pin_go_toolchain
+diff --git a/internal/canon/assets/overlays/code/stacks/rust/build.sh.tmpl b/internal/canon/assets/overlays/code/stacks/rust/build.sh.tmpl
+index 66c491c..3683f19 100644
+--- a/internal/canon/assets/overlays/code/stacks/rust/build.sh.tmpl
++++ b/internal/canon/assets/overlays/code/stacks/rust/build.sh.tmpl
+@@ -837,17 +837,18 @@ _hex_stream() {
+ }
+ 
+ _validation_fingerprints() {
+-  local records reduced paths path path_hex index mode type content
+-  records=$(mktemp "${TMPDIR:-/tmp}/govna-validation.XXXXXX") || {
++  local records reduced paths path path_hex index mode type content temp_root
++  temp_root=$(_release_temp_root 'build: create validation token') || return 1
++  records=$(mktemp "$temp_root/govna-validation.XXXXXX") || {
+     _failure 'build: create validation token: create temporary manifest failed'
+     return 1
+   }
+-  paths=$(mktemp "${TMPDIR:-/tmp}/govna-validation-paths.XXXXXX") || {
++  paths=$(mktemp "$temp_root/govna-validation-paths.XXXXXX") || {
+     rm -f "$records"
+     _failure 'build: create validation token: create temporary path list failed'
+     return 1
+   }
+-  reduced=$(mktemp "${TMPDIR:-/tmp}/govna-validation-reduced.XXXXXX") || {
++  reduced=$(mktemp "$temp_root/govna-validation-reduced.XXXXXX") || {
+     rm -f "$records" "$paths"
+     _failure 'build: create validation token: create reduced manifest failed'
+     return 1
+@@ -1307,7 +1308,12 @@ _prep_phase() {
+ 
+ _prep_apply() {
+   local stripped="$1" message="$2" refs="$3" acfiles="$4" fallback="$5"
+-  local file
++  local root="$PWD" vtargets='' ctargets="$PWD/CHANGELOG.md" ielines
++  _no_package || vtargets="$PWD/Cargo.toml"$'\t'cargoVersion
++  ielines=$(_prep_find_ie_lines "$root" "$refs") || return 1
++  # Capture the tree before the first build or write; Cargo decides
++  # Cargo.lock, so it may change but need not.
++  _prep_plan_begin "$root" "$vtargets" "$ctargets" "$stripped" "$message" "$acfiles" "$ielines" || return 1
+   if [ "$fallback" -eq 1 ]; then
+     _prep_phase 'fallback pre-change build' _build_all_phases 0 0 || return 1
+   fi
+@@ -1324,12 +1330,11 @@ _prep_apply() {
+ 
+   _prep_apply_changelog_insert CHANGELOG.md "$stripped" "$message" || { _failure "prep: $_prep_cl_err"; return 1; }
+   _prep_delete_ac_files "$acfiles" || return 1
+-  local ielines
+-  ielines=$(_prep_find_ie_lines "$PWD" "$refs") || return 1
+-  _prep_sweep_plan "$PWD" "$ielines" || return 1
++  _prep_sweep_plan "$root" "$ielines" || return 1
+ 
+   _prep_phase 'post-change build' env \
+     GOVNA_PREP_CARGO_TARGET_DIR="$_cargo_target" ./build.sh || return 1
++  _prep_plan_verify "$root" "$vtargets" "$ctargets" "$stripped" "$message" "$acfiles" "$ielines" 'Cargo.lock'
+ }
+ 
+ prep_run() {
+@@ -1394,8 +1399,11 @@ EOF
+   fi
+   _prep_verbose="$verbose"
+   _prep_phase_index=0
++  local TMPDIR="${TMPDIR:-/tmp}"
++  _prep_owned_open || return 1
+   GOVNA_PREP_CARGO_TARGET_DIR='' _run_isolated \
+-    _prep_apply "$stripped" "$message" "$refs" "$acfiles" "$fallback" || return 1
++    _prep_apply "$stripped" "$message" "$refs" "$acfiles" "$fallback" || { _prep_owned_close; return 1; }
++  _prep_owned_close
+   _prep_emit_release_command "$version" "$message"
+ }
+ 
+@@ -1452,42 +1460,6 @@ rel_usage() {
+   printf '\n%s\n' 'Release message must be 80 bytes or fewer.'
+ }
+ 
+-_git_err=''
+-_release_version=''
+-
+-_run_git() {
+-  local name="$1"
+-  shift
+-  printf '%s %s\n' "$(yel7 'running:')" "$(grn3 "git $*")"
+-  local rc=0
+-  git "$@" || rc=$?
+-  if [ "$rc" -ne 0 ]; then
+-    _git_err="$name failed: exit status $rc"
+-    return 1
+-  fi
+-}
+-
+-_release_step() {
+-  local name="$1" completed="$2"
+-  shift 2
+-  if _run_git "$name" "$@"; then
+-    return 0
+-  fi
+-  _failure "release: $_git_err"
+-  if [ -n "$completed" ]; then
+-    _failure "release: completed before failure: $completed"
+-    case ",$completed," in
+-    *", git push tag,"*)
+-      _failure "release: tag $_release_version was pushed but the branch push failed; retry with git ${_rel_push_branch_args[*]}"
+-      ;;
+-    *", git tag,"*)
+-      _failure "release: tag exists locally but was not pushed; retry with git push origin or remove it with git tag -d"
+-      ;;
+-    esac
+-  fi
+-  _failure 'release: inspect git status and remote state before retrying any step'
+-  return 1
+-}
+ 
+ # ── release prepared-state guard ────────────────────────────────────────────
+ 
+@@ -1531,14 +1503,6 @@ _release_validate_prepared() { # $1=tag $2=message
+     { _release_refuse "prepared Cargo.toml [package].version is $cargo_version; require $version" "$tag" "$message"; return 1; }
+ }
+ 
+-# _rel_refuse_detached_head — fail before the approval prompt when HEAD is
+-# detached, because the branch push cannot succeed after the tag push.
+-_rel_refuse_detached_head() {
+-  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+-  _failure 'release: HEAD is detached; check out the release branch and rerun the release command'
+-  return 1
+-}
+-
+ # _rel_choose_branch_push — set _rel_push_branch_args to the branch push: the
+ # stack's push when the branch tracks an upstream, or a push that sets origin
+ # as the upstream when it has none.
+@@ -1550,48 +1514,29 @@ _rel_choose_branch_push() {
+   fi
+ }
+ 
++# Release hooks for the shared release core.
++_release_stack_validate() { # $1=tag $2=message
++  _validate_release_inputs release "$1" "$2" || return 1
++  _validate_git_state release "$1"
++}
++
++_release_stack_sequence() { :; }
++
++_release_stack_after_commit() { :; }
++
++
++_release_stack_tag() { # $1=tag $2=message $3=completed steps
++  _rel_step 'git tag' "$3" tag "$1"
++}
++
+ rel_run() {
+-  local version="$1" message="$2" answer completed=''
+-  _release_version="$version"
+-  _validate_release_inputs release "$version" "$message" || return 1
+-  _validate_git_state release "$version" || return 1
+-  _rel_refuse_detached_head || return 1
+-  _rel_choose_branch_push
+-  _release_validate_prepared "$version" "$message" || return 1
+-  printf '%s %s\n' "$(yel7 'release tag:')" "$(grn3 "$version")"
+-  printf '%s %s\n' "$(yel7 'release message:')" "$(grn3 "$(_quote "$message")")"
+-  printf '%s %s\n' "$(yel7 'remote:')" "$(cya4 'origin')"
+-  printf '%s\n' "$(yel7 "$(printf '\nFiles that will be staged (git status):')")"
+-  _run_git 'git status preview' status --short || {
+-    _failure "release: $_git_err"
+-    return 1
+-  }
+-  printf '%s\n' "$(yel7 "$(printf '\nplan:')")"
+-  printf '%s\n' '- git add .'
+-  printf -- '- git commit -m %s\n' "$(_quote "$message")"
+-  printf '%s\n' "- git tag $version"
+-  printf '%s\n' "- git push origin $version"
+-  printf '%s\n' "- git ${_rel_push_branch_args[*]}"
+-  printf '%s' "$(yel7 'Review the file list above. Proceed with release? (y/N): ')"
+-  if [ "$_rel_assume_yes" -eq 1 ]; then
+-    answer=y
+-    printf '%s\n' 'y (--yes)'
+-  else
+-    IFS= read -r answer || true
+-  fi
+-  case "$answer" in
+-  y | Y) ;;
+-  *) _failure 'release aborted'; return 1 ;;
+-  esac
+-  _release_step 'git add' "$completed" add . || return 1
+-  completed='git add'
+-  _release_step 'git commit' "$completed" commit -m "$message" || return 1
+-  completed='git add, git commit'
+-  _release_step 'git tag' "$completed" tag "$version" || return 1
+-  completed='git add, git commit, git tag'
+-  _release_step 'git push tag' "$completed" push origin "$version" || return 1
+-  completed='git add, git commit, git tag, git push tag'
+-  _release_step 'git push branch' "$completed" "${_rel_push_branch_args[@]}" || return 1
++  _release_core_main "$1" "$2"
++}
++
++# _prep_apply_version_bump writes the release version into Cargo.toml, for the
++# release core's expected files.
++_prep_apply_version_bump() { # $1=path $2=kind $3=version
++  _replace_cargo_version "$1" "$3"
+ }
+ 
+ rel_main() {
+@@ -1851,6 +1796,8 @@ EOF
+ 
+ {{AC_CLEANUP}}
+ 
++{{RELEASE_CORE}}
++
+ main() {
+   _color_init
+ 
+diff --git a/internal/canon/assets/overlays/code/stacks/swift/build.sh.tmpl b/internal/canon/assets/overlays/code/stacks/swift/build.sh.tmpl
+index c497571..b8b3066 100644
+--- a/internal/canon/assets/overlays/code/stacks/swift/build.sh.tmpl
++++ b/internal/canon/assets/overlays/code/stacks/swift/build.sh.tmpl
+@@ -893,6 +893,16 @@ prep_main() {
+   local acnums
+   acnums=$(_prep_parse_ac_refs "$message")
+   _prep_validate_ac_selection "$PWD" "$acnums" "$(_prep_find_ac_files "$PWD" "$acnums")" || return 1
++  # Dependency resolution may write, so capture the plan before it too.
++  if [ "$dry" -ne 1 ]; then
++    local acfiles ielines
++    acfiles=$(_prep_find_ac_files "$PWD" "$acnums")
++    ielines=$(_prep_find_ie_lines "$PWD" "$acnums")
++    local TMPDIR="${TMPDIR:-/tmp}"
++    _prep_owned_open || return 1
++    _prep_plan_begin "$PWD" '' "$PWD/CHANGELOG.md" "${version#v}" "$message" "$acfiles" "$ielines" ||
++      { _prep_owned_close; return 1; }
++  fi
+   if ! _no_package; then
+     _require_swift
+     _require_package
+@@ -909,11 +919,16 @@ prep_main() {
+     fi
+     printf '  Package.swift: unchanged\n  Package.resolved: unchanged\n'
+   else
++    # Capture the tree before the first build or write, and check it after the
++    # post-change build.
+     [ "$no_build" -eq 1 ] ||
+       GOVERNA_SWIFT_PREP=1 GOVERNA_SWIFT_INSTALL=0 build_main
+     _prep_apply "$version" "$message"
+     [ "$no_build" -eq 1 ] ||
+       GOVERNA_SWIFT_PREP=1 GOVERNA_SWIFT_INSTALL=1 build_main
++    _prep_plan_verify "$PWD" '' "$PWD/CHANGELOG.md" "${version#v}" "$message" "$acfiles" "$ielines" '' ||
++      { _prep_owned_close; return 1; }
++    _prep_owned_close
+   fi
+   _prep_emit_release_command "$version" "$message"
+ }
+@@ -947,6 +962,33 @@ _release_refuse() { # $1=condition $2=tag $3=message
+ 
+ # Refuse a release that prep did not prepare in this repository: strict tag,
+ # message shape, no existing tag, and the exact CHANGELOG row after Unreleased.
++# _failure prints a release core failure in red on stderr.
++_failure() {
++  printf '%s\n' "$(red3 "$1")" >&2
++}
++
++# Release hooks for the shared release core.
++_release_stack_validate() { # $1=tag $2=message
++  _validate_release_inputs release "$1" "$2" || return 1
++  _validate_git_state release "$1"
++}
++
++_release_stack_sequence() { :; }
++
++_release_stack_after_commit() { :; }
++
++_release_stack_tag() { # $1=tag $2=message $3=completed steps
++  _rel_step 'git tag' "$3" tag "$1"
++}
++
++release_main() {
++  if [ "$#" -eq 3 ]; then
++    case "$3" in -y | --yes) _rel_assume_yes=1; set -- "$1" "$2" ;; esac
++  fi
++  [ "$#" -eq 2 ] || { release_usage >&2; return 2; }
++  _release_core_main "$1" "$2"
++}
++
+ _release_validate_prepared() { # $1=tag $2=message
+   local tag="$1" message="$2" version="${1#v}"
+   _children_check_overrides release || return 1
+@@ -969,14 +1011,6 @@ _release_validate_prepared() { # $1=tag $2=message
+     { _release_refuse "CHANGELOG.md must contain the exact row | $version | $message | immediately after Unreleased" "$tag" "$message"; return 1; }
+ }
+ 
+-# _rel_refuse_detached_head — fail before the approval prompt when HEAD is
+-# detached, because the branch push cannot succeed after the tag push.
+-_rel_refuse_detached_head() {
+-  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+-  _fail 'release: HEAD is detached; check out the release branch and rerun the release command'
+-  return 1
+-}
+-
+ # _rel_choose_branch_push — set _rel_push_branch_args to the branch push: the
+ # stack's push when the branch tracks an upstream, or a push that sets origin
+ # as the upstream when it has none.
+@@ -988,47 +1022,6 @@ _rel_choose_branch_push() {
+   fi
+ }
+ 
+-release_main() {
+-  if [ "$#" -eq 3 ]; then
+-    case "$3" in -y | --yes) _rel_assume_yes=1; set -- "$1" "$2" ;; esac
+-  fi
+-  [ "$#" -eq 2 ] || { release_usage >&2; return 2; }
+-  local version="$1" message="$2" answer quoted_message quoted_version line
+-  _validate_release_inputs release "$version" "$message" || return 1
+-  _validate_git_state release "$version" || return 1
+-  _rel_refuse_detached_head || return 1
+-  _rel_choose_branch_push
+-  _release_validate_prepared "$version" "$message" || return 1
+-  git status --short
+-  printf '%s\n' "$(yel7 'release plan:')"
+-  quoted_message=$(_quote "$message")
+-  quoted_version=$(_quote "$version")
+-  for line in \
+-    'git add -A' \
+-    "git commit -m $quoted_message" \
+-    "git tag $quoted_version" \
+-    "git push origin $quoted_version" \
+-    "git ${_rel_push_branch_args[*]}"; do
+-    printf '  %s\n' "$(yel5 "$line")"
+-  done
+-  printf '%s ' "$(bold "$(whi5 'Proceed? [y/N]')")"
+-  if [ "$_rel_assume_yes" -eq 1 ]; then
+-    answer=y
+-    printf '%s\n' 'y (--yes)'
+-  else
+-    IFS= read -r answer || true
+-  fi
+-  case "$answer" in
+-  y | Y | yes | YES) ;;
+-  *) _fail 'release aborted'; return 1 ;;
+-  esac
+-  git add -A
+-  git commit -m "$message" || { _fail 'release: commit failed; fix Git state and retry'; return 1; }
+-  git tag "$version" || { _fail 'release: tag failed; remove any partial tag and retry'; return 1; }
+-  git push origin "$version" || { _fail 'release: tag push failed; inspect the remote before retrying'; return 1; }
+-  git "${_rel_push_branch_args[@]}" || { _fail "release: branch push failed; the tag may already be remote; retry with git ${_rel_push_branch_args[*]}"; return 1; }
+-}
+-
+ # _child_override_candidates prints "<override><TAB><path>" for each Swift local
+ # override: .package(path:) in Package.swift and SwiftPM edit mode.
+ _child_override_candidates() {
+@@ -1257,6 +1250,8 @@ EOF
+ 
+ {{AC_CLEANUP}}
+ 
++{{RELEASE_CORE}}
++
+ main() {
+   _color_init
+   if [ "${1:-}" = prep ]; then shift; prep_main "$@"; return; fi
+diff --git a/internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl b/internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl
+index 5aa5033..916520b 100644
+--- a/internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl
++++ b/internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl
+@@ -15,10 +15,8 @@ if [ "${BASH_VERSINFO[0]}" -lt 5 ]; then
+ fi
+ set -euo pipefail
+ 
+-_rel_tag_for_recovery=''
+ _rel_assume_yes=0
+ _rel_push_branch_args=(push origin)
+-_git_err=''
+ _prep_warning=''
+ _prep_bump_err=''
+ _prep_build_err=''
+@@ -144,42 +142,6 @@ _trim() {
+ # _byte_len STR -> number of bytes (Go len() counts bytes, not runes).
+ _byte_len() { LC_ALL=C printf '%s' "$1" | LC_ALL=C wc -c | tr -d ' '; }
+ 
+-# _go_quote STR -> Go %q rendering (strconv.Quote), byte-safe. Escapes \ and ",
+-# the named control escapes \a \b \t \n \v \f \r, and any other control byte
+-# (<0x20) or DEL (0x7f) as \xHH; printable ASCII and high bytes pass through.
+-# Processed in LC_ALL=C so iteration is per byte. NUL cannot occur in a CLI
+-# argument, so byte 0 need not be handled.
+-#
+-# Bounded output-parity exception: invalid-UTF-8 high bytes
+-# (e.g. 0xff) and non-printable Unicode runes (e.g. U+200B) are passed through
+-# rather than \xHH/\uXXXX-escaped, because full strconv.Quote Unicode
+-# classification is not portable in Bash 3.2. This affects only the %q *display*
+-# surfaces (release-message line, commit-plan line, error messages); the raw
+-# message bytes handed to `git commit -m` are never quoted and are unchanged.
+-_go_quote() {
+-  printf '%s' "$1" | LC_ALL=C awk '
+-    BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; printf "\"" }
+-    { if (NR > 1) printf "\\n"
+-      n = length($0)
+-      for (i = 1; i <= n; i++) {
+-        c = substr($0, i, 1); b = ord[c]
+-        if (c == "\\") printf "\\\\"
+-        else if (c == "\"") printf "\\\""
+-        else if (b == 7) printf "\\a"
+-        else if (b == 8) printf "\\b"
+-        else if (b == 9) printf "\\t"
+-        else if (b == 10) printf "\\n"
+-        else if (b == 11) printf "\\v"
+-        else if (b == 12) printf "\\f"
+-        else if (b == 13) printf "\\r"
+-        else if (b < 32 || b == 127) printf "\\x%02x", b
+-        else printf "%s", c
+-      }
+-    }
+-    END { printf "\"" }
+-  '
+-}
+-
+ 
+ # ════════════════════════════════════════════════════════════════════════════
+ # Build pipeline (Terraform)
+@@ -328,14 +290,6 @@ _release_validate_prepared() { # $1=tag $2=message
+     { _release_refuse "CHANGELOG.md must contain the exact row | $version | $message | immediately after Unreleased" "$tag" "$message"; return 1; }
+ }
+ 
+-# _rel_refuse_detached_head — fail before the approval prompt when HEAD is
+-# detached, because the branch push cannot succeed after the tag push.
+-_rel_refuse_detached_head() {
+-  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+-  printf '%s\n' 'release: HEAD is detached; check out the release branch and rerun the release command' >&2
+-  return 1
+-}
+-
+ # _rel_choose_branch_push — set _rel_push_branch_args to the branch push: the
+ # stack's push when the branch tracks an upstream, or a push that sets origin
+ # as the upstream when it has none.
+@@ -347,95 +301,6 @@ _rel_choose_branch_push() {
+   fi
+ }
+ 
+-rel_run() {
+-  local tag="$1" message="$2"
+-  _rel_tag_for_recovery="$tag"
+-
+-  _ensure_git_repo || return 1
+-  _rel_refuse_detached_head || return 1
+-  _rel_choose_branch_push
+-  _release_validate_prepared "$tag" "$message" || return 1
+-
+-  printf '%s %s\n' "$(yel7 'release tag:')" "$(grn3 "$tag")"
+-  printf '%s %s\n' "$(yel7 'release message:')" "$(grn3 "$(_go_quote "$message")")"
+-  printf '%s %s\n' "$(yel7 'remote:')" "$(cya4 'origin')"
+-
+-  printf '%s\n' "$(yel7 "$(printf '\nFiles that will be staged (git status):')")"
+-  _run_git 'git status preview' status --short || {
+-    printf '%s\n' "$_git_err" >&2
+-    return 1
+-  }
+-
+-  printf '%s\n' "$(yel7 "$(printf '\nplan:')")"
+-  printf '%s\n' '- git add .'
+-  printf -- '- git commit -m %s\n' "$(_go_quote "$message")"
+-  printf '%s\n' "- git tag $tag"
+-  printf '%s\n' "- git push origin $tag"
+-  printf '%s\n' "- git ${_rel_push_branch_args[*]}"
+-
+-  printf '%s' "$(yel7 'Review the file list above. Proceed with release? (y/N): ')"
+-  local answer=''
+-  if [ "$_rel_assume_yes" -eq 1 ]; then
+-    answer=y
+-    printf '%s\n' 'y (--yes)'
+-  else
+-    IFS= read -r answer || true
+-  fi
+-  case "$answer" in
+-  y | Y) ;;
+-  *)
+-    printf 'release aborted\n' >&2
+-    return 1
+-    ;;
+-  esac
+-
+-  local completed=''
+-  _rel_step 'git add' "$completed" add . || return 1
+-  completed='git add'
+-  # The commit uses the raw, unquoted message bytes (only the display/plan/error
+-  # surfaces above use _go_quote); the committed message is byte-for-byte $message.
+-  _rel_step 'git commit' "$completed" commit -m "$message" || return 1
+-  completed='git add, git commit'
+-  _rel_step 'git tag' "$completed" tag "$tag" || return 1
+-  completed='git add, git commit, git tag'
+-  _rel_step 'git push tag' "$completed" push origin "$tag" || return 1
+-  completed='git add, git commit, git tag, git push tag'
+-  _rel_step 'git push branch' "$completed" "${_rel_push_branch_args[@]}" || return 1
+-}
+-
+-# _rel_step NAME COMPLETED gitargs... — run one git step; on failure emit the
+-# recovery message (depending on which steps already completed) and fail.
+-_rel_step() {
+-  local name="$1" completed="$2"
+-  shift 2
+-  if _run_git "$name" "$@"; then
+-    return 0
+-  fi
+-  _recovery_error "$name" "$_rel_tag_for_recovery" "$completed" "$_git_err" >&2
+-  return 1
+-}
+-
+-# _recovery_error STEP TAG COMPLETED GITERR — mirrors reltool.recoveryError. The
+-# leading line is "STEP failed: GITERR", and GITERR is itself "STEP failed: exit
+-# status N", reproducing reltool's doubled wording verbatim.
+-_recovery_error() {
+-  local step="$1" tag="$2" completed="$3" giterr="$4"
+-  printf '%s failed: %s\n' "$step" "$giterr"
+-  [ -z "$completed" ] && return 0
+-  printf '\ncompleted before failure: %s\n' "$completed"
+-  case ",$completed," in
+-  *", git push tag,"*)
+-    printf '\nrecovery: tag %s was pushed but the branch push failed\n' "$tag"
+-    printf '  to retry: git %s\n' "${_rel_push_branch_args[*]}"
+-    ;;
+-  *", git tag,"*)
+-    printf '\nrecovery: tag %s exists locally but was not pushed\n' "$tag"
+-    printf '  to retry push: git push origin %s && git %s\n' "$tag" "${_rel_push_branch_args[*]}"
+-    printf '  to remove tag: git tag -d %s\n' "$tag"
+-    ;;
+-  esac
+-}
+-
+ _ensure_git_repo() {
+   local out rc=0
+   out=$(git rev-parse --is-inside-work-tree 2>&1) || rc=$?
+@@ -449,21 +314,6 @@ _ensure_git_repo() {
+   }
+ }
+ 
+-# _run_git NAME gitargs... — echo "running: git ..." then run git. On failure,
+-# record "NAME failed: exit status N" in _git_err and return 1 (the caller
+-# decides how to surface it, matching reltool's return-don't-print structure).
+-_run_git() {
+-  local name="$1"
+-  shift
+-  printf '%s %s\n' "$(yel7 'running:')" "$(grn3 "git $*")"
+-  local rc=0
+-  git "$@" || rc=$?
+-  if [ "$rc" -ne 0 ]; then
+-    _git_err="$name failed: exit status $rc"
+-    return 1
+-  fi
+-}
+-
+ # ════════════════════════════════════════════════════════════════════════════
+ # Release-prep path
+ # ════════════════════════════════════════════════════════════════════════════
+@@ -515,7 +365,7 @@ prep_run() {
+   _bare_id_check || return 1
+ 
+   # Phases 4-6 only read files, so they run before the pre-check build, whose
+-  # terraform fmt and init can write.
++  # terraform init can write.
+   # Phase 4: detect version targets (+ warning). Called directly (not in a
+   # command substitution) so the _prep_warning/_prep_vtargets globals propagate.
+   _prep_detect_version_targets "$root"
+@@ -543,6 +393,12 @@ prep_run() {
+     return 0
+   fi
+ 
++  # Capture the tree before the pre-check build and prepare every planned file;
++  # the dry run above skips it, so a dry run writes no Git objects.
++  local TMPDIR="${TMPDIR:-/tmp}"
++  _prep_owned_open || return 1
++  _prep_plan_begin "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" || return 1
++
+   # Phase 3: pre-check build.
+   if [ "$dry" -ne 1 ] && [ "$nobuild" -ne 1 ]; then
+     printf 'prep: running pre-check build\n'
+@@ -590,6 +446,12 @@ EOF
+     }
+   fi
+ 
++  # Phase 8b: reject every result outside the planned transformations;
++  # terraform init decides each .terraform.lock.hcl, so those may change.
++  _prep_plan_verify "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" \
++    $'.terraform.lock.hcl\n*/.terraform.lock.hcl' || return 1
++  _prep_owned_close
++
+   # Phase 9: emit release command.
+   _prep_emit_release_command "$version" "$message"
+ }
+@@ -1030,6 +892,8 @@ EOF
+ 
+ {{AC_CLEANUP}}
+ 
++{{RELEASE_CORE}}
++
+ main() {
+   _color_init
+ 
+@@ -1123,6 +987,29 @@ build_main() {
+   build_run "$verbose" ${targets[@]+"${targets[@]}"}
+ }
+ 
++# _failure prints a release core failure on stderr.
++_failure() {
++  printf '%s\n' "$1" >&2
++}
++
++# Release hooks for the shared release core.
++_release_stack_validate() { # $1=tag $2=message
++  _ensure_git_repo
++}
++
++_release_stack_sequence() { :; }
++
++_release_stack_after_commit() { :; }
++
++
++_release_stack_tag() { # $1=tag $2=message $3=completed steps
++  _rel_step 'git tag' "$3" tag "$1"
++}
++
++rel_run() {
++  _release_core_main "$1" "$2"
++}
++
+ rel_main() {
+   if [ "$#" -eq 0 ]; then rel_usage; return 0; fi
+   if [ "$#" -eq 1 ]; then
+diff --git a/internal/canon/assets/overlays/doc/files/build.sh.tmpl b/internal/canon/assets/overlays/doc/files/build.sh.tmpl
+index bd6175d..a64130f 100644
+--- a/internal/canon/assets/overlays/doc/files/build.sh.tmpl
++++ b/internal/canon/assets/overlays/doc/files/build.sh.tmpl
+@@ -14,8 +14,7 @@ if [ "${BASH_VERSINFO[0]}" -lt 5 ]; then
+ fi
+ set -euo pipefail
+ 
+-_git_err=''
+-_rel_tag_for_recovery=''
++_rel_tag_annotate=1
+ _rel_assume_yes=0
+ _rel_push_branch_args=(push origin)
+ _prep_ctargets=''
+@@ -79,30 +78,6 @@ _trim() {
+ 
+ _byte_len() { LC_ALL=C printf '%s' "$1" | LC_ALL=C wc -c | tr -d ' '; }
+ 
+-_go_quote() {
+-  printf '%s' "$1" | LC_ALL=C awk '
+-    BEGIN { for (i = 1; i < 256; i++) ord[sprintf("%c", i)] = i; printf "\"" }
+-    { if (NR > 1) printf "\\n"
+-      n = length($0)
+-      for (i = 1; i <= n; i++) {
+-        c = substr($0, i, 1); b = ord[c]
+-        if (c == "\\") printf "\\\\"
+-        else if (c == "\"") printf "\\\""
+-        else if (b == 7) printf "\\a"
+-        else if (b == 8) printf "\\b"
+-        else if (b == 9) printf "\\t"
+-        else if (b == 10) printf "\\n"
+-        else if (b == 11) printf "\\v"
+-        else if (b == 12) printf "\\f"
+-        else if (b == 13) printf "\\r"
+-        else if (b < 32 || b == 127) printf "\\x%02x", b
+-        else printf "%s", c
+-      }
+-    }
+-    END { printf "\"" }
+-  '
+-}
+-
+ build_usage() {
+   printf '%s\n' "$(bold "$(whi5 'Usage:')")"
+   printf '  %s\n' 'build prep [flags] vX.Y.Z "release message"'
+@@ -132,43 +107,6 @@ _ensure_git_repo() {
+   }
+ }
+ 
+-_run_git() {
+-  local name="$1" rc=0
+-  shift
+-  printf '%s %s\n' "$(yel7 'running:')" "$(grn3 "git $*")"
+-  git "$@" || rc=$?
+-  if [ "$rc" -ne 0 ]; then
+-    _git_err="$name failed: exit status $rc"
+-    return 1
+-  fi
+-}
+-
+-_recovery_error() {
+-  local step="$1" tag="$2" completed="$3" giterr="$4"
+-  printf '%s failed: %s\n' "$step" "$giterr"
+-  [ -z "$completed" ] && return 0
+-  printf '\ncompleted before failure: %s\n' "$completed"
+-  case ",$completed," in
+-  *", git push tag,"*)
+-    printf '\nrecovery: tag %s was pushed but the branch push failed\n' "$tag"
+-    printf '  to retry: git %s\n' "${_rel_push_branch_args[*]}"
+-    ;;
+-  *", git tag,"*)
+-    printf '\nrecovery: tag %s exists locally but was not pushed\n' "$tag"
+-    printf '  to retry push: git push origin %s && git %s\n' "$tag" "${_rel_push_branch_args[*]}"
+-    printf '  to remove tag: git tag -d %s\n' "$tag"
+-    ;;
+-  esac
+-}
+-
+-_rel_step() {
+-  local name="$1" completed="$2"
+-  shift 2
+-  if _run_git "$name" "$@"; then return 0; fi
+-  _recovery_error "$name" "$_rel_tag_for_recovery" "$completed" "$_git_err" >&2
+-  return 1
+-}
+-
+ # ── release prepared-state guard ────────────────────────────────────────────
+ 
+ _is_strict_stable_semver() { # $1=version -> success when MAJOR.MINOR.PATCH
+@@ -212,14 +150,6 @@ _release_validate_prepared() { # $1=tag $2=message
+     { _release_refuse "CHANGELOG.md must contain the exact row | $version | $message | immediately after Unreleased" "$tag" "$message"; return 1; }
+ }
+ 
+-# _rel_refuse_detached_head — fail before the approval prompt when HEAD is
+-# detached, because the branch push cannot succeed after the tag push.
+-_rel_refuse_detached_head() {
+-  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
+-  printf '%s\n' 'release: HEAD is detached; check out the release branch and rerun the release command' >&2
+-  return 1
+-}
+-
+ # _rel_choose_branch_push — set _rel_push_branch_args to the branch push: the
+ # stack's push when the branch tracks an upstream, or a push that sets origin
+ # as the upstream when it has none.
+@@ -231,51 +161,6 @@ _rel_choose_branch_push() {
+   fi
+ }
+ 
+-rel_run() {
+-  local tag="$1" message="$2" completed=''
+-  _rel_tag_for_recovery="$tag"
+-  _ensure_git_repo || return 1
+-  _rel_refuse_detached_head || return 1
+-  _rel_choose_branch_push
+-  _release_validate_prepared "$tag" "$message" || return 1
+-
+-  printf '%s %s\n' "$(yel7 'release tag:')" "$(grn3 "$tag")"
+-  printf '%s %s\n' "$(yel7 'release message:')" "$(grn3 "$(_go_quote "$message")")"
+-  printf '%s %s\n' "$(yel7 'remote:')" "$(cya4 'origin')"
+-  printf '%s\n' "$(yel7 "$(printf '\nFiles that will be staged (git status):')")"
+-  _run_git 'git status preview' status --short || {
+-    printf '%s\n' "$_git_err" >&2
+-    return 1
+-  }
+-
+-  printf '%s\n' "$(yel7 "$(printf '\nplan:')")"
+-  printf '%s\n' '- git add .'
+-  printf -- '- git commit -m %s\n' "$(_go_quote "$message")"
+-  printf -- '- git tag -a %s -m %s\n' "$tag" "$(_go_quote "$message")"
+-  printf '%s\n' "- git push origin $tag"
+-  printf '%s\n' "- git ${_rel_push_branch_args[*]}"
+-  printf '%s' "$(yel7 'Review the file list above. Proceed with release? (y/N): ')"
+-
+-  local answer=''
+-  if [ "$_rel_assume_yes" -eq 1 ]; then
+-    answer=y
+-    printf '%s\n' 'y (--yes)'
+-  else
+-    IFS= read -r answer || true
+-  fi
+-  case "$answer" in y | Y) ;; *) printf 'release aborted\n' >&2; return 1 ;; esac
+-
+-  _rel_step 'git add' "$completed" add . || return 1
+-  completed='git add'
+-  _rel_step 'git commit' "$completed" commit -m "$message" || return 1
+-  completed='git add, git commit'
+-  _rel_step 'git tag' "$completed" tag -a "$tag" -m "$message" || return 1
+-  completed='git add, git commit, git tag'
+-  _rel_step 'git push tag' "$completed" push origin "$tag" || return 1
+-  completed='git add, git commit, git tag, git push tag'
+-  _rel_step 'git push branch' "$completed" "${_rel_push_branch_args[@]}" || return 1
+-}
+-
+ # ── release prep ────────────────────────────────────────────────────────────
+ 
+ prep_usage() {
+@@ -390,6 +275,11 @@ prep_run() {
+     return 0
+   fi
+ 
++  # Capture the tree before the first write and prepare every planned file;
++  # the dry run above skips it, so a dry run writes no Git objects.
++  local TMPDIR="${TMPDIR:-/tmp}"
++  _prep_owned_open || return 1
++  _prep_plan_begin "$root" '' "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" || return 1
+   local path
+   while IFS= read -r path; do
+     [ -n "$path" ] || continue
+@@ -402,6 +292,8 @@ $ctargets
+ EOF
+   _prep_delete_ac_files "$acfiles" || return 1
+   _prep_sweep_plan "$root" "$ielines" || return 1
++  _prep_plan_verify "$root" '' "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" '' || return 1
++  _prep_owned_close
+ 
+   _prep_emit_release_command "$version" "$message"
+ }
+@@ -414,6 +306,8 @@ EOF
+ 
+ {{AC_CLEANUP}}
+ 
++{{RELEASE_CORE}}
++
+ # ── dispatch ────────────────────────────────────────────────────────────────
+ 
+ build_main() {
+@@ -425,6 +319,29 @@ build_main() {
+   return 2
+ }
+ 
++# _failure prints a release core failure on stderr.
++_failure() {
++  printf '%s\n' "$1" >&2
++}
++
++# Release hooks for the shared release core.
++_release_stack_validate() { # $1=tag $2=message
++  _ensure_git_repo
++}
++
++_release_stack_sequence() { :; }
++
++_release_stack_after_commit() { :; }
++
++
++_release_stack_tag() { # $1=tag $2=message $3=completed steps
++  _rel_step 'git tag' "$3" tag -a "$1" -m "$2"
++}
++
++rel_run() {
++  _release_core_main "$1" "$2"
++}
++
+ rel_main() {
+   if [ "$#" -eq 3 ]; then
+     case "$3" in -y | --yes) _rel_assume_yes=1; set -- "$1" "$2" ;; esac
+diff --git a/internal/canon/canon.go b/internal/canon/canon.go
+index 7a8ff4e..65bfdb4 100644
+--- a/internal/canon/canon.go
++++ b/internal/canon/canon.go
+@@ -12,7 +12,7 @@ import (
+ 	"github.com/queone/govna/internal/usererr"
+ )
+ 
+-const Version = "0.127.0"
++const Version = "0.128.0"
+ 
+ const SupportedStackChoices = "Go, Rust, Swift, or Terraform"
+ 
+@@ -161,6 +161,11 @@ func Render(cfg Config) ([]File, error) {
+ 		return nil, usererr.Errorf("Govna could not load the AC cleanup block: %w", err)
+ 	}
+ 	values[acCleanupKey] = strings.TrimSuffix(string(acCleanup), "\n")
++	releaseCore, err := fs.ReadFile(assets, "assets/build-scan/release-core.sh")
++	if err != nil {
++		return nil, usererr.Errorf("Govna could not load the release core: %w", err)
++	}
++	values[releaseCoreKey] = strings.TrimSuffix(string(releaseCore), "\n")
+ 	out := map[string][]byte{}
+ 	base, err := renderAsset("assets/base/AGENTS.md.tmpl", values)
+ 	if err != nil {
+@@ -251,6 +256,10 @@ const changelogChecksKey = "{{CHANGELOG_CHECKS}}"
+ // place of the shared AC reference parsing, AC deletion, and plan.md sweep.
+ const acCleanupKey = "{{AC_CLEANUP}}"
+ 
++// releaseCoreKey is the placeholder that every build script template carries
++// in place of the shared release and prep safety checks.
++const releaseCoreKey = "{{RELEASE_CORE}}"
++
+ // planCheckKey is the placeholder that every build script template carries in
+ // place of the plan.md width and layout check.
+ const planCheckKey = "{{PLAN_CHECK}}"
+diff --git a/internal/canon/testdata/render-golden.txt b/internal/canon/testdata/render-golden.txt
+index cb03a69..3800b7b 100644
+--- a/internal/canon/testdata/render-golden.txt
++++ b/internal/canon/testdata/render-golden.txt
+@@ -2,14 +2,14 @@ doc	.gitignore	644	7146a544bdbfdbe6b10d072cfd53f03b415779b16e192d4173956e01c7974
+ doc	AGENTS.md	644	01b88b5bc035cb9d92f29f621463dc8a4a5212a8e9d935d42a9b302810c45b52
+ doc	CHANGELOG.md	644	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ doc	README.md	644	2ed38bcf3d61d7f12c963b6e5cc001c6059da411cd622596edb8a948a8d6c61e
+-doc	build.sh	755	c27aa4204ba27ec5b69c6b8358a5d5a6ca98aebb951bd43dd4b0dc86ab660c8d
++doc	build.sh	755	e66eafd71a551b023debc0f3ca7fbdb4505de342eef84da1a0b076c553a3917f
+ doc	govna/README.md	644	20a992d45d905eb726f919bdc886de6d05a2d56e39d6a9a64788e86fd08408d4
+ doc	govna/ac-template.md	644	214a341c2d8f41a74cd0b0e2fb90a75db4ef76b8058d6a0de259e3aa45657d16
+ doc	govna/audit.md	644	458f85773c26b26460a934f1c013b17b16b469dec0087a0cf2283c431f71862c
+-doc	govna/canon-baseline.txt	644	6d20e1f0d90445f8f82ed1529839fe013cbac7850e29135b9c4a1dd7bc6323ee
++doc	govna/canon-baseline.txt	644	aeac2bedc77b507e9b8e95ac55ebb162a6d64645455705bdc1bc1f4e01048633
+ doc	govna/editing-cycle.md	644	1e1d29dd2e4128530fa45152b3de57ee1a5f298a9ffe0b9757b43c8c692924af
+ doc	govna/editing-guidelines.md	644	19d23891b0598a690cfe6ab677f7388a7c56e1fcc1a0550ebb1bb97ad17d4ea6
+-doc	govna/metadata.txt	644	f3f1e7b62fc6cedcdcc38667273f5b608b38c5b0916d329a001bcf980e6f0a7c
++doc	govna/metadata.txt	644	204ada969017aa8625bbfed2bb9ee5df003bd34c2495cd3cc167eb5b89f0c15c
+ doc	govna/release.md	644	f0a4ed47b0d51e98f10f681329eebd4f14cc5843b8bffd7c68b76bc39c981dd5
+ doc	govna/roles.md	644	463d16685f2e0ef09d2a0658de9d2a1aa1c4558e2f4a3fe015eb251406c953e0
+ doc	plan.md	644	f2add2b997c89f7562e34984ef2fb94e546e5faa11621b3fe94569398993f4e8
+@@ -18,15 +18,15 @@ go	AGENTS.md	644	bd293b98945fb0ea1d177d271f702f3b06f451e6419d039ffe59de80c8b451f
+ go	CHANGELOG.md	644	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ go	README.md	644	8ebdfe94dd948aa3df7b73e825f5a6f959af8dbefa1689a6af1fd2c90869fca5
+ go	arch.md	644	27942339eac00357cbf2323874452bad2ed45bcf2063de3e857efb1f31f5a28b
+-go	build.sh	755	d02630731c098f88e2daaebd6a695c1051edb621a41b1260612fb1ff58b4e4a5
++go	build.sh	755	6e320a6d5ac28d1675e2492f371ddfa8e7a9021894bd1cf56d9e46ca52b46bf5
+ go	govna/README.md	644	5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb
+ go	govna/ac-template.md	644	b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943
+ go	govna/audit.md	644	29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2
+ go	govna/build-release.md	644	0c9f2826af3bfb1f5b032dbe37a91dbb17878e7b5120ac90ac358ec6a69a1932
+-go	govna/canon-baseline.txt	644	6ed53c36b46eec69a40ef547a8e76520eb8efb40c4cd63ed2b4fa494ced0adc3
++go	govna/canon-baseline.txt	644	6a3ea4aafda7abe2f8e172647d3264fb52cd8ba206351d1ecd55d87099e995b9
+ go	govna/development-cycle.md	644	1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9
+ go	govna/development-guidelines.md	644	8a896c40d712ad98fbf7b31252ae4fdba86a76237205e5dde30ca6906a3da880
+-go	govna/metadata.txt	644	e99f659e4594cb94353089212064f008686a83b8c284e1f29139e81e63ad9b91
++go	govna/metadata.txt	644	1c98ff6e025849baa7c1b85027787653216eea18ecaea2962767e8b2433e5d5e
+ go	govna/roles.md	644	37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5
+ go	plan.md	644	cb057a8164be090f340167416dee7f4dde454d17d3221d6f0878f7eb15def7d9
+ go+children	.gitignore	644	ded465d4ba1e99164a955bbc640f5f99b252457bc0661cbfd92691960fca452b
+@@ -34,15 +34,15 @@ go+children	AGENTS.md	644	6eef172cbaecba3d361d0675067e95e7268cd3a8de0c2f38ed0337
+ go+children	CHANGELOG.md	644	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ go+children	README.md	644	8ebdfe94dd948aa3df7b73e825f5a6f959af8dbefa1689a6af1fd2c90869fca5
+ go+children	arch.md	644	27942339eac00357cbf2323874452bad2ed45bcf2063de3e857efb1f31f5a28b
+-go+children	build.sh	755	d02630731c098f88e2daaebd6a695c1051edb621a41b1260612fb1ff58b4e4a5
++go+children	build.sh	755	6e320a6d5ac28d1675e2492f371ddfa8e7a9021894bd1cf56d9e46ca52b46bf5
+ go+children	govna/README.md	644	5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb
+ go+children	govna/ac-template.md	644	b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943
+ go+children	govna/audit.md	644	57232efd96be99c4c1f77161139616e842a4c852b08bc1b6de01082b9b62abb6
+ go+children	govna/build-release.md	644	949e92bb8a00bc120de507efd5263a7af7a487102f94fc61a07cb3a820373056
+-go+children	govna/canon-baseline.txt	644	32bc6b598fa606e42722c9b8ab5e55576ed9b49f6ea3b8f28a7c96333bc5bae4
++go+children	govna/canon-baseline.txt	644	e62678bc1f421fe68e9b062fe4c984a7c239eb95bfb84e61776dce84361cadc7
+ go+children	govna/development-cycle.md	644	24f5ddbc7120dc0b0888b9b2381a5dc78eaa9280fb02b6174f135e5d95d03439
+ go+children	govna/development-guidelines.md	644	8a896c40d712ad98fbf7b31252ae4fdba86a76237205e5dde30ca6906a3da880
+-go+children	govna/metadata.txt	644	e99f659e4594cb94353089212064f008686a83b8c284e1f29139e81e63ad9b91
++go+children	govna/metadata.txt	644	1c98ff6e025849baa7c1b85027787653216eea18ecaea2962767e8b2433e5d5e
+ go+children	govna/roles.md	644	37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5
+ go+children	plan.md	644	cb057a8164be090f340167416dee7f4dde454d17d3221d6f0878f7eb15def7d9
+ go+utilities	.gitignore	644	ded465d4ba1e99164a955bbc640f5f99b252457bc0661cbfd92691960fca452b
+@@ -50,15 +50,15 @@ go+utilities	AGENTS.md	644	af62947d467fb69170699b05058a4a139a9f0f16a729b93b09f68
+ go+utilities	CHANGELOG.md	644	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ go+utilities	README.md	644	8ebdfe94dd948aa3df7b73e825f5a6f959af8dbefa1689a6af1fd2c90869fca5
+ go+utilities	arch.md	644	27942339eac00357cbf2323874452bad2ed45bcf2063de3e857efb1f31f5a28b
+-go+utilities	build.sh	755	d02630731c098f88e2daaebd6a695c1051edb621a41b1260612fb1ff58b4e4a5
++go+utilities	build.sh	755	6e320a6d5ac28d1675e2492f371ddfa8e7a9021894bd1cf56d9e46ca52b46bf5
+ go+utilities	govna/README.md	644	5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb
+ go+utilities	govna/ac-template.md	644	b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943
+ go+utilities	govna/audit.md	644	29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2
+ go+utilities	govna/build-release.md	644	ce94911bcca62952c592f34141b072373a5a180af59ba270ee3c8cf777464999
+-go+utilities	govna/canon-baseline.txt	644	2d9cd08db32b3d52a78c51a70bd2dce75642de4a194eeff759bfd7d505cbea04
++go+utilities	govna/canon-baseline.txt	644	f03486b640a20ebbde635bd1065cb97f7748d7d133ffa111c45f35445be38e39
+ go+utilities	govna/development-cycle.md	644	1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9
+ go+utilities	govna/development-guidelines.md	644	4a5a93d23d80fff3fc03babc5370170f165ade07571bf89cce87a76b9bfee92e
+-go+utilities	govna/metadata.txt	644	e99f659e4594cb94353089212064f008686a83b8c284e1f29139e81e63ad9b91
++go+utilities	govna/metadata.txt	644	1c98ff6e025849baa7c1b85027787653216eea18ecaea2962767e8b2433e5d5e
+ go+utilities	govna/roles.md	644	37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5
+ go+utilities	plan.md	644	cb057a8164be090f340167416dee7f4dde454d17d3221d6f0878f7eb15def7d9
+ rust	.gitignore	644	b7329c1b50b43b8fa8cd2501a4194d5e830addda4437078230914edfa572f277
+@@ -66,15 +66,15 @@ rust	AGENTS.md	644	2ab1c02fa556251467856cedec313cf2bb23ae674a299335bb68a3bcab766
+ rust	CHANGELOG.md	644	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ rust	README.md	644	8ebdfe94dd948aa3df7b73e825f5a6f959af8dbefa1689a6af1fd2c90869fca5
+ rust	arch.md	644	0b081afd1ee63b73052be0203b52d39762d0bbee5dd92d067e8961fd476fcbff
+-rust	build.sh	755	edc70126668ce86a0929e4e4b8c8256f81052ae9a38e76754b34f5c009270f60
++rust	build.sh	755	0b97515f9e1c9f9ba2c4b865868e219e0fa179360a47416340f506ef5ea11208
+ rust	govna/README.md	644	5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb
+ rust	govna/ac-template.md	644	b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943
+ rust	govna/audit.md	644	29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2
+ rust	govna/build-release.md	644	55ccbf2552d6a1c085f3b0ff6df7671dc8a8e8cb3802f24366d6078dccd01c07
+-rust	govna/canon-baseline.txt	644	3bb01fd361379e8d8ed847c982c0b3d2111bd52d20557f9401a5c44e4013771d
++rust	govna/canon-baseline.txt	644	42939adf7caf1e619a7d387bef67c2865d3f2b8bfaa84ef29cf56f009a49a0ca
+ rust	govna/development-cycle.md	644	1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9
+ rust	govna/development-guidelines.md	644	218701b7fb7b10f0103e0c319dd91e661254260c5faec1ec2a09256f885b0d99
+-rust	govna/metadata.txt	644	e2557b528c1a22ecd933ee1a4898c83b58af874214edfd5c67bac26a97843898
++rust	govna/metadata.txt	644	505fbbfee63046b1bd0c343a3d85e3726cb0107d1afd3e9ed899259ad4c6764b
+ rust	govna/roles.md	644	37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5
+ rust	plan.md	644	cb057a8164be090f340167416dee7f4dde454d17d3221d6f0878f7eb15def7d9
+ swift	.gitignore	644	7587f0ee07c4ed793ffb0fb794e671e82b2fe11513144d92c3a6a468d8f6e227
+@@ -82,15 +82,15 @@ swift	AGENTS.md	644	bd293b98945fb0ea1d177d271f702f3b06f451e6419d039ffe59de80c8b4
+ swift	CHANGELOG.md	644	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ swift	README.md	644	8ebdfe94dd948aa3df7b73e825f5a6f959af8dbefa1689a6af1fd2c90869fca5
+ swift	arch.md	644	2986f3d733a87ffefcff97492dc660c4c21f67c10bfeb30de3934a39cf143a48
+-swift	build.sh	755	cbb52398f4bc93c6488e317fd1242f8f3ae428f2f7cb98d8e4180865640e591a
++swift	build.sh	755	eacf546ec81d02906c0d55c2fce2fca3e1b9ef0e1a10ec09dd8b00531a8891bb
+ swift	govna/README.md	644	5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb
+ swift	govna/ac-template.md	644	b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943
+ swift	govna/audit.md	644	29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2
+ swift	govna/build-release.md	644	3b99a0e0be84e7912f93c580a02c8fe74104106fc39f3e4cacb5340e05631374
+-swift	govna/canon-baseline.txt	644	2a13082a5f2efbc19d302b60fcf7880069f6f0a96b72e60af08cfce24c683073
++swift	govna/canon-baseline.txt	644	6f89b24098d8810cf485c0978c128f230a8be11ba6be07a544b0cea57e300079
+ swift	govna/development-cycle.md	644	1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9
+ swift	govna/development-guidelines.md	644	23ce4c758ad017864ec71e59e967830a6437426aaf896b0c0032f0423de044be
+-swift	govna/metadata.txt	644	ea03c4401f78ece82a1374369ad38f2b8ee2d35a3e59e5708f0fea118ce82fe6
++swift	govna/metadata.txt	644	704b063fe194e97eeccafcd7e3a85bc3d0f0075cdaaee62716f3ebcbcb1e12f7
+ swift	govna/roles.md	644	37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5
+ swift	plan.md	644	cb057a8164be090f340167416dee7f4dde454d17d3221d6f0878f7eb15def7d9
+ terraform	.gitignore	644	3b99a14d82d6bd4455716658247e698e49f048736f4b7aa4c53314cd0fe1da0a
+@@ -98,14 +98,14 @@ terraform	AGENTS.md	644	847d6b73d69d69233e967fc348bcfd2c63fb388c91380f3fd878d7f4
+ terraform	CHANGELOG.md	644	8a6db4684ca6bcf7fa1bfbc485ed6edbcbbfbc257d934d7422916871521a6b3c
+ terraform	README.md	644	8ebdfe94dd948aa3df7b73e825f5a6f959af8dbefa1689a6af1fd2c90869fca5
+ terraform	arch.md	644	588540f5c08fea2ab79498cf245d7b3adf39bc418268b321816c88c411cc0ae2
+-terraform	build.sh	755	a8ec9890740cb989ba181a4dbbcc75c9d40209cca628bee9b8ae5a05224b03e9
++terraform	build.sh	755	192285607fc8b51a867e7a1826ccded63f2537134a5203ba14e0195f656a2451
+ terraform	govna/README.md	644	5772bf57ec5a04fef4eb8bce4b4d771bf341c277da6c02ecf33494fbdab4adcb
+ terraform	govna/ac-template.md	644	b3a2ae746965d5343efbf9ff44712f9e672e738f2fc25a4afa76e1f1a60bf943
+ terraform	govna/audit.md	644	29daf69781935ed437518b40031bddd1f436caedb641a3d18d0f22ac8736abd2
+ terraform	govna/build-release.md	644	3b99a0e0be84e7912f93c580a02c8fe74104106fc39f3e4cacb5340e05631374
+-terraform	govna/canon-baseline.txt	644	406ed0692afac4e69e1d624527c3f79a1a0bf0377a08f10b252f40a498cc2f32
++terraform	govna/canon-baseline.txt	644	b83841462286ffd45e9fa33a0d258a2c90ebea27687ab5d60f96894ef4057ee9
+ terraform	govna/development-cycle.md	644	1542c888a70b3db25adfcade17d6c5ade860751dc6f35637cef7b7630c5312f9
+ terraform	govna/development-guidelines.md	644	dd9055f5e87d06236967426ea7199bc34bca2156098bfd56f13f79af84a8913d
+-terraform	govna/metadata.txt	644	b0548949eafab6c6bffe5948b524d9c9669c01bf04dc779bb724bee31dab0e7e
++terraform	govna/metadata.txt	644	b98a6774e6b4bfa495fce1df9fecaea7687c5215e2cc329a859a9c3b33c7736e
+ terraform	govna/roles.md	644	37193e4753d3d98a171186788eb961792143da0796c41c38ab08ddb7f370a4d5
+ terraform	plan.md	644	cb057a8164be090f340167416dee7f4dde454d17d3221d6f0878f7eb15def7d9
+diff --git a/plan.md b/plan.md
+index 0c2f758..c4f58c9 100644
+--- a/plan.md
++++ b/plan.md
+@@ -19,8 +19,6 @@ rules for these items.
+ - IE49: Explore porting the shared bash core from IE48 to a rendered `build.go` or `build.py`; deferred by the Director
+   as optional until that core exists.
+ 
+-### Open
+-
+ - IE1: Add complete canonical build adapters for Java, Node, and Python before making those CODE stacks selectable
+   again; a child repository on those stacks may also need a registry publish step for npm, PyPI, or Maven Central, which
+   no stack has today.
+@@ -36,6 +34,8 @@ rules for these items.
+   parent's release and so release after it with no pin; most have no govna stack and so no canonical `build.sh`;
+   research in `brainstorm.md`.
+ 
++### Open
++
+ - IE29: Explore measuring an agent with and without Govna on the same prompts in one repository: two worktrees at one
+   commit, one with the contract files removed; compare tokens, turns, time, diff, build result, and unrequested writes.
+   Use the data to decide between a physical `govna suspend` and `govna resume` pair and a lighter lane that keeps the

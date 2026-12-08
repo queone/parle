@@ -14,7 +14,18 @@ import (
 const parlePrefix = "parle."
 
 // folderHint tells a caller how to make a folder that parle writes into.
-const folderHint = "use a private folder named parle.* below a temp folder, such as one from mktemp -d /tmp/parle.XXXXXXXXXX"
+const folderHint = "create a new private parle.* folder below a temp folder with mktemp -d /tmp/parle.XXXXXXXXXX (without -t)"
+
+// parleFolderNameProblem explains why a destination name is refused.
+func parleFolderNameProblem(name string) string {
+	if !strings.HasPrefix(name, parlePrefix) {
+		return "is not named parle.*"
+	}
+	if strings.Contains(name, ".XXXXXX") {
+		return "contains an unexpanded mktemp template"
+	}
+	return ""
+}
 
 // Hook events: a folder was inspected and is about to be opened, or the
 // parle folder is open and the answer file is about to be created.
@@ -186,8 +197,8 @@ func (cfg Config) openParleFolder(dir string) (*os.Root, error) {
 	if w.depth == 0 {
 		return refuse("is a temp folder itself, not a folder below one")
 	}
-	if !strings.HasPrefix(w.name, parlePrefix) {
-		return refuse("is not named parle.*")
+	if why := parleFolderNameProblem(w.name); why != "" {
+		return refuse(why)
 	}
 	if owner, ok := cfg.ownerOf(w.info); !ok || owner != cfg.userID() {
 		return refuse("is not owned by the user running parle")
@@ -279,8 +290,8 @@ func (cfg Config) prepareOutDir(outDir string) (string, error) {
 		return "", fmt.Errorf("resolve output folder %s: %w", outDir, err)
 	}
 	name := filepath.Base(abs)
-	if !strings.HasPrefix(name, parlePrefix) {
-		return "", fmt.Errorf("%s is not named parle.*; %s", abs, folderHint)
+	if why := parleFolderNameProblem(name); why != "" {
+		return "", fmt.Errorf("%s %s; %s", abs, why, folderHint)
 	}
 	parent, err := cfg.walk(filepath.Dir(abs))
 	if err != nil {

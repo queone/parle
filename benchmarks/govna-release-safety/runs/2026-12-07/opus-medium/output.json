@@ -1,0 +1,87 @@
+{
+  "duration_api_ms": 219140,
+  "stop_reason": "end_turn",
+  "total_cost_usd": 1.6302933999999998,
+  "usage": {
+    "input_tokens": 56,
+    "cache_creation_input_tokens": 99603,
+    "cache_read_input_tokens": 1829327,
+    "output_tokens": 23369,
+    "output_tokens_details": {
+      "thinking_tokens": 16280
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 99603,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 56,
+      "outputTokens": 23369,
+      "cacheReadInputTokens": 1829327,
+      "cacheCreationInputTokens": 99603,
+      "webSearchRequests": 0,
+      "costUSD": 1.6302933999999998,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 16280,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 99603,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 38,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "**F1 and F2 are fully resolved, and I found no regressions or new defects at Medium or Low severity.** There are no new findings, so nothing starts at F3. This was a read-only review: I edited nothing and ran no builds or tests.\n\n## F1 \u2014 temporary state inside the worktree: resolved\n\n- **The fix itself** (`internal/canon/assets/build-scan/release-core.sh:282-295`):\n  - It resolves both the worktree and each candidate temporary root to their real paths, so a relative or symlinked `TMPDIR` is handled correctly.\n  - It skips any root inside the worktree and falls back to `/tmp`, then `/var/tmp`, if writable. If neither works, it refuses with a clear message.\n  - The worktree path is quoted in the prefix match, so special characters in it can't widen the match.\n- **Every prep and release entry point uses it:**\n  - Release in all stacks goes through the shared core: Rust at `rust/build.sh.tmpl:1533`, Swift at `:989`, Terraform at `:1010`, DOC at `:342`.\n  - Rust, Swift, Terraform and DOC prep each set a function-local `TMPDIR` and then open their temporary directory through the shared core (Rust `:1402-1403`, Swift `:901-902`, Terraform `:398-399`, DOC `:280-281`). So child tools (cargo, terraform, swift) and helpers that call `mktemp` use the external root, and the change ends with the function.\n  - Go's own prep and release wrappers use it too (`go/build.sh.tmpl:1045-1051` and `:1283-1289`), and the root `build.sh` matches at `:1081/1086` and `:1319/1324`.\n- **The regression test would catch a revert.** `TestPrepAndReleaseKeepTemporaryStateOutsideWorktree` (`release_core_test.go:60-142`) logs every directory a run creates, including Go's own naming. It requires at least four (prep open, prep, release success, release refusal), checks each is outside the worktree and removed, and checks the local temporary root is empty. If `_release_temp_root` returned `TMPDIR` unchanged, the \"inside worktree\" check would fail. Go's compile step is covered separately (`:247-278`).\n- **Parity binding:** `build_test.go:175`, with the matching spec claim at `canon-spec.md:327`.\n\n## F2 \u2014 guards not exercised by adversarial cases: resolved\n\n- **The tests make each guard the first thing that can refuse.** `TestReleaseCoreRejectsCorruptedResults` (`release_core_test.go:15-56`) checks for each guard's specific message, no push attempt, and an unchanged remote, in all five stacks:\n  - **Staged tree:** the corruption is limited to the real index (the test's index-file check), so the candidate re-check before staging doesn't catch it first.\n  - **Committed tree:** the amend keeps the same message, so only the tree check can fire.\n  - **Message:** only the message changes.\n  - **Post-commit dirt:** the tree and message are left matching, so only the clean-tree check can fire.\n  - **Tag target:** for DOC, the annotated tag is replaced with a lightweight tag on the parent commit.\n- **Removing any one guard fails its case.** Without the staged-tree guard, the committed-tree message appears instead of the staged-tree one. Without any of the other four, the release reaches push and the test sees `UNEXPECTED PUSH`.\n- **Parity bindings** reference this test at `build_test.go:171-174`.\n- **Swift's error handling doesn't weaken this.** Swift's release runs with exit-on-error suppressed, but every Swift release helper returns explicitly (`swift/build.sh.tmpl:825-840`, `:992-1012`), so nothing depended on it.\n\n## Other items checked\n\n- Canon v0.128.0 matches in `canon.go:15`, `metadata.txt:2` and `canon-baseline.txt:2`.\n- The `history.md:20` wording correction is applied, and the Terraform comment at `:368` is fixed.\n- The shared core block is identical in all six scripts, enforced by `release_core_test.go:281-301`.\n\n## Notes (not findings, nothing blocks closure)\n\n1. **Tag check compares with the current `HEAD`** (`release-core.sh:271`), not the commit verified at `:263`. If something committed during Go's compile step, the tag could land on an unverified commit and still pass. This comes from Go's original behaviour, and AC item 1 says \"point at `HEAD`\", so it stays as is. Recording the verified commit and comparing against it would be a small change, but it changes settled wording, so it's the **Director's call**.\n2. **The staged-tree guard has no binding of its own.** The claim at `build_test.go:171` is anchored on `_verify_release_commit`, which only covers the committed tree. The test still catches a removal. **Implementation-only, optional:** add a binding whose implementation text is `staged tree differs from the approved candidate`.\n3. **The F1 test uses fixtures with no package.** Rust's `Cargo.toml` rewrite (`rust/build.sh.tmpl:1248`) and Swift's dependency resolution aren't run with a repo-local `TMPDIR`. From the code, both run after the external `TMPDIR` is exported, so there's no defect, just less test coverage.",
+  "ttft_ms": 2708,
+  "type": "result",
+  "duration_ms": 219663,
+  "ttft_stream_ms": 1723,
+  "time_to_request_ms": 85,
+  "first_content_frame_ms": 1723,
+  "queued_turn_count": 0,
+  "result_index": 0
+}

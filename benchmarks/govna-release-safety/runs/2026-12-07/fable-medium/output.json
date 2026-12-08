@@ -1,0 +1,87 @@
+{
+  "duration_api_ms": 200833,
+  "stop_reason": "end_turn",
+  "total_cost_usd": 2.9600838,
+  "usage": {
+    "input_tokens": 16,
+    "cache_creation_input_tokens": 125335,
+    "cache_read_input_tokens": 515979,
+    "output_tokens": 21285,
+    "output_tokens_details": {
+      "thinking_tokens": 16060
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 125335,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-fable-5-2": {
+      "inputTokens": 16,
+      "outputTokens": 21285,
+      "cacheReadInputTokens": 515979,
+      "cacheCreationInputTokens": 125335,
+      "webSearchRequests": 0,
+      "costUSD": 2.9600838,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 16060,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 125335,
+      "canonicalModel": "claude-fable-5-2",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 29,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "**Verdict: F1 and F2 are resolved with no regression found; one new Low finding (F5).** This comes from reading the current sources only: I had no git access in this session, so I did not inspect diff hunks or confirm that `plan.md` is untouched.\n\nNew findings start at F5 because the AC already records F3 and F4 (`govna/ac113-shared-release-core.md:65-67`).\n\n## Findings\n\n**F5 [Low, implementation-only]: prep's path comparison reads Git-quoted path names.**\n- **Evidence:** `internal/canon/assets/build-scan/release-core.sh:510` runs `git diff --name-only \"$before\" \"$after\"` with default `core.quotePath` and rename detection. The output feeds the exact-match check at `:516` and the glob check at `:527`.\n- **Effect:** Git C-quotes any changed path with a non-ASCII byte, so it matches neither its planned path nor an optional pattern. A Terraform repository whose module directory has a non-ASCII name and whose `.terraform.lock.hcl` changes during prep gets a false `resulting paths differ from the planned transformations` refusal (pattern passed at `terraform/build.sh.tmpl:452`). An AC file with a non-ASCII name fails the same way.\n- **Correction:** use `git -c core.quotePath=false diff --no-renames --name-only`, the form the Swift template already uses at `swift/build.sh.tmpl:722`. Then re-render root `build.sh`, the golden file, and the baseline, and add one Terraform case with a non-ASCII module directory to `TestPrepOptionalLockfiles`.\n- **Caveat:** I could not tell whether this line was moved unchanged from Go's phase 8. If it was, the defect is inherited, but the shared core now applies it to the Terraform lockfile patterns.\n\nNo Director-owned decisions arise from this review.\n\n## F1: resolved\n\n- **Helper:** `_release_temp_root` (`release-core.sh:282-295`) resolves both the worktree and each candidate with `pwd -P`, compares with a trailing slash, and falls back through `/tmp` and `/var/tmp`.\n- **Callers:** every state-creating wrapper uses it and exports the external root as `TMPDIR` before any snapshot:\n  - shared release and prep wrappers (`release-core.sh:301`, `:346`);\n  - Go's own wrappers (`go/build.sh.tmpl:1045`, `:1283`; root `build.sh:1081`, `:1319`);\n  - Rust's token manifests (`rust/build.sh.tmpl:841`).\n- **Later temp files:** the remaining `${TMPDIR:-/tmp}` and `_tmp_root` uses in prep and release run after that export, so they land outside the worktree.\n- **Regression:** `TestPrepAndReleaseKeepTemporaryStateOutsideWorktree` is adequate. Removing either the helper call or the `-P` resolution would put the index and `expected/` files inside the worktree, and prep and release then fail on their own snapshot checks in every stack.\n\n## F2: resolved\n\n- **Guard coverage:** each of the five mutations in `TestReleaseCoreRejectsCorruptedResults` (`release_core_test.go:19-23`) reaches exactly one guard: `release-core.sh:257`, `:135`, `:139`, `:143`, `:271`.\n- **Guard removal:** removing a guard either produces a different refusal message or reaches the stubbed push, so the test fails in each case.\n- **Remote check:** the empty-remote assertion holds for all five profiles.\n- **Bindings:** `build_test.go:171-175` point at the adversarial tests, and the matching claims are in `govna/canon-spec.md:323-330`.\n\n## Other checks\n\n- **Version:** canon 0.128.0 is consistent in `canon.go:15`, `govna/metadata.txt`, and `govna/canon-baseline.txt`.\n- **History:** the `history.md:20` correction is in place.\n- **Hooks:** each template defines the four `_release_stack_*` hooks; Swift, Terraform, and DOC define `_failure`.\n- **DOC tag:** DOC sets `_rel_tag_annotate=1` before the core loads and tags with `-a`.",
+  "ttft_ms": 1611,
+  "type": "result",
+  "duration_ms": 201072,
+  "ttft_stream_ms": 1132,
+  "time_to_request_ms": 96,
+  "first_content_frame_ms": 1132,
+  "queued_turn_count": 0,
+  "result_index": 0
+}

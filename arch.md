@@ -49,7 +49,10 @@ model, tokens, and time.
    stdin. parle finds CALLER from the agent's session variable, and refuses a given CALLER that is not a session
    the environment names, or a model that would reach the reviewer CLI as an option.
 2. Before it uses the exchange, parle checks that ANSWER is a new file in a parle folder: a private folder named
-   `parle.*` below a temp root, reached without a symlink. parle takes the caller's lock, so one caller runs one
+   `parle.*` below a temp root, reached without a symlink. The folder's name must not contain a dot followed by six
+   or more literal `X` characters; that catches unexpanded `mktemp -t` prefixes. Compare applies the same rule before
+   creating OUTDIR. A refusal gives the explicit `mktemp -d /tmp/parle.XXXXXXXXXX` recovery command without `-t`.
+   parle takes the caller's lock, so one caller runs one
    `ask` or `end` at a time, and checks the exchange budget: a fixed number of asks before a fixed deadline. A
    spent budget ends the exchange with exit status 3.
 3. Without a named reviewer, parle keeps the caller's current reviewer, else picks the other agent type, and falls

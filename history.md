@@ -2,6 +2,35 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.10.0
+
+Added:
+- A frozen govna review benchmark preserves the December 7 comparison, its request, and its reviewed source.
+- Six dated model-effort results retain reported costs, timings, answers, completion status, and assessed discoveries.
+- Last Results links the latest attempts to their evidence while the append-only records retain earlier runs.
+- Repeat instructions cover fresh sessions, supported effort levels, read-only controls, cost bounds, and report
+  updates.
+- README links the report and gives four brief steps for repeating the comparison.
+
+Changed:
+- Answer and comparison folders refuse names containing a dot followed by six or more literal X characters.
+- This refusal catches unexpanded temporary-folder templates before reviewers run or comparison folders are created.
+- Errors and guidance give `mktemp -d /tmp/parle.XXXXXXXXXX` without `-t` to avoid macOS's literal template prefix.
+
+Decisions:
+- Historical digests establish the archived tracked changes and three untracked files instead of substituting a later
+  release.
+- Public run copies omit account and session identifiers while preserving metrics, findings, and original artifact
+  hashes.
+- Reported costs remain distinct from proven charges, and interrupted reviews remain visible as incomplete attempts.
+- The benchmark uses documented CLI recipes without adding a command or automated runner.
+
+Risks:
+- Historical reviews read a live tree; matching digests cannot exclude an unlogged transient external edit.
+- Complete inherited historical configuration is unavailable, and model comparisons contain one sample per effort level.
+- The macOS case-variant containment claim remains unverified.
+- Repeat recipes passed help and mocked-process checks, but no new paid model runs exercised them.
+
 ## v0.9.0
 
 Added:

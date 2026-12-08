@@ -1,0 +1,87 @@
+{
+  "duration_api_ms": 237917,
+  "stop_reason": "end_turn",
+  "total_cost_usd": 1.6436932,
+  "usage": {
+    "input_tokens": 42,
+    "cache_creation_input_tokens": 105136,
+    "cache_read_input_tokens": 1449186,
+    "output_tokens": 25630,
+    "output_tokens_details": {
+      "thinking_tokens": 19072
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 105136,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-opus-5-5": {
+      "inputTokens": 42,
+      "outputTokens": 25630,
+      "cacheReadInputTokens": 1449186,
+      "cacheCreationInputTokens": 105136,
+      "webSearchRequests": 0,
+      "costUSD": 1.6436932,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 19072,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 105136,
+      "canonicalModel": "claude-opus-5-5",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "permission_denials": [],
+  "terminal_reason": "completed",
+  "fast_mode_state": "off",
+  "fast_mode_disabled_reason": "sdk_opt_in_required",
+  "subagent_stats": {
+    "spawned": 0,
+    "requested": {
+      "background": 0,
+      "foreground": 0,
+      "unset": 0
+    },
+    "started_in_background": 0,
+    "max_depth": 0,
+    "spawned_by_subagents": 0,
+    "completed": 0,
+    "failed": 0,
+    "killed": {
+      "parent": 0,
+      "user": 0,
+      "system": 0
+    },
+    "refused": {
+      "depth_limit": 0,
+      "concurrency_limit": 0,
+      "budget": 0
+    },
+    "by_type": {}
+  },
+  "safety_stops": 0,
+  "is_error": false,
+  "num_turns": 29,
+  "subtype": "success",
+  "api_error_status": null,
+  "result": "## Findings\n\n**F1 and F2 are resolved with no regressions.** I found two new Low findings. Both can be fixed in the implementation; neither needs a Director decision.\n\n**F3 [Low] \u2014 `_release_temp_root` can miss a repository-local `TMPDIR` that differs only in letter case (macOS)**\n- **Evidence:** `internal/canon/assets/build-scan/release-core.sh:284-289`.\n  - The worktree path comes from `git rev-parse --show-toplevel` (line 284), which uses the on-disk letter case.\n  - The `TMPDIR` path comes from Bash's `cd \"$candidate\" && pwd -P` (line 287). Bash's built-in `pwd -P` resolves symlinks but keeps the case the user typed.\n  - Line 289 then compares the two as plain strings.\n- **Effect:** on macOS's default case-insensitive disk, suppose `TMPDIR=<home>/Code/govna/tmp` while Git reports `<home>/code/govna`. The temp folder is accepted as external even though it is inside the worktree. That is the same failure as F1: candidate and prep index files and expected files go into the worktree.\n  - If the folder isn't ignored, this usually fails safe, but confusingly. Release refuses with \"candidate tree changed after approval\", and prep refuses with \"resulting paths differ\u2026\".\n  - If the folder is git-ignored, it does no harm.\n  - Rust's existing `_path_is_within` check, used for the Cargo target, has the same weakness. It predates this AC.\n- **Fix:** check containment by file identity instead of string prefix. Walk up from `$resolved` and test each parent with `[ \"$d\" -ef \"$worktree\" ]`, keeping the current prefix check as well. Add a case-variant `TMPDIR` case to `TestPrepAndReleaseKeepTemporaryStateOutsideWorktree` (macOS only).\n- **Caveat:** I reasoned about Bash's `pwd -P` and macOS `getcwd` case handling from their known behaviour. I did not reproduce it here, per the read-only scope.\n\n**F4 [Low] \u2014 The F1 test's \"outside the worktree\" assertion can't fail on macOS**\n- **Evidence:** `internal/buildtest/release_core_test.go:126-130`, and the same pattern at `:178-181`.\n  - `dir` comes from `t.TempDir()`, so it is the unresolved `/var/folders/...` path.\n  - The logged temp folders are fully resolved by `pwd -P` in `_release_temp_root`, so they start with `/private/...`.\n  - `filepath.Rel(dir, \"/private/var/folders/\u2026/local-tmp/govna-prep.X\")` returns `../../\u2026`, so even a folder inside the worktree counts as \"external\". The removal and \"local-tmp is empty\" checks don't help, because successful cleanup removes in-worktree folders too.\n- **Effect:** the assertion described in the F1 resolution (\"verifies they are external\") does nothing on macOS. Regressions are still caught another way:\n  - Line 92 checks the shared function directly.\n  - A temp folder inside the worktree breaks the snapshot, so prep fails with \"resulting paths differ\u2026\" (exit 24) and release fails its candidate recheck (exit 25).\n\n  So this is a weak test, not a hidden bug.\n- **Fix:** resolve both sides before `filepath.Rel`: use `filepath.EvalSymlinks(dir)`, and `EvalSymlinks(filepath.Dir(owned))` joined with `filepath.Base(owned)`. Or log `$(cd \"$(dirname \"$created\")\" && pwd -P)/\u2026` in the `mktemp` wrapper and compare against the resolved `dir`.\n\n## F1 / F2 status\n\n- **F1 \u2014 resolved.**\n  - `_release_temp_root` is used by `_release_core_main` (`release-core.sh:301`) and `_prep_owned_open` (`:346`).\n  - Go's `rel_run` and `prep_run` use it in both the template (`go/build.sh.tmpl:1045`, `:1283`) and root `build.sh` (`:1081`, `:1319`).\n  - Rust's validation-token manifests use it too (`rust/build.sh.tmpl:841`).\n  - Every wrapper exports the resolved folder as `TMPDIR` for its child processes. Rust, Swift, Terraform and DOC scope it with `local TMPDIR`; Go does the same in `rel_run` and `prep_run`.\n  - Existing callers of `_tmp_root` and `${TMPDIR:-/tmp}` (Go `prep-bump`/`prep-readme`, Rust `cargo-version`, Terraform `prep-bump`) now get the external folder.\n  - Residual gaps: only F3 and F4 above.\n- **F2 \u2014 resolved.**\n  - I traced each mutation in `release_core_test.go:19-23` through the real code:\n    - The `GIT_INDEX_FILE` filter keeps the staged-tree mutation out of `_capture_worktree_tree`.\n    - The `$1` matches hit only `_run_git`'s add, commit and tag calls.\n  - Each one reaches its own guard (`release-core.sh:257`, `:135`, `:139`, `:143`, `:271`). With that guard removed, the case would reach `git push` and trip the `UNEXPECTED PUSH` check or the remote-refs check, which satisfies AT10.\n  - The parity bindings (`build_test.go:171-175`) name these regressions.\n  - Minor note, not a defect: binding 171's claim covers the staged check, but its implementation token `_verify_release_commit` only contains the committed-tree check. The regression test still guards the staged check.\n\n## Other items checked (no issues)\n\n- Root `build.sh` wrappers match the Go template.\n- The `history.md` v0.90.0 line now reads \"whose `terraform init` can write\u2026\".\n- The Terraform comment at `terraform/build.sh.tmpl:368` is corrected.\n- Optional lockfile patterns are passed correctly (`Cargo.lock`; `.terraform.lock.hcl` and `*/.terraform.lock.hcl`).\n- Canon version is v0.128.0 in `canon.go`, `metadata.txt` and `canon-baseline.txt`.\n- Spec claims are present in `canon-spec.md` at lines 323, 327, 330, 448 and 461.\n- When Terraform or DOC prep is refused, the temp folder is left to the EXIT trap. F4 already covers that cleanup, so I treated it as settled.\n\nAll settled decisions above stay as they are. I ran no builds or tests, and I didn't edit any files.",
+  "ttft_ms": 2266,
+  "type": "result",
+  "duration_ms": 238305,
+  "ttft_stream_ms": 1091,
+  "time_to_request_ms": 74,
+  "first_content_frame_ms": 1091,
+  "queued_turn_count": 0,
+  "result_index": 0
+}

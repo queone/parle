@@ -543,6 +543,11 @@ func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 
 func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	guide, _, _ := runParle(t, false, "guide")
+	for _, text := range []string{"Do not use mktemp -t", "six or more literal X characters"} {
+		if !strings.Contains(guide, text) {
+			t.Errorf("guide lacks the folder-template refusal guidance %q", text)
+		}
+	}
 	fileForm := "Codex callers, and any caller whose command rules allow parle by command prefix, use the file form."
 	stdinForm := "Other callers may instead pipe the request on stdin: parle ask < request.md."
 	for _, part := range []string{
