@@ -2,6 +2,47 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.13.0
+
+Added:
+- `ask` and `compare` take a repeatable `-f, --file PATH`; a reviewer reads only copies of the named files.
+- parle copies each named file once per ask or compare, so every reviewer attempt sees the same bytes.
+- Each reviewer session records its CLI path and `--version` line; a resumed ask refuses a changed binary.
+- An interrupt or termination signal now stops `ask`, removes the copies, and keeps the session for the next ask.
+
+Changed:
+- Before each reviewer call, parle recreates the scratch folder and copies only the named files into it.
+- The request header lists each shared file and its copy, instead of naming the caller's directory.
+- A Claude reviewer runs with `--restricted` and no `--add-dir`, so its tools reach only the scratch folder.
+- A Codex reviewer runs with `--ignore-user-config` and a filesystem permission profile, instead of the `read-only`
+  sandbox.
+- The Codex profile denies the temp folders, the caller's directory, the state folder, the home folder, and
+  `CODEX_HOME`.
+- `PARLE_EFFORT` now also sets a Codex reviewer's reasoning effort, and exchange records keep the effort for both
+  types.
+- Retirement archives a Codex session only through its recorded binary, and only while that binary reports its
+  recorded version.
+- A failed Codex call now shows the failure reason that Codex reported in its event stream.
+
+Deferred:
+- An OS sandbox that parle writes around each CLI, since it guards only against a compromised binary, at high cost.
+- A shell for Codex reviewers that starts under the permission profile.
+- A list of the CLI versions and operating systems that the live read-limit test covers.
+
+Decisions:
+- The caller names every file a reviewer needs, inside or outside its directory; the reviewer reads no other file.
+- The Codex profile denies the caller's places outright, since `:minimal` alone grants all of `/var/tmp` and `/usr`.
+- parle refuses a Codex binary folder that is or holds the home folder, the caller's directory, or a temp folder.
+- Reviewer sessions run without the user's hooks, plugins, and settings, because parle's read limits take their place.
+- Codex declines commands that its profile denies, so `codex sandbox` with parle's exact profile proves those denials.
+
+Risks:
+- Sessions from v0.12.0 have no binary record: run `parle end`, which prints a Codex session ID to archive by hand.
+- Codex's default shell crashes under the profile, so Codex falls back to `/bin/sh` and loses a turn or two.
+- A Codex reviewer can still read `:minimal` system files and the folders that hold the codex binary.
+- The read limits are each CLI's own, observed only on Claude Code 2.1.339 and Codex CLI 0.173.0 on macOS.
+- The limits do not protect against a compromised CLI binary.
+
 ## v0.12.0
 
 Changed:

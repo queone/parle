@@ -25,12 +25,16 @@ const timeoutExitCode = 124
 // shell reports an interrupt.
 const cancelExitCode = 130
 
-// archiveLimit bounds one `codex archive` call during retirement.
+// archiveLimit bounds one `codex archive` call during retirement, and one
+// `--version` probe of a reviewer CLI.
 const archiveLimit = 10 * time.Second
 
 // claudeReading limits a Claude reviewer to the read tools, with no MCP
 // server and no MCP tool, in a new session and in a resumed one.
+// --restricted confines those tools to the working folder, the scratch
+// folder, and ignores the user's Claude settings files.
 var claudeReading = []string{
+	"--restricted",
 	"--permission-mode", "plan",
 	"--tools", "Read,Grep,Glob",
 	"--disallowedTools", "mcp__*",
@@ -38,9 +42,9 @@ var claudeReading = []string{
 	"--output-format", "json",
 }
 
-// codexReadOnly restates the read-only sandbox on resume, since
-// `codex exec resume` takes no -s.
-const codexReadOnly = `sandbox_mode="read-only"`
+// codexProfile names the Codex permission profile parle defines on every
+// call; Codex refuses it together with sandbox_mode, so parle passes no -s.
+const codexProfile = "parle"
 
 type reviewerCall struct {
 	ctx     context.Context
@@ -49,6 +53,8 @@ type reviewerCall struct {
 	dir     string
 	scratch string
 	id      string
+	// bin is the pinned absolute path of the reviewer CLI that parle runs.
+	bin     string
 	request []byte
 	answer  string
 	// deadline, when set, stops the call there with a *LimitError.
@@ -94,7 +100,11 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, 
 		return -1, false, fmt.Errorf("open reviewer log: %w", err)
 	}
 	defer logf.Close()
-	cmd := exec.CommandContext(ctx, name, args...)
+	bin := c.bin
+	if bin == "" {
+		bin = name
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = c.scratch
 	cmd.Stdin = bytes.NewReader(c.request)
 	cmd.Stdout = out
@@ -142,7 +152,7 @@ func (cfg Config) limit() time.Duration {
 func (c reviewerCall) claude() result {
 	res := result{id: c.id}
 	args := append([]string{"-p"}, claudeReading...)
-	args = append(args, "--add-dir", c.cfg.Dir, "--effort", c.cfg.effort())
+	args = append(args, "--effort", c.cfg.effort())
 	if c.model != "" {
 		args = append(args, "--model", c.model)
 	}
@@ -234,16 +244,28 @@ func parseClaudeResult(data []byte) (claudeResult, error) {
 	return res, nil
 }
 
-// codex runs a Codex reviewer: a new session in its read-only sandbox, or a
-// resumed one with the sandbox restated.
+// codex runs a Codex reviewer, a new session or a resumed one, with the
+// user's Codex config ignored and parle's permission profile, which lets it
+// read only the scratch folder, the system files of `:minimal`, and the
+// folders holding the codex binary, and write nothing.
 func (c reviewerCall) codex() result {
 	res := result{id: c.id}
+	profile, err := c.codexFilesystem()
+	if err != nil {
+		res.err = err
+		return res
+	}
 	var args []string
 	if c.id != "" {
-		args = []string{"exec", "resume", "-c", codexReadOnly, "--skip-git-repo-check", "--json", "-o", c.answer}
+		args = []string{"exec", "resume"}
 	} else {
-		args = []string{"exec", "-s", "read-only", "--skip-git-repo-check", "--json", "-C", c.scratch, "-o", c.answer}
+		args = []string{"exec", "-C", c.scratch}
 	}
+	args = append(args, "--ignore-user-config", "--skip-git-repo-check", "--json", "-o", c.answer,
+		"-c", "analytics.enabled=false",
+		"-c", "model_reasoning_effort="+tomlString(c.cfg.effort()),
+		"-c", "default_permissions="+tomlString(codexProfile),
+		"-c", "permissions."+codexProfile+".filesystem="+profile)
 	if c.model != "" {
 		args = append(args, "-m", c.model)
 	}
@@ -264,6 +286,12 @@ func (c reviewerCall) codex() result {
 	if res.id == "" {
 		res.id = parsed.id
 	}
+	// Codex writes the reason for a failed turn, such as a usage limit, only
+	// to its event stream, so parle reports and records it as it does Claude's.
+	res.reason = parsed.failure
+	if res.err != nil && res.reason != "" && !isLimit(res.err) {
+		res.err = fmt.Errorf("%w; codex said: %s", res.err, res.reason)
+	}
 	if res.err == nil && res.id == "" {
 		res.err = errors.New("codex named no session; its answer stands, but the next ask starts a new session")
 	}
@@ -274,19 +302,27 @@ type codexEvents struct {
 	id           string
 	inputTokens  int64
 	outputTokens int64
+	// failure is the message of the last turn.failed event, else of the last
+	// error event; empty when Codex reported neither.
+	failure string
 }
 
-// parseCodexEvents reads `codex exec --json` events: the thread id and the
-// summed usage of every completed turn.
+// parseCodexEvents reads `codex exec --json` events: the thread id, the
+// summed usage of every completed turn, and the reason a turn failed.
 func parseCodexEvents(r io.Reader) codexEvents {
 	var res codexEvents
+	var turnFailure, lastError string
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
 		var ev struct {
 			Type     string `json:"type"`
 			ThreadID string `json:"thread_id"`
-			Usage    struct {
+			Message  string `json:"message"`
+			Error    struct {
+				Message string `json:"message"`
+			} `json:"error"`
+			Usage struct {
 				Input  int64 `json:"input_tokens"`
 				Output int64 `json:"output_tokens"`
 			} `json:"usage"`
@@ -302,16 +338,187 @@ func parseCodexEvents(r io.Reader) codexEvents {
 		case "turn.completed":
 			res.inputTokens += ev.Usage.Input
 			res.outputTokens += ev.Usage.Output
+		case "turn.failed":
+			if m := strings.TrimSpace(ev.Error.Message); m != "" {
+				turnFailure = m
+			}
+		case "error":
+			if m := strings.TrimSpace(ev.Message); m != "" {
+				lastError = m
+			}
 		}
+	}
+	res.failure = turnFailure
+	if res.failure == "" {
+		res.failure = lastError
 	}
 	return res
 }
 
-// archiveCodex archives one Codex session.
-func archiveCodex(id string) error {
+// codexFilesystem returns the TOML inline table of parle's Codex permission
+// profile: read on `:minimal`, the scratch folder, and the two folders that
+// hold the pinned codex binary, the folder of the path parle runs and the
+// folder of its link target, never a shared parent; deny on the temp folders.
+// It refuses a binary folder that is the root folder, is or holds the home
+// folder, or overlaps parle's state or CODEX_HOME, since the grant covers
+// every file below the folder.
+func (c reviewerCall) codexFilesystem() (string, error) {
+	target, err := filepath.EvalSymlinks(c.bin)
+	if err != nil {
+		return "", fmt.Errorf("resolve the codex binary %s: %w; reinstall codex or fix PATH", c.bin, err)
+	}
+	folders := []string{filepath.Dir(c.bin), filepath.Dir(target)}
+	home := c.cfg.homeDir()
+	codexHome := os.Getenv("CODEX_HOME")
+	if codexHome == "" && home != "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+	for _, f := range folders {
+		bad := ""
+		switch {
+		case contains(f, string(filepath.Separator)):
+			bad = "is the root folder"
+		case home != "" && contains(f, home):
+			bad = "is or holds the home folder " + home
+		case overlaps(f, c.cfg.StateRoot):
+			bad = "overlaps parle's state folder " + c.cfg.StateRoot
+		case codexHome != "" && overlaps(f, codexHome):
+			bad = "overlaps CODEX_HOME " + codexHome
+		case c.cfg.Dir != "" && contains(f, c.cfg.Dir):
+			bad = "is or holds the current directory " + c.cfg.Dir
+		}
+		// A read grant on a denied folder would cancel its deny.
+		for _, t := range tempFolders() {
+			if bad == "" && contains(f, t) {
+				bad = "is or holds the temp folder " + t
+			}
+		}
+		if bad != "" {
+			return "", fmt.Errorf("the codex binary folder %s %s, and a Codex reviewer may read every file in it; "+
+				"install codex in a folder of its own, such as with brew install codex, and ask again", f, bad)
+		}
+	}
+	entries := [][2]string{{":minimal", "read"}, {c.scratch, "read"}}
+	for _, f := range folders {
+		entries = append(entries, [2]string{f, "read"})
+	}
+	// :minimal grants more than system files, such as all of /var/tmp, so the
+	// caller's own places are denied outright; the nested scratch and binary
+	// grants still apply. A deny on / would block the files a shell needs.
+	denies := tempFolders()
+	for _, d := range []string{c.cfg.Dir, c.cfg.StateRoot, home, codexHome} {
+		if d != "" {
+			denies = append(denies, filepath.Clean(d), physical(d))
+		}
+	}
+	for _, d := range denies {
+		if d != string(filepath.Separator) {
+			entries = append(entries, [2]string{d, "deny"})
+		}
+	}
+	var b strings.Builder
+	seen := map[string]bool{}
+	b.WriteString("{")
+	for _, e := range entries {
+		if seen[e[0]] {
+			continue
+		}
+		seen[e[0]] = true
+		if len(seen) > 1 {
+			b.WriteString(", ")
+		}
+		b.WriteString(tomlString(e[0]) + "=" + tomlString(e[1]))
+	}
+	b.WriteString("}")
+	return b.String(), nil
+}
+
+// tomlString quotes s as a TOML basic string; JSON string syntax is valid
+// TOML.
+func tomlString(s string) string {
+	q, _ := json.Marshal(s)
+	return string(q)
+}
+
+// physical resolves the symbolic links of p's longest existing prefix and
+// keeps the rest, so two spellings of one folder compare by what they name.
+func physical(p string) string {
+	p, err := filepath.Abs(p)
+	if err != nil {
+		return p
+	}
+	rest := ""
+	for {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, rest)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
+}
+
+// contains reports whether parent is child or one of child's physical
+// parents. It compares file identity, so a symbolic link or a different
+// spelling on a case-insensitive volume cannot hide the relation. A parent
+// that does not exist contains nothing.
+func contains(parent, child string) bool {
+	pi, err := os.Stat(physical(parent))
+	if err != nil {
+		return false
+	}
+	for p := physical(child); ; p = filepath.Dir(p) {
+		if ci, err := os.Stat(p); err == nil && os.SameFile(pi, ci) {
+			return true
+		}
+		if filepath.Dir(p) == p {
+			return false
+		}
+	}
+}
+
+// overlaps reports whether a contains b or b contains a.
+func overlaps(a, b string) bool { return contains(a, b) || contains(b, a) }
+
+// tempFolders lists the temp folders a Codex reviewer may not read.
+func tempFolders() []string {
+	return []string{"/tmp", "/private/tmp", physical(os.TempDir()), "/var/tmp", "/private/var/tmp"}
+}
+
+// probeVersion runs bin --version within limit and returns its first line.
+// It fails when bin fails, prints nothing, runs past the limit, or parent is
+// cancelled.
+func probeVersion(parent context.Context, bin string, limit time.Duration) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "--version")
+	// A child left behind may hold stdout open after the kill.
+	cmd.WaitDelay = 500 * time.Millisecond
+	out, err := cmd.Output()
+	if parent.Err() != nil {
+		return "", fmt.Errorf("%s --version stopped: %w", bin, parent.Err())
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", fmt.Errorf("%s --version did not finish within %s", bin, limit)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s --version failed: %v", bin, err)
+	}
+	line, _, _ := strings.Cut(string(out), "\n")
+	if line = strings.TrimSpace(line); line == "" {
+		return "", fmt.Errorf("%s --version printed nothing", bin)
+	}
+	return line, nil
+}
+
+// archiveCodex archives one Codex session through the pinned codex binary.
+func archiveCodex(bin, id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), archiveLimit)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "codex", "archive", id).CombinedOutput()
+	out, err := exec.CommandContext(ctx, bin, "archive", id).CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg != "" {
@@ -356,7 +563,7 @@ type exchange struct {
 	RequestedModel string `json:"requested_model"`
 	// ComparisonID groups the two exchanges of one parle compare run.
 	ComparisonID string `json:"comparison_id,omitempty"`
-	// Effort is a Claude reviewer's effort level.
+	// Effort is the reviewer's effort level, PARLE_EFFORT for both types.
 	Effort string `json:"effort,omitempty"`
 	// Error is the error the reviewer reported, such as a usage limit.
 	Error string `json:"error,omitempty"`

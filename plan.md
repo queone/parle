@@ -16,12 +16,18 @@ rules for these items.
   a reviewer learns a value was masked; depends on IE8, since parle sends only the request text and the reviewer reads
   the named files from disk, so redaction must apply to the copies that IE8 stages for the reviewer.
 
-- IE8: Narrow what a reviewer can read to the files the request names: today a Claude reviewer gets `--add-dir` on the
-  caller's whole directory and the Codex read-only sandbox can read the whole disk, so a reviewer could read sensitive
-  files the request never named; a Codex reviewer raised this in the first live `parle compare`; weigh copying the named
-  files into the scratch folder against per-agent read rules, and decide how the request names its files to parle; a
-  later review found that copying alone enforces no limit, since the Codex sandbox still reads the whole disk, that a
-  staged `AGENTS.md` or `CLAUDE.md` could load as reviewer instructions, and that a resumed session keeps files an
-  earlier ask staged, so a narrower request may need a fresh session.
+- IE11: Run each reviewer CLI inside an OS sandbox that parle writes, so the read limit holds even when the CLI binary
+  is compromised or buggy, since the IE8 limits are enforced by the CLI itself: Claude in its own process, Codex in a
+  sandbox it builds for its commands; deferred by the Director on 2026-12-08 because it guards against a compromised
+  binary, a supply-chain threat already accepted for every tool on PATH, at a high cost: one mechanism per OS, Keychain
+  access for Claude, and the network access each CLI still needs.
 
 ### Open
+
+- IE13: Give a Codex reviewer a shell that starts under parle's permission profile, since Codex's default shell exits
+  with status 134 there because the profile blocks a library it needs, and Codex then loses a turn or two falling back
+  to /bin/sh; verify the chosen shell under the same profile.
+
+- IE14: Name the claude and codex CLI versions and the operating systems that the live read-limit test covers, and
+  rerun that test before parle claims support for another CLI version or operating system, since the read limits are
+  each CLI's own and were observed only on Claude Code 2.1.339 and Codex CLI 0.173.0 on macOS.

@@ -57,11 +57,15 @@ model, tokens, and time.
    spent budget ends the exchange with exit status 3.
 3. Without a named reviewer, parle keeps the caller's current reviewer, else picks the other agent type, and falls
    back to a fresh session of the caller's own type when the other CLI is missing or fails its first ask.
-4. parle puts a header before the request that names the caller's directory, for relative paths, and states the
-   read-only rules. It starts or resumes the reviewer in the caller's empty scratch folder, so the governed
-   repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions, and gives it
-   read access to the working agent's directory. Each call stops at the earlier of `PARLE_LIMIT` and the exchange
-   deadline.
+4. parle copies each file the caller names with `-f` once, into a private folder in the system temp folder, and puts
+   a header before the request that lists each original path and its copy and states the read-only rules. Before
+   each reviewer call it removes and recreates the caller's scratch folder and copies the named files into it, so
+   the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions.
+   It runs the reviewer CLI binary that the session pinned by path and version, and starts or resumes the reviewer
+   in the scratch folder under the CLI's own read limit: `--restricted` for Claude, and a Codex filesystem
+   permission profile that grants read on the scratch folder, `:minimal` system files, and the codex binary's
+   folders, and denies the temp folders, the caller's directory, the state folder, the home folder, and
+   `CODEX_HOME`. Each call stops at the earlier of `PARLE_LIMIT` and the exchange deadline.
 5. The reviewer answers into the caller's `.answer` file in the state folder; parle copies it to stdout, or
    publishes it to ANSWER: it walks from the temp root to the parle folder through folder handles, checks owner and
    mode on the opened folder, and creates ANSWER exclusively through it, keeping the `.answer` file when that fails.
@@ -97,12 +101,12 @@ Criteria:
 
 1. Any supported agent consults any supported agent, its own type included.
 2. The reviewer stays read-only through the agent's own controls.
-3. The reviewer starts in an empty scratch folder and reads only the files the request names.
+3. The reviewer starts in a freshly recreated scratch folder and reads only copies of the files the caller names.
 4. One separate reviewer session per working-agent session, which the tool starts, resumes, and retires.
 5. The contract layer holds: one authorized exchange, limited context, attributed answer, no transfer of approval.
 6. Each exchange records reviewer kind, model, tokens, and time.
 7. It writes no harness settings, and hook wiring stays opt-in.
-8. It works with and without a guard hook, and never bypasses or reconfigures one.
+8. It never bypasses or reconfigures the caller's hooks.
 9. Supply chain: license, dependency count, maintenance activity, and install path.
 10. Privacy: every network destination besides the two AI providers, and any telemetry.
 
@@ -132,8 +136,9 @@ Techniques worth reusing:
 
 - Claude reviewer: pass `--strict-mcp-config` and deny every write tool with `--disallowedTools`, since the user's
   own allow rules still apply in `-p` mode (AgentMate).
-- Codex reviewer: start with `exec -s read-only`; `exec resume` takes no `-s`, so restate the sandbox with
-  `-c sandbox_mode="read-only"` (duet-review).
+- Codex reviewer: duet-review starts with `exec -s read-only` and restates `-c sandbox_mode="read-only"` on resume.
+  parle instead passes a `default_permissions` profile by `-c` on every call, since Codex refuses it together with a
+  sandbox mode.
 - Start each reviewer in a fresh `mktemp -d` folder, and redact secrets from all text sent to it (Daption-ciray).
 - Take the model and token counts from each CLI's JSON output (AgentMate).
 
@@ -148,9 +153,18 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 - A governance framework may name parle as its default consultation tool. parle's output never names a framework,
   and calls the person "your user".
 - parle writes no harness settings. Hook or session-lifecycle wiring is opt-in, per repository or per user.
-- parle must not bypass or reconfigure a guard hook. A headless reviewer cannot answer a permission prompt, so a
-  guard ask in a reviewer session becomes a denial, which is safe while the reviewer only reads. Test parle with
-  and without a guard hook installed.
+- parle never bypasses or reconfigures the caller's hooks. Reviewer sessions run without the user's hooks, plugins,
+  and settings (Claude `--restricted`, Codex `--ignore-user-config`), because parle's read limits and read-only tools
+  take their place; admin-managed Claude settings still apply (Director, 2026-12-08).
+- A reviewer reads only copies of the files the caller names. The CLI-native limits stop a reviewer model that reads
+  too much, including through prompt injection in a reviewed file, but not a compromised CLI binary; an OS sandbox
+  that parle writes is deferred. A Codex reviewer can still read `:minimal` system files and the folders of the codex
+  binary and its link target, so parle refuses a binary folder that is `/`, holds the home folder, the caller's
+  directory, or a temp folder, or overlaps the state folder or `CODEX_HOME`.
+- parle pins each reviewer session to the CLI path that `PATH` gave and the first line of its `--version` output,
+  probed within 10 seconds. A resumed ask refuses a changed pin, and retirement archives a Codex session only
+  through the pinned binary while it reports the pinned version, else removes parle's state and prints the session
+  ID. Pinning compares path and version only, not the binary's bytes.
 - Each agent CLI already runs headless and resumes sessions (checked 2026-12-03: Claude Code 2.1.335 with `-p`,
   `--resume`, `--allowedTools`, `--permission-mode`, and `mcp serve`; Codex CLI 0.173.0 with `exec`, `resume`, and
   `-s` sandbox modes), so parle stays thin.

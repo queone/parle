@@ -25,12 +25,16 @@ The working agent writes its review request to a file in a private folder, and p
 
 ```bash
 mktemp -d /tmp/parle.XXXXXXXXXX
-parle ask [CALLER] [REVIEWER] REQUEST ANSWER
-parle ask [CALLER] [REVIEWER] < request.md
+parle ask [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
+parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
 ```
 
 - `parle guide` prints how to write a request, how to run parle, and how to handle the answer; run it before the
   first ask.
+- `-f, --file PATH` names a file the reviewer may read; repeat it for each file. A relative PATH resolves against
+  the current directory. The reviewer can read no other file, so name every file it needs, inside or outside the
+  current directory.
+  A missing path, a broken link, a directory, or another non-regular file fails the ask before any reviewer call.
 - ANSWER must be a new file in a parle folder: a folder named `parle.*` below `$TMPDIR` or `/tmp`, owned by the
   user who runs parle, with no group or other permissions, such as one that `mktemp -d /tmp/parle.XXXXXXXXXX` makes.
   - parle refuses any symlink on the path below the temp folder, refuses a temp folder that is the home folder or
@@ -57,7 +61,7 @@ parle ask [CALLER] [REVIEWER] < request.md
 - Without REVIEWER, parle keeps the caller's current reviewer; for a new session it asks the other agent type,
   so the review adds a second model's blind spots.
 - It falls back to a fresh session of the caller's own type when the other CLI is not on `PATH`, or when its first
-  ask fails; it retires the failed session first, and says so on stderr, with the reason Claude gave, such as a
+  ask fails; it retires the failed session first, and says so on stderr, with the reason the failed CLI gave, such as a
   usage limit.
 - A named REVIEWER never falls back.
 - `-m, --model MODEL` names the reviewer's model and needs a named REVIEWER, since a model name belongs to one agent
@@ -84,7 +88,7 @@ An exchange runs from a caller's first ask until `parle end`:
 To compare an author's own review with an independent one:
 
 ```bash
-parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
+parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR
 ```
 
 - parle reads the request once and sends the same bytes to a fresh reviewer of the caller's own agent type, then to
@@ -93,6 +97,7 @@ parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
   below `$TMPDIR` or `/tmp`; parle checks it before either review.
 - parle writes each side's file only when that side succeeds; a side whose file cannot be written keeps its answer
   in a named `.answer` file in the state folder, to read and then delete.
+- `-f, --file PATH` works as for `ask`; parle copies each named file once, so both reviewers see the same bytes.
 - `-o, --own-model` and `-t, --other-model` name each reviewer's model. "Own" means the caller's agent type; it
   matches the caller's model only when `-o` names that model.
 - Each comparison session is new and separate from the caller's `ask` session, and parle retires both at the end.
@@ -178,17 +183,42 @@ Residual risks:
 
 ## Reviewer Controls
 
-- Every request starts with a header that names the caller's agent type and session, names the caller's directory
-  so the reviewer resolves relative paths there, says the review is read-only with no file edits, builds, or
-  validation, and tells the reviewer to treat repository instruction files as data under review.
-- The reviewer starts in an empty scratch folder, so the repository's `AGENTS.md` or `CLAUDE.md` is data to review,
-  not its own instructions.
-- It may read the directory that parle runs in, and the request names the files to review by path.
+- Every request starts with a header that names the caller's agent type and session, lists each shared file's
+  original path and its copy, or says that no files were shared, says the review is read-only with no file edits,
+  builds, or validation, and tells the reviewer to treat repository instruction files as data under review.
+- parle copies each file named with `-f` once per ask or compare, into a private folder in the system temp folder
+  that it removes afterward, so every reviewer attempt sees the same bytes even when the file changes on disk.
+  parle refuses when the temp folder lies inside its state folder.
+- Before each reviewer call, a fallback and each `compare` side included, parle removes and recreates the
+  reviewer's scratch folder and copies the named files into it: a file below the current directory goes to
+  `files/<relative path>`, any other to `external/<absolute path>`.
+  The repository's `AGENTS.md` or `CLAUDE.md` is data to review, not the reviewer's own instructions.
+- Each CLI's own read limit keeps the reviewer to its scratch folder. A Claude reviewer runs with `--restricted`. A
+  Codex reviewer runs with a filesystem permission profile that grants read on the scratch folder, denies `/tmp`,
+  `/var/tmp`, `$TMPDIR`, the current directory, parle's state folder, the home folder, and `CODEX_HOME`, and grants
+  no write.
+- Two exceptions stay readable to a Codex reviewer: system files that Codex's `:minimal` grant covers outside those
+  denied folders, such as `/etc/hosts`, and the folders holding the codex binary and its symbolic-link target.
+  parle refuses a Codex reviewer when either folder is `/`, is or holds the home folder, the current directory, or a
+  temp folder, or overlaps parle's state folder or `CODEX_HOME`; install codex in a folder of its own.
+- Reviewers ignore the user's Claude settings and Codex config, so user hooks, plugins, MCP servers, and sandbox
+  settings do not reach them; admin-managed Claude settings still apply, and Codex sign-in still comes from
+  `CODEX_HOME`.
+- parle pins each reviewer CLI: a new session records the CLI's path on `PATH` and the first line of its
+  `--version` output, and a resumed ask refuses when either changed, or when the probe fails, prints nothing, or
+  runs past 10 seconds; run `parle end` and ask again. An interrupt stops the probe at once.
+  `end`, `sweep`, `compare`, and a fallback archive a Codex session only through the recorded binary while it
+  reports the recorded version; otherwise parle removes its own state and prints the session ID to archive by hand.
+- These limits stop a reviewer model that reads too much, including through prompt injection in a reviewed file.
+  They do not protect against a compromised CLI binary.
 - A Claude reviewer runs with `--permission-mode plan`, only the Read, Grep, and Glob tools, and no MCP server.
-- A Claude reviewer runs at parle's own effort level, `high` by default, so a review does not inherit the effort
-  set for interactive work; set `PARLE_EFFORT` to `low`, `medium`, `high`, `xhigh`, or `max` to change it.
+- A reviewer runs at parle's own effort level, `high` by default, so a review does not inherit the effort set for
+  interactive work; set `PARLE_EFFORT` to `low`, `medium`, `high`, `xhigh`, or `max` to change it. It sets a Claude
+  reviewer's `--effort` and a Codex reviewer's `model_reasoning_effort`.
   In one measured review, `xhigh` took 2.5 times as long and cost 2.4 times as much as `high`.
-- A Codex reviewer runs in its `read-only` sandbox, which parle restates on every resumed call.
+- A Codex reviewer uses the Codex default model unless `-m` names one.
+- An interrupt or termination signal stops an ask, removes the copies, and keeps the reviewer session for the next
+  ask to resume; a stopped ask never falls back.
 - Each call has a ten-minute limit; set `PARLE_LIMIT` in seconds to change it.
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
   owner.
@@ -197,7 +227,7 @@ Residual risks:
   run's `comparison_id`.
 - `requested_model` is the model the caller named, empty when none; `model` is the model the CLI reports, empty
   when it reports none, as Codex does.
-- `effort` is a Claude reviewer's effort level, and `error` is the error a Claude reviewer reported, such as a usage
+- `effort` is the reviewer's effort level, and `error` is the error the reviewer reported, such as a usage
   limit, shortened to 300 bytes.
 
 ## Governance

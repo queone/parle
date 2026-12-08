@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -39,7 +40,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-m MODEL] [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR", "end [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
 		"may run; default 600", "allows; default 5", "its deadline; default 1800",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
@@ -138,8 +139,11 @@ func TestMain(m *testing.M) {
 }
 
 const cmdFakeCodex = `#!/bin/sh
+if [ "$1" = --version ]; then echo "codex-fake 1.0"; exit 0; fi
 if [ "$1" = archive ]; then echo "$2" >> "$FAKE_LOG/archived"; exit 0; fi
 echo codex >> "$FAKE_LOG/order"
+printf '%s\n' "$*" >> "$FAKE_LOG/codex-args"
+ls "$TMPDIR" > "$FAKE_LOG/tmp-during"
 cat > /dev/null
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
@@ -149,6 +153,7 @@ printf 'codex answer' > "$out"
 `
 
 const cmdFakeClaude = `#!/bin/sh
+if [ "$1" = --version ]; then echo "claude-fake 1.0"; exit 0; fi
 echo claude >> "$FAKE_LOG/order"
 cat > /dev/null
 printf '{"type":"result","is_error":false,"result":"claude answer"}\n'
@@ -294,8 +299,14 @@ func TestOptionsAreParsedBeforeArguments(t *testing.T) {
 		}
 	}
 	opts, rest, err := parseOptions([]string{"-m", "a", "--", "-b", "c"}, map[string]string{"-m": "model"})
-	if err != nil || opts["model"] != "a" || len(rest) != 2 || rest[0] != "-b" {
+	if err != nil || last(opts["model"]) != "a" || len(rest) != 2 || rest[0] != "-b" {
 		t.Errorf("parseOptions = %v, %q, %v", opts, rest, err)
+	}
+	forms := map[string]string{"-m": "model", "-f": "file", "--file": "file"}
+	opts, rest, err = parseOptions([]string{"-f", "a.md", "--file=sub/b.md", "-m", "x", "-f", "a.md", "r"}, forms)
+	if err != nil || !slices.Equal(opts["file"], []string{"a.md", "sub/b.md", "a.md"}) || last(opts["model"]) != "x" ||
+		!slices.Equal(rest, []string{"r"}) {
+		t.Errorf("repeated -f = %v, %q, %v; want every value in order", opts, rest, err)
 	}
 	if _, errOut, code := runParle(t, false, "ask", "-m", "x", "claude:s1", "r", "a"); code != 1 || !strings.Contains(errOut, "needs a named REVIEWER") {
 		t.Errorf("model without REVIEWER = %d, %q", code, errOut)
@@ -481,7 +492,9 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 	}
 	for _, part := range []string{
 		"Writing a request", "Send only the open questions and the context they need.",
-		"Name each file by its path instead of pasting it.", "List settled decisions and resolved findings as settled.",
+		"Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer",
+		"can read system files and the folders holding the codex binary.",
+		"lists the shared files and their copies", "List settled decisions and resolved findings as settled.",
 		"Keep unrelated material and your user's personal details out.", "Ask for the answer format you need.",
 		"Handling the answer", "apply it, explain the disagreement, or bring it to your user as a decision",
 		"Ask again only to send revisions or clarify a finding.",
@@ -596,5 +609,125 @@ func TestBadEffortStopsEveryStateCommand(t *testing.T) {
 	help, _, _ := runParle(t, false, "help")
 	if !strings.Contains(help, "PARLE_EFFORT") || !strings.Contains(help, "default high") {
 		t.Error("help does not list PARLE_EFFORT and its default")
+	}
+}
+
+func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
+	help, _, code := runParle(t, false, "help")
+	if code != 0 {
+		t.Fatalf("help = %d", code)
+	}
+	flat := strings.Join(strings.Fields(help), " ")
+	for _, want := range []string{
+		"ask [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
+		"A Claude or Codex reviewer's effort",
+		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f, " +
+			"reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer, " +
+			"and writes nothing.",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("help lacks %q", want)
+		}
+	}
+	if strings.Contains(help, "reads the current directory") || strings.Contains(help, "empty scratch folder") {
+		t.Error("help keeps the old scratch-folder note")
+	}
+	guide, _, _ := runParle(t, false, "guide")
+	flat = strings.Join(strings.Fields(guide), " ")
+	if !strings.Contains(flat, "Name each file the reviewer needs with -f PATH; it cannot read your other files, "+
+		"except that a Codex reviewer can read system files and the folders holding the codex binary.") {
+		t.Errorf("guide lacks the -f instruction:\n%s", guide)
+	}
+	if strings.Contains(guide, "Name each file by its path instead of pasting it.") {
+		t.Error("guide keeps the old file instruction")
+	}
+}
+
+// startAsk runs parle ask in dir with the given environment and waits until
+// the fake codex has started; it returns the command and its stderr.
+func startAsk(t *testing.T, e cmdEnv, env []string, stdin string, args ...string) (*exec.Cmd, *strings.Builder) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], append([]string{"ask"}, args...)...)
+	cmd.Dir = e.root
+	cmd.Env = append(append([]string{}, e.env...), append(env, "PARLE_RUN_MAIN=1")...)
+	cmd.Stdin = strings.NewReader(stdin)
+	errOut := &strings.Builder{}
+	cmd.Stderr = errOut
+	_ = os.Remove(filepath.Join(e.log, "started"))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !exists(filepath.Join(e.log, "started")) {
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatalf("the reviewer never started: %s", errOut)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return cmd, errOut
+}
+
+func TestAskSignalStopsAndRemovesTheCapture(t *testing.T) {
+	for _, form := range []string{"stdin", "file"} {
+		t.Run(form, func(t *testing.T) {
+			e := newCmdEnv(t)
+			if err := os.WriteFile(filepath.Join(e.root, "a.md"), []byte("a"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-f", "a.md", "claude:c1", "codex"}
+			if form == "file" {
+				args = append(args, e.request, filepath.Join(e.out, "answer.md"))
+			}
+			cmd, errOut := startAsk(t, e, []string{"FAKE_HANG=1"}, "Review this.\n", args...)
+			if during := readFile(filepath.Join(e.log, "tmp-during")); !strings.Contains(during, "parle-capture-") {
+				t.Fatalf("no capture folder during the call: %q", during)
+			}
+			start := time.Now()
+			if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+				t.Fatal(err)
+			}
+			err := cmd.Wait()
+			if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() == 0 {
+				t.Errorf("parle exited with %v, want a non-zero status; stderr %q", err, errOut)
+			}
+			if waited := time.Since(start); waited > 10*time.Second {
+				t.Errorf("parle took %s to stop", waited)
+			}
+			left, _ := filepath.Glob(filepath.Join(e.tmp, "parle-capture-*"))
+			if len(left) != 0 {
+				t.Errorf("capture folders left: %q", left)
+			}
+		})
+	}
+}
+
+func TestInterruptedFirstAskKeepsTheDefaultReviewersSession(t *testing.T) {
+	e := newCmdEnv(t)
+	cmd, errOut := startAsk(t, e, []string{"FAKE_HANG=1"}, "Review this.\n", "claude:c1")
+	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatalf("interrupted ask succeeded; stderr %q", errOut)
+	}
+	if got := readFile(filepath.Join(e.log, "order")); got != "codex" {
+		t.Errorf("reviewers run = %q, want no fallback", got)
+	}
+	if exists(filepath.Join(e.log, "archived")) {
+		t.Errorf("archived %q, want nothing", readFile(filepath.Join(e.log, "archived")))
+	}
+	if got := readFile(filepath.Join(e.state, "claude-c1", "id")); got != "thread-7" {
+		t.Errorf("kept session id = %q, want thread-7", got)
+	}
+	useEnv(t, e)
+	out, errText, code := runParleIn(t, strings.NewReader("Review again.\n"), "ask", "claude:c1")
+	if code != 0 || out != "codex answer" {
+		t.Fatalf("next ask = %d, %q, %q", code, out, errText)
+	}
+	calls := strings.Split(readFile(filepath.Join(e.log, "codex-args")), "\n")
+	if last := calls[len(calls)-1]; !strings.Contains(last, "exec resume") || !strings.Contains(last, "thread-7") {
+		t.Errorf("next ask ran %q, want a resume of thread-7", last)
 	}
 }

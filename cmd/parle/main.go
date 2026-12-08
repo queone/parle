@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.12.0"
+const programVersion = "0.13.0"
 
 const programName = "parle"
 
@@ -34,8 +34,8 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-m MODEL] [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
-			{Form: "compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
+			{Form: "ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
+			{Form: "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
 			{Form: "end [CALLER]", Meaning: "Retire CALLER's reviewer session and clear its exchange; writes parle state"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default; writes parle state"},
 			{Form: "guide", Meaning: "Print how to write a request and handle the answer; changes no files"},
@@ -56,18 +56,21 @@ func helpPage() usage.Page {
 			"An exchange allows PARLE_ASKS asks until PARLE_WINDOW after its first ask; end clears it.\n" +
 			"A refused ask exits 3: the exchange is over, which is not a failure.\n" +
 			"compare never falls back, retires both sessions, and can take twice PARLE_LIMIT plus cleanup.\n" +
-			"The reviewer starts in an empty scratch folder, reads the current directory, and writes nothing.",
+			"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f,\n" +
+			"reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
+			"and writes nothing.",
 		Options: []usage.Row{
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
 			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
 			{Form: "-t, --other-model MODEL", Meaning: "compare: the model of the reviewer of the other agent type"},
+			{Form: "-f, --file PATH", Meaning: "ask, compare: a file the reviewer may read, as a copy in its scratch folder; repeat for each file"},
 		},
 		Extra: &usage.Section{
 			Title: "Environment",
 			Rows: []usage.Row{
 				{Form: "PARLE_STATE", Meaning: "State folder; default $XDG_STATE_HOME/parle, else ~/.local/state/parle"},
 				{Form: "PARLE_LIMIT", Meaning: "Seconds one reviewer call may run; default 600"},
-				{Form: "PARLE_EFFORT", Meaning: "A Claude reviewer's effort: low, medium, high, xhigh, or max; default high"},
+				{Form: "PARLE_EFFORT", Meaning: "A Claude or Codex reviewer's effort: low, medium, high, xhigh, or max; default high"},
 				{Form: "PARLE_ASKS", Meaning: "Asks one exchange allows; default 5"},
 				{Form: "PARLE_WINDOW", Meaning: "Seconds from an exchange's first ask to its deadline; default 1800"},
 			},
@@ -77,6 +80,7 @@ func helpPage() usage.Page {
 			"parle ask claude:$CLAUDE_CODE_SESSION_ID /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-2.md",
 			"parle ask codex:$CODEX_THREAD_ID /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-3.md",
 			"parle ask -m sonnet claude /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-4.md",
+			"parle ask -f plan.md -f internal/app.go /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-5.md",
 			"parle ask < request.md",
 			"parle compare -o opus -t gpt-5.5 /tmp/parle.a1b2/request.md /tmp/parle.a1b2/parle.compare-1",
 			"parle end",
@@ -87,11 +91,13 @@ func helpPage() usage.Page {
 // guideText is what parle guide prints.
 const guideText = `Writing a request
   Send only the open questions and the context they need.
-  Name each file by its path instead of pasting it.
+  Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer
+  can read system files and the folders holding the codex binary.
   List settled decisions and resolved findings as settled.
   Keep unrelated material and your user's personal details out.
   Ask for the answer format you need.
-  parle adds a header that names your session and tells the reviewer the review is read-only.
+  parle adds a header that names your session, lists the shared files and their copies,
+  and tells the reviewer the review is read-only.
 
 Running parle
   Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.
@@ -160,9 +166,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool) i
 	case "ask":
 		return runAsk(cfg, args[1:], stdin, stdout, stderr)
 	case "compare":
-		const use = "use parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR"
+		const use = "use parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR"
 		opts, rest, err := parseOptions(args[1:], map[string]string{
-			"-o": "own", "--own-model": "own", "-t": "other", "--other-model": "other",
+			"-o": "own", "--own-model": "own", "-t": "other", "--other-model": "other", "-f": "file", "--file": "file",
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
@@ -182,9 +188,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool) i
 			return fail(stderr, "compare", err)
 		}
 		rest = paths
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		ctx, stop := signalContext()
 		defer stop()
-		cmp, err := consult.Compare(ctx, cfg, caller, opts["own"], opts["other"], rest[0], rest[1])
+		cmp, err := consult.Compare(ctx, cfg, caller, last(opts["own"]), last(opts["other"]), rest[0], rest[1], opts["file"]...)
 		if cmp.ID != "" {
 			fmt.Fprintf(stdout, "comparison %s\nown: %s\nother: %s\n", cmp.ID, cmp.OwnPath, cmp.OtherPath)
 		}
@@ -221,8 +227,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool) i
 // REVIEWER, REQUEST ANSWER, or REVIEWER REQUEST ANSWER. Without REQUEST and
 // ANSWER the request comes on stdin and the answer goes to stdout.
 func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	const use = "use parle ask [-m MODEL] [CALLER] [REVIEWER] [REQUEST ANSWER]"
-	opts, rest, err := parseOptions(args, map[string]string{"-m": "model", "--model": "model"})
+	const use = "use parle ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
+	opts, rest, err := parseOptions(args, map[string]string{"-m": "model", "--model": "model", "-f": "file", "--file": "file"})
 	if err != nil {
 		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
 		return 2
@@ -253,8 +259,11 @@ func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr i
 	if err != nil {
 		return fail(stderr, "ask", err)
 	}
+	model, shared := last(opts["model"]), opts["file"]
 	if files != nil {
-		return askResult(stderr, consult.Ask(cfg, caller, reviewer, opts["model"], files[0], files[1]))
+		ctx, stop := signalContext()
+		defer stop()
+		return askResult(stderr, consult.Ask(ctx, cfg, caller, reviewer, model, files[0], files[1], shared...))
 	}
 	if reviewer != "" && !consult.ValidReviewer(reviewer) {
 		fmt.Fprintf(stderr, "parle: REVIEWER %q is not claude or codex; %s\n", reviewer, use)
@@ -265,7 +274,17 @@ func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr i
 		fmt.Fprintln(stderr, "parle: no request on stdin; pipe the request on stdin or pass REQUEST ANSWER")
 		return 2
 	}
-	return askResult(stderr, consult.AskStream(cfg, caller, reviewer, opts["model"], request, stdout))
+	// The signal context starts after stdin is read, so a signal still stops
+	// a parle that waits on a pipe that never closes.
+	ctx, stop := signalContext()
+	defer stop()
+	return askResult(stderr, consult.AskStream(ctx, cfg, caller, reviewer, model, request, stdout, shared...))
+}
+
+// signalContext is cancelled by an interrupt or termination signal, so parle
+// stops the reviewer and still cleans up.
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 }
 
 // readStdin reads a piped request. A terminal or a whitespace-only request
@@ -307,9 +326,10 @@ func askResult(stderr io.Writer, err error) int {
 
 // parseOptions takes the options before a command's positional arguments.
 // forms maps each accepted spelling to its key; every option takes a value,
-// given as the next argument or after "=".
-func parseOptions(args []string, forms map[string]string) (map[string]string, []string, error) {
-	opts := map[string]string{}
+// given as the next argument or after "=". Each key keeps its values in
+// order; a single-valued option uses its last one, through last.
+func parseOptions(args []string, forms map[string]string) (map[string][]string, []string, error) {
+	opts := map[string][]string{}
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		if args[0] == "--" {
 			return opts, args[1:], nil
@@ -330,9 +350,17 @@ func parseOptions(args []string, forms map[string]string) (map[string]string, []
 		if value == "" {
 			return nil, nil, fmt.Errorf("option %s needs a non-empty value", name)
 		}
-		opts[key] = value
+		opts[key] = append(opts[key], value)
 	}
 	return opts, args, nil
+}
+
+// last is the last value of a single-valued option, or "" when it is absent.
+func last(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[len(values)-1]
 }
 
 func fail(stderr io.Writer, op string, err error) int {

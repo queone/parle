@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.13.0 | AC13 Reviewers read only -f named files; show Codex's failure reasons |
 | 0.12.0 | Request header names the caller's directory, so reviewers find relative paths |
 | 0.11.1 | AC12 Adopt Govna v0.129.0; add plan.md IE10 and reflow plan.md lines |
 | 0.11.0 | Compare four Codex models with Claude in the benchmark report |
