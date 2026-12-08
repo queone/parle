@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.9.0 | Claude reviewers run at high effort, show errors; guide leads Codex to file form |
 | 0.8.0 | AC10: Answers go only to private parle.* folders, so Codex rules can allow parle |
 | 0.7.0 | Answer guidance asks callers to report each call's time and the running total |
 | 0.6.0 | Exchanges allow 5 asks in 30 min with 10-min calls, and report their times |

@@ -18,13 +18,22 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultLimit is how long one reviewer call may run.
 const DefaultLimit = 10 * time.Minute
+
+// DefaultEffort is the effort level of a Claude reviewer. It is parle's own,
+// so a review does not inherit the effort a person set for interactive work.
+const DefaultEffort = "high"
+
+// efforts lists the effort levels that the Claude CLI accepts.
+var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
 // DefaultAsks is how many asks one exchange allows.
 const DefaultAsks = 5
@@ -146,6 +155,8 @@ type Config struct {
 	// Window is how long after its first ask an exchange ends; 0 means
 	// DefaultWindow.
 	Window time.Duration
+	// Effort is a Claude reviewer's effort level; "" means DefaultEffort.
+	Effort string
 	// Dir is the caller's current directory; the reviewer may read it.
 	Dir    string
 	Stdout io.Writer
@@ -197,6 +208,25 @@ func LimitFrom(getenv func(string) string) (time.Duration, error) {
 		return 0, fmt.Errorf("PARLE_LIMIT %q is not a positive whole number of seconds; fix or unset it", v)
 	}
 	return time.Duration(n) * time.Second, nil
+}
+
+// EffortFrom reads $PARLE_EFFORT, else DefaultEffort.
+func EffortFrom(getenv func(string) string) (string, error) {
+	v := getenv("PARLE_EFFORT")
+	if v == "" {
+		return DefaultEffort, nil
+	}
+	if !slices.Contains(efforts, v) {
+		return "", fmt.Errorf("PARLE_EFFORT %q is not %s; fix or unset it", v, strings.Join(efforts, ", "))
+	}
+	return v, nil
+}
+
+func (cfg Config) effort() string {
+	if cfg.Effort != "" {
+		return cfg.Effort
+	}
+	return DefaultEffort
 }
 
 // AsksFrom reads $PARLE_ASKS, else DefaultAsks.
@@ -797,11 +827,29 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 		RequestSHA256:  hex.EncodeToString(sum[:]),
 		RequestedModel: model,
 		ComparisonID:   spec.comparisonID,
+		Error:          clip(res.reason, maxRecordedError),
+	}
+	if spec.reviewer == "claude" {
+		rec.Effort = cfg.effort()
 	}
 	if err := appendExchange(cfg.StateRoot, rec); err != nil && res.err == nil {
 		return res.started, err
 	}
 	return res.started, res.err
+}
+
+// maxRecordedError bounds the reviewer error kept in one exchange record.
+const maxRecordedError = 300
+
+// clip shortens s to at most n bytes, ending on a whole rune.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
 }
 
 // kindOf names the reviewer kind: a fresh session of the caller's own type,

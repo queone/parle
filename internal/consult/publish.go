@@ -14,7 +14,7 @@ import (
 const parlePrefix = "parle."
 
 // folderHint tells a caller how to make a folder that parle writes into.
-const folderHint = "use a private folder named parle.* below a temp folder, such as one from mktemp -d -t parle.XXXXXXXXXX"
+const folderHint = "use a private folder named parle.* below a temp folder, such as one from mktemp -d /tmp/parle.XXXXXXXXXX"
 
 // Hook events: a folder was inspected and is about to be opened, or the
 // parle folder is open and the answer file is about to be created.

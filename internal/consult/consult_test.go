@@ -31,6 +31,7 @@ echo claude >> "$FAKE_LOG/order"
 case "$FAKE_MODE" in
 fail) echo boom >&2; exit 3 ;;
 sleep) exec sleep 5 ;;
+limit) printf '{"type":"result","is_error":true,"result":"You have hit your limit"}\n'; exit 1 ;;
 esac
 [ "$FAKE_FAIL_CLAUDE" = 1 ] && { echo boom >&2; exit 3; }
 printf '{"type":"result","is_error":false,"result":"claude answer","usage":{"input_tokens":10,"cache_creation_input_tokens":2,"cache_read_input_tokens":5,"output_tokens":7},"modelUsage":{"claude-test-model":{}}}\n'
@@ -1700,7 +1701,7 @@ func TestFileFormAskRefusesAnAnswerOutsideAParleFolder(t *testing.T) {
 		"in the current folder":         filepath.Join(e.work, "answer.md"),
 	} {
 		err := Ask(e.cfg, caller, "claude", "", e.request, path)
-		if err == nil || !strings.Contains(err.Error(), "mktemp -d -t parle.XXXXXXXXXX") {
+		if err == nil || !strings.Contains(err.Error(), "mktemp -d /tmp/parle.XXXXXXXXXX") {
 			t.Errorf("answer %s: %v, want a refusal with recovery guidance", name, err)
 		}
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
@@ -2095,5 +2096,80 @@ func TestOptionShapedModelsAreRefused(t *testing.T) {
 	}
 	if e.calls("claude") != 1 {
 		t.Errorf("a stored option-shaped model reached the reviewer: %d calls", e.calls("claude"))
+	}
+}
+
+func TestClaudeReviewerRunsAtParlesEffort(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	for i := range 2 {
+		if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
+			t.Fatal(err)
+		}
+		if args, _ := e.call(t, "claude", i); !containsRun(args, "--effort", DefaultEffort) {
+			t.Errorf("call %d args %q lack --effort %s", i, args, DefaultEffort)
+		}
+	}
+	e.cfg.Effort = "xhigh"
+	other := mustCaller(t, "codex:t2")
+	if err := Ask(e.cfg, other, "claude", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := e.call(t, "claude", 2); !containsRun(args, "--effort", "xhigh") {
+		t.Errorf("args %q lack --effort xhigh", args)
+	}
+	if err := Ask(e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := e.call(t, "codex", 0); slices.Contains(args, "--effort") {
+		t.Errorf("Codex reviewer got a Claude effort: %q", args)
+	}
+	recs := readExchanges(t, e.cfg.StateRoot)
+	for i, want := range []string{DefaultEffort, DefaultEffort, "xhigh", ""} {
+		if recs[i].Effort != want {
+			t.Errorf("record %d effort = %q, want %q", i, recs[i].Effort, want)
+		}
+	}
+}
+
+func TestEffortFromAcceptsOnlyClaudeLevels(t *testing.T) {
+	env := func(v string) func(string) string { return func(string) string { return v } }
+	if got, err := EffortFrom(env("")); err != nil || got != "high" {
+		t.Errorf("unset = %q, %v; want high", got, err)
+	}
+	for _, v := range []string{"low", "medium", "high", "xhigh", "max"} {
+		if got, err := EffortFrom(env(v)); err != nil || got != v {
+			t.Errorf("%s = %q, %v", v, got, err)
+		}
+	}
+	for _, v := range []string{"HIGH", "extreme", " high"} {
+		if _, err := EffortFrom(env(v)); err == nil || !strings.Contains(err.Error(), "PARLE_EFFORT") {
+			t.Errorf("%q accepted: %v", v, err)
+		}
+	}
+}
+
+func TestClaudeFailureReasonReachesStderrAndTheRecord(t *testing.T) {
+	e := newFakeEnv(t)
+	var errOut strings.Builder
+	e.cfg.Stderr = &errOut
+	t.Setenv("FAKE_MODE", "limit")
+	answer := e.answer()
+	if err := Ask(e.cfg, mustCaller(t, "codex:t1"), "", "", e.request, answer); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errOut.String(), "claude failed its first ask") || !strings.Contains(errOut.String(), "claude said: You have hit your limit") {
+		t.Errorf("fallback note lacks the reason: %q", errOut.String())
+	}
+	recs := readExchanges(t, e.cfg.StateRoot)
+	if len(recs) != 2 || recs[0].Error != "You have hit your limit" || recs[1].Error != "" || !recs[1].Fallback {
+		t.Errorf("records = %+v", recs)
+	}
+	err := Ask(e.cfg, mustCaller(t, "codex:t2"), "claude", "", e.request, e.answer())
+	if err == nil || !strings.Contains(err.Error(), "claude said: You have hit your limit") {
+		t.Errorf("named Claude reviewer error = %v", err)
+	}
+	if got := clip(strings.Repeat("é", 200), maxRecordedError); len(got) > maxRecordedError+3 || !strings.HasSuffix(got, "...") {
+		t.Errorf("clip = %d bytes", len(got))
 	}
 }

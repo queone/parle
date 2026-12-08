@@ -24,7 +24,7 @@ parle calls the `claude` and `codex` CLIs already signed in on the machine.
 The working agent writes its review request to a file in a private folder, and parle writes the answer beside it:
 
 ```bash
-mktemp -d -t parle.XXXXXXXXXX
+mktemp -d /tmp/parle.XXXXXXXXXX
 parle ask [CALLER] [REVIEWER] REQUEST ANSWER
 parle ask [CALLER] [REVIEWER] < request.md
 ```
@@ -32,7 +32,7 @@ parle ask [CALLER] [REVIEWER] < request.md
 - `parle guide` prints how to write a request, how to run parle, and how to handle the answer; run it before the
   first ask.
 - ANSWER must be a new file in a parle folder: a folder named `parle.*` below `$TMPDIR` or `/tmp`, owned by the
-  user who runs parle, with no group or other permissions, such as one that `mktemp -d -t parle.XXXXXXXXXX` makes.
+  user who runs parle, with no group or other permissions, such as one that `mktemp -d /tmp/parle.XXXXXXXXXX` makes.
   - parle refuses any symlink on the path below the temp folder, refuses a temp folder that is the home folder or
     a parent of it, and accepts a temp folder by its given or its resolved path, such as `/tmp` or `/private/tmp`.
   - parle checks ANSWER before the ask uses the exchange, and writes it only after a successful ask, as a new file
@@ -55,7 +55,8 @@ parle ask [CALLER] [REVIEWER] < request.md
 - Without REVIEWER, parle keeps the caller's current reviewer; for a new session it asks the other agent type,
   so the review adds a second model's blind spots.
 - It falls back to a fresh session of the caller's own type when the other CLI is not on `PATH`, or when its first
-  ask fails; it retires the failed session first, and says so on stderr.
+  ask fails; it retires the failed session first, and says so on stderr, with the reason Claude gave, such as a
+  usage limit.
 - A named REVIEWER never falls back.
 - `-m, --model MODEL` names the reviewer's model and needs a named REVIEWER, since a model name belongs to one agent
   type; a resumed session keeps the model it started with, and a different model needs `parle end` first.
@@ -171,6 +172,9 @@ Residual risks:
   not its own instructions.
 - It may read the directory that parle runs in, and the request names the files to review by path.
 - A Claude reviewer runs with `--permission-mode plan`, only the Read, Grep, and Glob tools, and no MCP server.
+- A Claude reviewer runs at parle's own effort level, `high` by default, so a review does not inherit the effort
+  set for interactive work; set `PARLE_EFFORT` to `low`, `medium`, `high`, `xhigh`, or `max` to change it.
+  In one measured review, `xhigh` took 2.5 times as long and cost 2.4 times as much as `high`.
 - A Codex reviewer runs in its `read-only` sandbox, which parle restates on every resumed call.
 - Each call has a ten-minute limit; set `PARLE_LIMIT` in seconds to change it.
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
@@ -180,6 +184,8 @@ Residual risks:
   run's `comparison_id`.
 - `requested_model` is the model the caller named, empty when none; `model` is the model the CLI reports, empty
   when it reports none, as Codex does.
+- `effort` is a Claude reviewer's effort level, and `error` is the error a Claude reviewer reported, such as a usage
+  limit, shortened to 300 bytes.
 
 ## Governance
 

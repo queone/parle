@@ -317,7 +317,7 @@ func useEnv(t *testing.T, e cmdEnv) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
-	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW", "FAKE_HANG"} {
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW", "PARLE_EFFORT", "FAKE_HANG"} {
 		t.Setenv(k, "")
 	}
 }
@@ -515,7 +515,7 @@ func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"ask", e.request, filepath.Join(e.root, "answer.md")}, "mktemp -d -t parle.XXXXXXXXXX"},
+		{[]string{"ask", e.request, filepath.Join(e.root, "answer.md")}, "mktemp -d /tmp/parle.XXXXXXXXXX"},
 		{[]string{"ask", "claude:t1", "claude", e.request, filepath.Join(e.out, "a.md")}, "not this session"},
 		{[]string{"ask", "codex:t2", "claude", e.request, filepath.Join(e.out, "a.md")}, "not this session"},
 		{[]string{"compare", "codex:t2", e.request, filepath.Join(e.tmp, "parle.cmp")}, "not this session"},
@@ -543,18 +543,26 @@ func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 
 func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	guide, _, _ := runParle(t, false, "guide")
+	fileForm := "Codex callers, and any caller whose command rules allow parle by command prefix, use the file form."
+	stdinForm := "Other callers may instead pipe the request on stdin: parle ask < request.md."
 	for _, part := range []string{
-		"Running parle", "The stdin form, parle ask < request.md, stays supported.",
-		"When your command rules allow parle by command prefix",
-		"run each parle command on its own, with literal arguments",
+		"Running parle", fileForm, stdinForm,
+		"mktemp -d /tmp/parle.XXXXXXXXXX", "a parle.* folder of mode 0700 inside your own temp folder",
+		"write the request there first",
+		"Then run parle ask REQUEST ANSWER, and later parle end, each on its own, with literal arguments",
 		"use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments",
-		"mktemp -d -t parle.XXXXXXXXXX", "a parle.* folder of mode 0700 inside your own temp folder",
 		"Use a new ANSWER name in that folder for each ask", "read ANSWER only after parle exits 0",
 		"$CLAUDE_CODE_SESSION_ID, then $CODEX_THREAD_ID",
 	} {
 		if !strings.Contains(guide, part) {
 			t.Errorf("guide lacks %q", part)
 		}
+	}
+	// A caller that reads only the first lines must meet the file form, since
+	// Codex chose a heredoc when the stdin form came first.
+	if running := strings.Index(guide, "Running parle"); strings.Index(guide, fileForm) != running+len("Running parle\n  ") ||
+		strings.Index(guide, stdinForm) < strings.Index(guide, fileForm) {
+		t.Error("Running parle does not lead with the file form")
 	}
 	help, _, _ := runParle(t, false, "help")
 	examples := help[strings.Index(help, "parle ask /tmp/parle."):]
@@ -570,5 +578,18 @@ func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 		if strings.Contains(line, ">") || !strings.HasPrefix(filepath.Base(filepath.Dir(answer)), "parle.") {
 			t.Errorf("help example %q does not put ANSWER in a parle.* folder", line)
 		}
+	}
+}
+
+func TestBadEffortStopsEveryStateCommand(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	t.Setenv("PARLE_EFFORT", "extreme")
+	if _, errOut, code := runParle(t, false, "sweep"); code != 1 || !strings.Contains(errOut, "PARLE_EFFORT") {
+		t.Errorf("bad PARLE_EFFORT = %d, %q", code, errOut)
+	}
+	help, _, _ := runParle(t, false, "help")
+	if !strings.Contains(help, "PARLE_EFFORT") || !strings.Contains(help, "default high") {
+		t.Error("help does not list PARLE_EFFORT and its default")
 	}
 }

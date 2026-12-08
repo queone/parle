@@ -65,6 +65,8 @@ type result struct {
 	inputTokens  int64
 	outputTokens int64
 	exitCode     int
+	// reason is the error the reviewer reported, such as a usage limit.
+	reason string
 	// started reports that the reviewer CLI started.
 	started bool
 	err     error
@@ -140,7 +142,7 @@ func (cfg Config) limit() time.Duration {
 func (c reviewerCall) claude() result {
 	res := result{id: c.id}
 	args := append([]string{"-p"}, claudeReading...)
-	args = append(args, "--add-dir", c.cfg.Dir)
+	args = append(args, "--add-dir", c.cfg.Dir, "--effort", c.cfg.effort())
 	if c.model != "" {
 		args = append(args, "--model", c.model)
 	}
@@ -165,7 +167,13 @@ func (c reviewerCall) claude() result {
 	res.exitCode, res.started, res.err = c.run("claude", args, &out)
 	parsed, perr := parseClaudeResult(out.Bytes())
 	res.model, res.inputTokens, res.outputTokens = parsed.model, parsed.inputTokens, parsed.outputTokens
+	if parsed.isError && strings.TrimSpace(parsed.text) != "" {
+		res.reason = strings.TrimSpace(parsed.text)
+	}
 	if res.err != nil {
+		if res.reason != "" && !isLimit(res.err) {
+			res.err = fmt.Errorf("%w; claude said: %s", res.err, res.reason)
+		}
 		if c.id != "" && !isLimit(res.err) {
 			res.err = fmt.Errorf("%w; the session is kept: if it no longer exists, run parle end and ask again", res.err)
 		}
@@ -183,7 +191,10 @@ func (c reviewerCall) claude() result {
 }
 
 type claudeResult struct {
-	text         string
+	text string
+	// isError reports that Claude answered with an error, such as a usage
+	// limit, in text.
+	isError      bool
 	model        string
 	inputTokens  int64
 	outputTokens int64
@@ -212,6 +223,7 @@ func parseClaudeResult(data []byte) (claudeResult, error) {
 	slices.Sort(models)
 	res := claudeResult{
 		text:         raw.Result,
+		isError:      raw.IsError,
 		model:        strings.Join(models, ","),
 		inputTokens:  raw.Usage.Input + raw.Usage.CacheCreation + raw.Usage.CacheRead,
 		outputTokens: raw.Usage.Output,
@@ -344,6 +356,10 @@ type exchange struct {
 	RequestedModel string `json:"requested_model"`
 	// ComparisonID groups the two exchanges of one parle compare run.
 	ComparisonID string `json:"comparison_id,omitempty"`
+	// Effort is a Claude reviewer's effort level.
+	Effort string `json:"effort,omitempty"`
+	// Error is the error the reviewer reported, such as a usage limit.
+	Error string `json:"error,omitempty"`
 }
 
 func appendExchange(root string, rec exchange) error {

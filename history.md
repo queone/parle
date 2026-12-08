@@ -2,6 +2,31 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.9.0
+
+Added:
+- `PARLE_EFFORT` sets a Claude reviewer's effort level: `low`, `medium`, `high`, `xhigh`, or `max`.
+- Exchange records carry `effort` for a Claude reviewer, and `error` for the error that a Claude reviewer reported.
+
+Changed:
+- A Claude reviewer runs at `high` effort by default, and no longer inherits the effort set for interactive work.
+- The reason: an inherited `xhigh` made one Claude review take 4m16s, against 1-2 minutes for Codex reviews.
+- A Claude reviewer's reported error, such as a usage limit, reaches stderr and the fallback note.
+- The reason: a usage-limit fallback was reported as a bare exit status, so the cause was invisible.
+- `parle guide` leads `Running parle` with the file form and names Codex callers,
+  because a Codex caller chose a heredoc that no prefix rule can match.
+- The folder command is `mktemp -d /tmp/parle.XXXXXXXXXX`, which gives a clean `parle.<random>` name on macOS and Linux.
+
+Decisions:
+- The default effort is `high`: in one measured review, `xhigh` took 2.5 times as long and cost 2.4 times as much.
+- In that review, `medium` took as long as `high` and found nothing, while `high` found two Low issues.
+- `PARLE_EFFORT` applies to Claude reviewers only, since Codex reviews are already fast.
+- parle pins no reviewer model; the Claude CLI's default model applies unless the caller passes `-m`.
+
+Risks:
+- Each effort level rests on one measured review, and review findings vary from run to run.
+- A change to the interactive default model also changes the Claude reviewer's model.
+
 ## v0.8.0
 
 Added:

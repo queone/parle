@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.8.0"
+const programVersion = "0.9.0"
 
 const programName = "parle"
 
@@ -48,7 +48,7 @@ func helpPage() usage.Page {
 			"A CALLER given must be one of those sessions when either variable is set.\n" +
 			"Without REQUEST and ANSWER, ask reads the request on stdin and writes only the answer to stdout.\n" +
 			"ANSWER must be a new file in a private parle.* folder below $TMPDIR or /tmp, made with\n" +
-			"mktemp -d -t parle.XXXXXXXXXX; parle writes it only after a successful ask, and never over a file.\n" +
+			"mktemp -d /tmp/parle.XXXXXXXXXX; parle writes it only after a successful ask, and never over a file.\n" +
 			"compare's OUTDIR is an empty or new parle.* folder there. MODEL may not start with -.\n" +
 			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
 			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
@@ -66,6 +66,7 @@ func helpPage() usage.Page {
 			Rows: []usage.Row{
 				{Form: "PARLE_STATE", Meaning: "State folder; default $XDG_STATE_HOME/parle, else ~/.local/state/parle"},
 				{Form: "PARLE_LIMIT", Meaning: "Seconds one reviewer call may run; default 600"},
+				{Form: "PARLE_EFFORT", Meaning: "A Claude reviewer's effort: low, medium, high, xhigh, or max; default high"},
 				{Form: "PARLE_ASKS", Meaning: "Asks one exchange allows; default 5"},
 				{Form: "PARLE_WINDOW", Meaning: "Seconds from an exchange's first ask to its deadline; default 1800"},
 			},
@@ -92,13 +93,14 @@ const guideText = `Writing a request
   parle adds a header that names your session and tells the reviewer the review is read-only.
 
 Running parle
-  The stdin form, parle ask < request.md, stays supported.
-  When your command rules allow parle by command prefix, as Codex rules do, run it so that they match:
-  run each parle command on its own, with literal arguments;
-  use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments.
-  Make one private folder per exchange with mktemp -d -t parle.XXXXXXXXXX,
-  or a parle.* folder of mode 0700 inside your own temp folder, and put the request there.
+  Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.
+  Make one private folder per exchange with mktemp -d /tmp/parle.XXXXXXXXXX,
+  or a parle.* folder of mode 0700 inside your own temp folder, and write the request there first.
+  Then run parle ask REQUEST ANSWER, and later parle end, each on its own, with literal arguments:
+  use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments,
+  since a command rule cannot match them.
   Use a new ANSWER name in that folder for each ask, and read ANSWER only after parle exits 0.
+  Other callers may instead pipe the request on stdin: parle ask < request.md.
   Without CALLER, parle uses $CLAUDE_CODE_SESSION_ID, then $CODEX_THREAD_ID;
   when both are set and you are not the first, pass your own session as CALLER.
 
@@ -348,6 +350,10 @@ func config(stdout, stderr io.Writer) (consult.Config, error) {
 	if err != nil {
 		return consult.Config{}, err
 	}
+	effort, err := consult.EffortFrom(os.Getenv)
+	if err != nil {
+		return consult.Config{}, err
+	}
 	asks, err := consult.AsksFrom(os.Getenv)
 	if err != nil {
 		return consult.Config{}, err
@@ -363,6 +369,7 @@ func config(stdout, stderr io.Writer) (consult.Config, error) {
 	return consult.Config{
 		StateRoot: consult.StateRoot(os.Getenv, home),
 		Limit:     limit,
+		Effort:    effort,
 		Asks:      asks,
 		Window:    window,
 		Dir:       dir,
