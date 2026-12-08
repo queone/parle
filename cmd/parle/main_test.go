@@ -129,6 +129,11 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// The agent running the tests may set its own session variable, which
+	// the CALLER check would compare every explicit test caller against.
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} {
+		os.Unsetenv(k)
+	}
 	os.Exit(m.Run())
 }
 
@@ -151,7 +156,9 @@ printf '{"type":"result","is_error":false,"result":"claude answer"}\n'
 
 type cmdEnv struct {
 	root, log, state, request string
-	env                       []string
+	// tmp is the parle process's TMPDIR, and out a parle folder in it.
+	tmp, out string
+	env      []string
 }
 
 // newCmdEnv puts fake CLIs on a PATH of their own and returns the environment
@@ -159,12 +166,17 @@ type cmdEnv struct {
 func newCmdEnv(t *testing.T) cmdEnv {
 	t.Helper()
 	root := t.TempDir()
-	e := cmdEnv{root: root, log: filepath.Join(root, "log"), state: filepath.Join(root, "state"), request: filepath.Join(root, "request.md")}
+	e := cmdEnv{root: root, log: filepath.Join(root, "log"), state: filepath.Join(root, "state"), request: filepath.Join(root, "request.md"),
+		tmp: filepath.Join(root, "tmp")}
+	e.out = filepath.Join(e.tmp, "parle.out")
 	bin := filepath.Join(root, "bin")
-	for _, d := range []string{bin, e.log} {
+	for _, d := range []string{bin, e.log, e.tmp} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Mkdir(e.out, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"codex": cmdFakeCodex, "claude": cmdFakeClaude} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
@@ -177,6 +189,7 @@ func newCmdEnv(t *testing.T) cmdEnv {
 	e.env = []string{
 		"PATH=" + bin + ":/usr/bin:/bin",
 		"HOME=" + root,
+		"TMPDIR=" + e.tmp,
 		"PARLE_STATE=" + e.state,
 		"PARLE_LIMIT=60",
 		"FAKE_LOG=" + e.log,
@@ -193,7 +206,7 @@ func TestCompareSignalStopsAndCleansUp(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			e := newCmdEnv(t)
-			cmd := exec.Command(os.Args[0], "compare", "codex:c1", e.request, filepath.Join(e.root, "cmp"))
+			cmd := exec.Command(os.Args[0], "compare", "codex:c1", e.request, filepath.Join(e.tmp, "parle.cmp"))
 			cmd.Env = append(e.env, "PARLE_RUN_MAIN=1", "FAKE_HANG=1")
 			var errOut strings.Builder
 			cmd.Stderr = &errOut
@@ -247,7 +260,7 @@ func TestComparePrintsTheIDAndAnswerPaths(t *testing.T) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
-	outDir := filepath.Join(e.root, "cmp")
+	outDir := filepath.Join(e.tmp, "parle.cmp")
 	out, errOut, code := runParle(t, false, "compare", "-o", "opus", "--other-model=gpt-x", "claude:s1", e.request, outDir)
 	if code != 0 {
 		t.Fatalf("compare = %d, %q", code, errOut)
@@ -326,7 +339,7 @@ func TestCallerComesFromTheSessionVariablesAtTheCommandLine(t *testing.T) {
 	if _, errOut, code := runParle(t, false, "end"); code != 0 || exists(filepath.Join(e.state, "claude-s1")) {
 		t.Errorf("end from CLAUDE_CODE_SESSION_ID = %d, %q", code, errOut)
 	}
-	if _, errOut, code := runParle(t, false, "compare", e.request, filepath.Join(e.root, "cmp")); code != 0 {
+	if _, errOut, code := runParle(t, false, "compare", e.request, filepath.Join(e.tmp, "parle.cmp")); code != 0 {
 		t.Errorf("compare from CLAUDE_CODE_SESSION_ID = %d, %q", code, errOut)
 	}
 	if got := readFile(filepath.Join(e.log, "order")); got != "codex\nclaude\ncodex" {
@@ -337,8 +350,8 @@ func TestCallerComesFromTheSessionVariablesAtTheCommandLine(t *testing.T) {
 	if _, _, code := runParleIn(t, piped(), "ask"); code != 0 || !exists(filepath.Join(e.state, "claude-s1")) || exists(filepath.Join(e.state, "codex-t1")) {
 		t.Errorf("with both variables set, Claude's did not win: %d", code)
 	}
-	if _, _, code := runParle(t, false, "ask", "codex:x7", "claude", e.request, filepath.Join(e.root, "a.md")); code != 0 || !exists(filepath.Join(e.state, "codex-x7")) {
-		t.Errorf("an explicit CALLER did not win: %d", code)
+	if _, _, code := runParle(t, false, "ask", "codex:t1", "claude", e.request, filepath.Join(e.out, "a.md")); code != 0 || !exists(filepath.Join(e.state, "codex-t1")) {
+		t.Errorf("an explicit CALLER that the environment names did not win: %d", code)
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	if _, _, code := runParleIn(t, piped(), "ask", "claude"); code != 0 || !exists(filepath.Join(e.state, "codex-t1")) {
@@ -350,7 +363,7 @@ func TestCallerComesFromTheSessionVariablesAtTheCommandLine(t *testing.T) {
 		t.Errorf("malformed variable = %d, %q", code, errOut)
 	}
 	t.Setenv("CODEX_THREAD_ID", "")
-	for _, args := range [][]string{{"ask"}, {"compare", e.request, filepath.Join(e.root, "cmp2")}, {"end"}} {
+	for _, args := range [][]string{{"ask"}, {"compare", e.request, filepath.Join(e.tmp, "parle.cmp2")}, {"end"}} {
 		_, errOut, code := runParleIn(t, piped(), args...)
 		for _, part := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "claude:<session-id>", "codex:<session-id>"} {
 			if code != 1 || !strings.Contains(errOut, part) {
@@ -424,7 +437,7 @@ func TestSixthAskExitsThreeWithTheRefusalLine(t *testing.T) {
 func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
-	cmd := exec.Command(os.Args[0], "ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "answer.md"))
+	cmd := exec.Command(os.Args[0], "ask", "codex:c1", "codex", e.request, filepath.Join(e.out, "answer.md"))
 	cmd.Env = append(e.env, "PARLE_RUN_MAIN=1", "FAKE_HANG=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -442,7 +455,7 @@ func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	for _, args := range [][]string{{"ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "b.md")}, {"end", "codex:c1"}} {
+	for _, args := range [][]string{{"ask", "codex:c1", "codex", e.request, filepath.Join(e.out, "b.md")}, {"end", "codex:c1"}} {
 		if _, errOut, code := runParle(t, false, args...); code != 1 || !strings.Contains(errOut, "still running") {
 			t.Errorf("%q during the paused ask = %d, %q", args[0], code, errOut)
 		}
@@ -451,7 +464,7 @@ func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
 		t.Errorf("sweep during the paused ask = %d, %q", code, errOut)
 	}
 	stop()
-	if _, errOut, code := runParle(t, false, "ask", "codex:c1", "codex", e.request, filepath.Join(e.root, "c.md")); code != 0 || !strings.Contains(errOut, "call 2 of 5") {
+	if _, errOut, code := runParle(t, false, "ask", "codex:c1", "codex", e.request, filepath.Join(e.out, "c.md")); code != 0 || !strings.Contains(errOut, "call 2 of 5") {
 		t.Errorf("ask after the paused process ended = %d, %q", code, errOut)
 	}
 	if !exists(filepath.Join(e.state, "codex-c1.lock")) {
@@ -493,3 +506,69 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 
 // frameworkWord finds a governance-framework word in user-facing text.
 var frameworkWord = regexp.MustCompile(`(?i)govna|\bconsult|\bdirector\b|project rules`)
+
+func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	t.Setenv("CODEX_THREAD_ID", "t1")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"ask", e.request, filepath.Join(e.root, "answer.md")}, "mktemp -d -t parle.XXXXXXXXXX"},
+		{[]string{"ask", "claude:t1", "claude", e.request, filepath.Join(e.out, "a.md")}, "not this session"},
+		{[]string{"ask", "codex:t2", "claude", e.request, filepath.Join(e.out, "a.md")}, "not this session"},
+		{[]string{"compare", "codex:t2", e.request, filepath.Join(e.tmp, "parle.cmp")}, "not this session"},
+		{[]string{"end", "claude:t1"}, "not this session"},
+		{[]string{"ask", "-m", "--x", "claude", e.request, filepath.Join(e.out, "a.md")}, "starts with -"},
+		{[]string{"compare", "-t", "-x", e.request, filepath.Join(e.tmp, "parle.cmp")}, "starts with -"},
+	} {
+		if _, errOut, code := runParle(t, false, tc.args...); code != 1 || !strings.Contains(errOut, tc.want) {
+			t.Errorf("%q = %d, %q; want exit 1 and %q", tc.args, code, errOut, tc.want)
+		}
+	}
+	if exists(e.state) || exists(filepath.Join(e.tmp, "parle.cmp")) || exists(filepath.Join(e.out, "a.md")) {
+		t.Error("a refused call changed state or wrote a file")
+	}
+	if got := readFile(filepath.Join(e.log, "order")); got != "" {
+		t.Errorf("a refused call reached a reviewer: %q", got)
+	}
+	if _, errOut, code := runParle(t, false, "ask", "codex:t1", "claude", e.request, filepath.Join(e.out, "a.md")); code != 0 {
+		t.Errorf("ask as this session = %d, %q", code, errOut)
+	}
+	if _, errOut, code := runParle(t, false, "end", "codex:t1"); code != 0 {
+		t.Errorf("end as this session = %d, %q", code, errOut)
+	}
+}
+
+func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
+	guide, _, _ := runParle(t, false, "guide")
+	for _, part := range []string{
+		"Running parle", "The stdin form, parle ask < request.md, stays supported.",
+		"When your command rules allow parle by command prefix",
+		"run each parle command on its own, with literal arguments",
+		"use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments",
+		"mktemp -d -t parle.XXXXXXXXXX", "a parle.* folder of mode 0700 inside your own temp folder",
+		"Use a new ANSWER name in that folder for each ask", "read ANSWER only after parle exits 0",
+		"$CLAUDE_CODE_SESSION_ID, then $CODEX_THREAD_ID",
+	} {
+		if !strings.Contains(guide, part) {
+			t.Errorf("guide lacks %q", part)
+		}
+	}
+	help, _, _ := runParle(t, false, "help")
+	examples := help[strings.Index(help, "parle ask /tmp/parle."):]
+	if !strings.Contains(examples, "parle ask < request.md") {
+		t.Error("help drops the stdin-form example")
+	}
+	for line := range strings.SplitSeq(examples, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "parle" || fields[1] != "ask" || strings.Contains(line, "<") {
+			continue
+		}
+		answer := fields[len(fields)-1]
+		if strings.Contains(line, ">") || !strings.HasPrefix(filepath.Base(filepath.Dir(answer)), "parle.") {
+			t.Errorf("help example %q does not put ANSWER in a parle.* folder", line)
+		}
+	}
+}

@@ -2,6 +2,41 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.8.0
+
+Added:
+- README has a `Codex Rules` section with a rules file that lets Codex run `parle ask` and `parle end`
+  without approval prompts.
+- `parle guide` has a `Running parle` part for callers whose command rules allow parle by command prefix.
+
+Changed:
+- ANSWER must be a new file in a private `parle.*` folder below `$TMPDIR` or `/tmp`.
+- The reason: an allowed `parle ask` could otherwise write reviewer text to any file the user owns.
+- parle writes ANSWER only after a successful ask, as a new file, through folder handles that refuse symlinks.
+- Every ask stages its answer in the caller's `.answer` file; a failed publication keeps that file for the caller.
+- `compare` needs an empty or new `parle.*` OUTDIR, and writes each side's file only when that side succeeds.
+- An explicit CALLER must be a session that `CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID` names, when either is set,
+  so an allowed `parle end` cannot retire another session.
+- parle refuses a MODEL that starts with `-`, a stored one included, so no model reaches a reviewer CLI as an option.
+
+Deferred:
+- Counting `compare` in the exchange limit; until then, the Codex rules keep `compare` at `prompt`.
+- Limiting where REQUEST is read from, since the Codex sandbox can already read the whole disk.
+
+Decisions:
+- The temp roots are `os.TempDir()` and `/tmp`; parle refuses a current-folder ANSWER,
+  since Codex can set its working folder to the home folder.
+- parle writes only into the folder it inspected; it adds no dependency for an atomic no-follow open.
+- The Codex rules allow `ask` and `end`, and prompt for `compare` and `sweep`.
+- The rules ship in README, because parle writes no harness settings.
+
+Risks:
+- A caller could make a `parle.*` folder inside another app's temp folder, and parle would create a new file there.
+- parle trusts `TMPDIR`, so a `TMPDIR` inside the home folder makes `parle.*` folders there valid destinations.
+- A folder that another process moves after parle opens it takes the answer with it.
+- The rules cannot check whether the user authorized a consultation.
+- Live Codex behavior with the rules installed stays unverified until after release.
+
 ## v0.7.0
 
 Changed:

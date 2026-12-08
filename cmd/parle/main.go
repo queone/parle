@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.7.0"
+const programVersion = "0.8.0"
 
 const programName = "parle"
 
@@ -44,8 +44,12 @@ func helpPage() usage.Page {
 		},
 		CommandsNote: "Run parle guide before the first ask.\n" +
 			"CALLER is claude:<session-id> or codex:<session-id>. REVIEWER is claude or codex.\n" +
-			"Without CALLER, parle uses claude:$CLAUDE_CODE_SESSION_ID, else codex:$CODEX_THREAD_ID.\n" +
+			"Without CALLER, parle uses claude:$CLAUDE_CODE_SESSION_ID, else codex:$CODEX_THREAD_ID, in that order.\n" +
+			"A CALLER given must be one of those sessions when either variable is set.\n" +
 			"Without REQUEST and ANSWER, ask reads the request on stdin and writes only the answer to stdout.\n" +
+			"ANSWER must be a new file in a private parle.* folder below $TMPDIR or /tmp, made with\n" +
+			"mktemp -d -t parle.XXXXXXXXXX; parle writes it only after a successful ask, and never over a file.\n" +
+			"compare's OUTDIR is an empty or new parle.* folder there. MODEL may not start with -.\n" +
 			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
 			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
 			"An exchange allows PARLE_ASKS asks until PARLE_WINDOW after its first ask; end clears it.\n" +
@@ -67,12 +71,12 @@ func helpPage() usage.Page {
 			},
 		},
 		Examples: []string{
+			"parle ask /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-1.md",
+			"parle ask claude:$CLAUDE_CODE_SESSION_ID /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-2.md",
+			"parle ask codex:$CODEX_THREAD_ID /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-3.md",
+			"parle ask -m sonnet claude /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-4.md",
 			"parle ask < request.md",
-			"parle ask codex < request.md > answer.md",
-			"parle ask claude:$CLAUDE_CODE_SESSION_ID request.md answer.md",
-			"parle ask codex:$CODEX_THREAD_ID request.md answer.md",
-			"parle ask -m sonnet claude:$CLAUDE_CODE_SESSION_ID claude request.md answer.md",
-			"parle compare -o opus -t gpt-5.5 request.md review-1",
+			"parle compare -o opus -t gpt-5.5 /tmp/parle.a1b2/request.md /tmp/parle.a1b2/parle.compare-1",
 			"parle end",
 		},
 	}
@@ -86,6 +90,17 @@ const guideText = `Writing a request
   Keep unrelated material and your user's personal details out.
   Ask for the answer format you need.
   parle adds a header that names your session and tells the reviewer the review is read-only.
+
+Running parle
+  The stdin form, parle ask < request.md, stays supported.
+  When your command rules allow parle by command prefix, as Codex rules do, run it so that they match:
+  run each parle command on its own, with literal arguments;
+  use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments.
+  Make one private folder per exchange with mktemp -d -t parle.XXXXXXXXXX,
+  or a parle.* folder of mode 0700 inside your own temp folder, and put the request there.
+  Use a new ANSWER name in that folder for each ask, and read ANSWER only after parle exits 0.
+  Without CALLER, parle uses $CLAUDE_CODE_SESSION_ID, then $CODEX_THREAD_ID;
+  when both are set and you are not the first, pass your own session as CALLER.
 
 Handling the answer
   The answer goes to stdout, or to ANSWER; parle's own lines go to stderr.
@@ -264,11 +279,15 @@ func readStdin(stdin io.Reader) ([]byte, bool) {
 	return data, true
 }
 
-// resolveCaller takes CALLER from args[0] when explicit, else from the
-// agent's session variable.
+// resolveCaller takes CALLER from args[0] when explicit, refusing one that is
+// not a session the environment names, else from the agent's session variable.
 func resolveCaller(args []string, explicit bool) (consult.Caller, error) {
 	if explicit {
-		return consult.ParseCaller(args[0])
+		c, err := consult.ParseCaller(args[0])
+		if err != nil {
+			return consult.Caller{}, err
+		}
+		return c, consult.CheckCaller(c, os.Getenv)
 	}
 	return consult.CallerFromEnv(os.Getenv)
 }

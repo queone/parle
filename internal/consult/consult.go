@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -97,6 +98,38 @@ func CallerFromEnv(getenv func(string) string) (Caller, error) {
 	return Caller{}, errors.New("no CALLER given, and neither CLAUDE_CODE_SESSION_ID nor CODEX_THREAD_ID is set; pass CALLER as claude:<session-id> or codex:<session-id>")
 }
 
+// CheckCaller refuses an explicit CALLER that is not a session the
+// environment names, when it names one through $CLAUDE_CODE_SESSION_ID or
+// $CODEX_THREAD_ID. It limits which session a call may name; it does not
+// prove which agent runs.
+func CheckCaller(c Caller, getenv func(string) string) error {
+	var named []string
+	for _, v := range []struct{ name, typ string }{
+		{"CLAUDE_CODE_SESSION_ID", "claude"},
+		{"CODEX_THREAD_ID", "codex"},
+	} {
+		if id := getenv(v.name); id != "" {
+			if c.Type == v.typ && c.ID == id {
+				return nil
+			}
+			named = append(named, v.typ+":"+id)
+		}
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	return fmt.Errorf("CALLER %s:%s is not this session (%s); leave CALLER out, or pass this session's own id", c.Type, c.ID, strings.Join(named, " or "))
+}
+
+// CheckModel refuses a model that would reach the reviewer CLI as an option:
+// one that starts with "-", spaces trimmed.
+func CheckModel(model string) error {
+	if strings.HasPrefix(strings.TrimSpace(model), "-") {
+		return fmt.Errorf("model %q starts with -, so the reviewer CLI would read it as an option; pass a model name", model)
+	}
+	return nil
+}
+
 // key names the caller's state folder, so no caller resumes another's reviewer.
 func (c Caller) key() string { return c.Type + "-" + c.ID }
 
@@ -124,6 +157,21 @@ type Config struct {
 	Alive func(pid int) bool
 	// StartTime returns a process's start time, or "" when unknown.
 	StartTime func(pid int) string
+
+	// Tests replace these; the zero value uses the real one.
+	// tempRoots lists the folders that parle folders may sit below.
+	tempRoots []string
+	// home is the home folder, which no temp root may be or contain.
+	home string
+	// uid returns the user that runs parle.
+	uid func() int
+	// owner returns the user that owns a file.
+	owner func(fs.FileInfo) (int, bool)
+	// hook runs at each publication step: hookOpen between inspecting and
+	// opening a folder, hookCreate before the answer file is created.
+	hook func(event, name string)
+	// write writes an answer into its new file.
+	write func(f *os.File, data []byte) error
 }
 
 // StateRoot picks $PARLE_STATE, else $XDG_STATE_HOME/parle, else
@@ -399,7 +447,7 @@ func checkAskArgs(reviewer, model string) error {
 	if reviewer != "" && !ValidReviewer(reviewer) {
 		return fmt.Errorf("reviewer %q is not claude or codex", reviewer)
 	}
-	return nil
+	return CheckModel(model)
 }
 
 // Ask sends the request file to the caller's reviewer and writes its answer.
@@ -418,6 +466,9 @@ func Ask(cfg Config, caller Caller, reviewer, model, requestPath, answerPath str
 	if err != nil {
 		return err
 	}
+	if err := cfg.checkNewAnswer(answerPath); err != nil {
+		return err
+	}
 	return cfg.ask(caller, reviewer, model, request, answerPath, nil)
 }
 
@@ -433,29 +484,34 @@ func AskStream(cfg Config, caller Caller, reviewer, model string, request []byte
 	return cfg.ask(caller, reviewer, model, request, "", out)
 }
 
-// answerFile is where a stdin-form ask keeps the caller's answer until it is
-// copied to stdout. The caller's lock guards it, so a file found while
-// holding the lock is one that a killed ask left behind.
+// answerFile is where every ask keeps the caller's answer until parle copies
+// it to stdout or publishes it to ANSWER. The caller's lock guards it, so a
+// file found while holding the lock is one that an earlier ask left behind.
 func (cfg Config) answerFile(c Caller) string {
 	return filepath.Join(cfg.StateRoot, c.key()+answerSuffix)
 }
 
 // ask runs one counted ask under the caller's lock and prints the answer
-// guidance after a successful one. With out set, the answer goes to the
-// caller's answer file and then to out, and answerPath is unused.
+// guidance after a successful one. The reviewer writes to the caller's
+// answer file; parle then copies it to out, when out is set, or publishes it
+// to answerPath. When publication fails, the answer file stays for the
+// caller to read, and the caller's next parle call removes it.
 func (cfg Config) ask(caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer) error {
 	release, err := cfg.lock(caller)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if out != nil {
-		answerPath = cfg.answerFile(caller)
-		if err := os.Remove(answerPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove the old answer file %s: %w", answerPath, err)
-		}
-		defer os.Remove(answerPath)
+	staged := cfg.answerFile(caller)
+	if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the old answer file %s: %w", staged, err)
 	}
+	keep := false
+	defer func() {
+		if !keep {
+			os.Remove(staged)
+		}
+	}()
 	dir := cfg.callerDir(caller)
 	b, err := loadBudget(dir)
 	if err != nil {
@@ -476,7 +532,7 @@ func (cfg Config) ask(caller Caller, reviewer, model string, raw []byte, answerP
 	counted := budget{First: b.First, Asks: b.Asks + 1}
 	spec := askSpec{
 		ctx: context.Background(), dir: dir, reviewer: reviewer, model: model,
-		request: withHeader(caller, raw), sum: sha256.Sum256(raw), answer: answerPath, choice: choiceExplicit,
+		request: withHeader(caller, raw), sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
 		deadline: deadline, windowReason: windowReason,
 		countAsk: func() error { return writeBudget(dir, counted) },
 	}
@@ -494,14 +550,19 @@ func (cfg Config) ask(caller Caller, reviewer, model string, raw []byte, answerP
 	cfg.note("parle: answered by %s; call %d of %d took %s; %s since the first ask, %s left\n",
 		who, counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), left(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
+	answer, err := os.ReadFile(staged)
+	if err != nil {
+		return fmt.Errorf("read the answer: %w", err)
+	}
 	if out != nil {
-		answer, err := os.ReadFile(answerPath)
-		if err != nil {
-			return fmt.Errorf("read the answer: %w", err)
-		}
 		if _, err := out.Write(answer); err != nil {
 			return fmt.Errorf("write the answer: %w", err)
 		}
+		return nil
+	}
+	if err := cfg.publish(answerPath, answer); err != nil {
+		keep = true
+		return fmt.Errorf("%w; the answer is kept in %s until your next parle call; read it there", err, staged)
 	}
 	return nil
 }
@@ -571,6 +632,11 @@ type Comparison struct {
 // when ctx is cancelled, still retiring each started session.
 func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherModel, requestPath, outDir string) (Comparison, error) {
 	own, other := caller.Type, otherType(caller.Type)
+	for _, m := range []string{ownModel, otherModel} {
+		if err := CheckModel(m); err != nil {
+			return Comparison{}, err
+		}
+	}
 	for _, name := range []string{own, other} {
 		if !onPath(name) {
 			return Comparison{}, fmt.Errorf("%s is not on PATH; parle compare needs both claude and codex", name)
@@ -580,15 +646,11 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 	if err != nil {
 		return Comparison{}, err
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return Comparison{}, fmt.Errorf("create output folder %s: %w", outDir, err)
+	outDir, err = cfg.prepareOutDir(outDir)
+	if err != nil {
+		return Comparison{}, err
 	}
 	cmp := Comparison{OwnPath: filepath.Join(outDir, "own.md"), OtherPath: filepath.Join(outDir, "other.md")}
-	for _, path := range []string{cmp.OwnPath, cmp.OtherPath} {
-		if _, err := os.Lstat(path); err == nil {
-			return Comparison{}, fmt.Errorf("%s already exists; pass an empty or new OUTDIR so runs do not mix", path)
-		}
-	}
 	if cmp.ID, err = newUUID(); err != nil {
 		return Comparison{}, fmt.Errorf("make a comparison id: %w", err)
 	}
@@ -603,10 +665,16 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 			break
 		}
 		dir := filepath.Join(cfg.StateRoot, caller.key()+"-compare-"+cmp.ID+"-"+side.label)
+		// The side's answer waits beside its folder, so retiring the folder
+		// never removes an answer that parle could not publish.
+		staged := dir + answerSuffix
 		spec := askSpec{ctx: ctx, dir: dir, reviewer: side.reviewer, model: side.model,
 			request: withHeader(caller, request), sum: sha256.Sum256(request),
-			answer: side.answer, choice: choiceCompare, comparisonID: cmp.ID}
+			answer: staged, choice: choiceCompare, comparisonID: cmp.ID}
 		if _, err := askOnce(cfg, caller, spec); err != nil {
+			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
+			_ = os.Remove(staged)
+		} else if err := cfg.publishStaged(staged, side.answer); err != nil {
 			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
 		}
 		if _, err := os.Stat(dir); err == nil {
@@ -666,7 +734,13 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 			return false, fmt.Errorf("%s's %s session runs %s, not %s; run parle end %s first to change the model", who, prev, have, model, who)
 		}
 		model = stored
-	} else if model != "" {
+	}
+	// The effective model, a stored one included, is checked before parle
+	// stores it or starts a reviewer.
+	if err := CheckModel(model); err != nil {
+		return false, err
+	}
+	if prev == "" && model != "" {
 		if err := writeLine(filepath.Join(dir, modelFile), model); err != nil {
 			return false, fmt.Errorf("record model: %w", err)
 		}

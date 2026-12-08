@@ -44,19 +44,25 @@ model, tokens, and time.
 
 ## Data And Control Flow
 
-1. The working agent's own rules decide when a review happens. The agent reads `parle guide`, then pipes the
-   request to `parle ask`, which finds CALLER from the agent's session variable.
-2. parle takes the caller's lock, so one caller runs one `ask` or `end` at a time, and checks the exchange budget:
-   a fixed number of asks before a fixed deadline. A spent budget ends the exchange with exit status 3.
+1. The working agent's own rules decide when a review happens. The agent reads `parle guide`, writes the request
+   to a private `parle.*` folder, and passes REQUEST and a new ANSWER to `parle ask`, or pipes the request on
+   stdin. parle finds CALLER from the agent's session variable, and refuses a given CALLER that is not a session
+   the environment names, or a model that would reach the reviewer CLI as an option.
+2. Before it uses the exchange, parle checks that ANSWER is a new file in a parle folder: a private folder named
+   `parle.*` below a temp root, reached without a symlink. parle takes the caller's lock, so one caller runs one
+   `ask` or `end` at a time, and checks the exchange budget: a fixed number of asks before a fixed deadline. A
+   spent budget ends the exchange with exit status 3.
 3. Without a named reviewer, parle keeps the caller's current reviewer, else picks the other agent type, and falls
    back to a fresh session of the caller's own type when the other CLI is missing or fails its first ask.
 4. parle puts a read-only header before the request and starts or resumes the reviewer in the caller's empty
    scratch folder, so the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's
    own instructions, and gives it read access to the working agent's directory. Each call stops at the earlier of
    `PARLE_LIMIT` and the exchange deadline.
-5. The reviewer answers; parle writes the answer to stdout or the answer file, appends the exchange record, and
-   prints on stderr the reviewer's name, the call's time, the time since the first ask, the budget left, and how
-   to handle the answer.
+5. The reviewer answers into the caller's `.answer` file in the state folder; parle copies it to stdout, or
+   publishes it to ANSWER: it walks from the temp root to the parle folder through folder handles, checks owner and
+   mode on the opened folder, and creates ANSWER exclusively through it, keeping the `.answer` file when that fails.
+   parle appends the exchange record, and prints on stderr the reviewer's name, the call's time, the time since the
+   first ask, the budget left, and how to handle the answer.
 6. The working agent addresses each point and reports the exchange to its user, with each call's time and the
    last answer's time since the first ask.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
@@ -64,7 +70,8 @@ model, tokens, and time.
 
 `parle compare` sends one request's bytes to a fresh reviewer of the caller's own agent type and then to one of
 the other type, each in a state folder of its own, records both under one comparison id, and retires both, so a
-governed repository can compare an author's own review with independent ones.
+governed repository can compare an author's own review with independent ones. Its OUTDIR is a parle folder, and it
+publishes each side's file the same way, only when that side succeeds.
 
 ## AC Lifecycle Control Flow
 

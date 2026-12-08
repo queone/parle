@@ -21,20 +21,33 @@ parle calls the `claude` and `codex` CLIs already signed in on the machine.
 
 ## Usage
 
-The working agent pipes its review request to parle and reads the answer on stdout:
+The working agent writes its review request to a file in a private folder, and parle writes the answer beside it:
 
 ```bash
-parle ask [CALLER] [REVIEWER] < request.md
+mktemp -d -t parle.XXXXXXXXXX
 parle ask [CALLER] [REVIEWER] REQUEST ANSWER
+parle ask [CALLER] [REVIEWER] < request.md
 ```
 
-- `parle guide` prints how to write a request and how to handle the answer; run it before the first ask.
+- `parle guide` prints how to write a request, how to run parle, and how to handle the answer; run it before the
+  first ask.
+- ANSWER must be a new file in a parle folder: a folder named `parle.*` below `$TMPDIR` or `/tmp`, owned by the
+  user who runs parle, with no group or other permissions, such as one that `mktemp -d -t parle.XXXXXXXXXX` makes.
+  - parle refuses any symlink on the path below the temp folder, refuses a temp folder that is the home folder or
+    a parent of it, and accepts a temp folder by its given or its resolved path, such as `/tmp` or `/private/tmp`.
+  - parle checks ANSWER before the ask uses the exchange, and writes it only after a successful ask, as a new file
+    of mode `0600`; it never writes over a file.
+  - When ANSWER appears during the ask or cannot be written, parle keeps the answer in the caller's `.answer` file in
+    the state folder, names that file, and removes it at the caller's next parle call.
+  - Use a new ANSWER name for each ask.
+- The stdin form stays supported: without REQUEST and ANSWER, parle reads the request on stdin and writes only the
+  answer bytes to stdout; it refuses a terminal or an empty stdin.
 - CALLER is the working agent's own session: `claude:<session-id>` or `codex:<session-id>`.
-- Without CALLER, parle uses `claude:$CLAUDE_CODE_SESSION_ID`, else `codex:$CODEX_THREAD_ID`, and fails with an
-  error naming both variables when neither is set.
+- Without CALLER, parle uses `claude:$CLAUDE_CODE_SESSION_ID`, else `codex:$CODEX_THREAD_ID`, in that order, and
+  fails with an error naming both variables when neither is set.
   An argument that starts with `claude:` or `codex:` is always CALLER.
-- Without REQUEST and ANSWER, parle reads the request on stdin and writes only the answer bytes to stdout; it refuses
-  a terminal or an empty stdin.
+- When either variable is set, a CALLER given must be one of the sessions they name; `ask`, `compare`, and `end`
+  refuse any other with exit status 1.
 - Every other line parle prints goes to stderr.
   After each answer, stderr names the reviewer and its model, for attribution, then the calls and time left in the
   exchange, and a reminder of how to handle the answer.
@@ -46,6 +59,8 @@ parle ask [CALLER] [REVIEWER] REQUEST ANSWER
 - A named REVIEWER never falls back.
 - `-m, --model MODEL` names the reviewer's model and needs a named REVIEWER, since a model name belongs to one agent
   type; a resumed session keeps the model it started with, and a different model needs `parle end` first.
+- A model that starts with `-`, spaces trimmed, is refused, a stored one included, since the reviewer CLI would read
+  it as an option.
 
 An exchange runs from a caller's first ask until `parle end`:
 
@@ -60,8 +75,8 @@ An exchange runs from a caller's first ask until `parle end`:
 - A damaged exchange record refuses the ask until `parle end` clears it.
 - One caller runs one `ask` or `end` at a time: a second call fails at once while the first holds the caller's lock
   file in the state folder, and `sweep` skips that caller.
-- A stdin-form ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout.
-  The next ask, `end`, or `sweep` removes one that a killed ask left behind.
+- Every ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout or ANSWER.
+  The next ask, `end`, or `sweep` removes one that a killed ask or a failed publication left behind.
 
 To compare an author's own review with an independent one:
 
@@ -71,6 +86,10 @@ parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
 
 - parle reads the request once and sends the same bytes to a fresh reviewer of the caller's own agent type, then to
   a fresh reviewer of the other type, and writes `OUTDIR/own.md` and `OUTDIR/other.md`.
+- OUTDIR is an empty parle folder, or a new `parle.*` folder that parle creates with mode `0700` in a folder at or
+  below `$TMPDIR` or `/tmp`; parle checks it before either review.
+- parle writes each side's file only when that side succeeds; a side whose file cannot be written keeps its answer
+  in a named `.answer` file in the state folder, to read and then delete.
 - `-o, --own-model` and `-t, --other-model` name each reviewer's model. "Own" means the caller's agent type; it
   matches the caller's model only when `-o` names that model.
 - Each comparison session is new and separate from the caller's `ask` session, and parle retires both at the end.
@@ -79,7 +98,7 @@ parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
 - An interrupt or termination signal stops further reviews and still retires each started session.
 - One comparison can take up to twice `PARLE_LIMIT`, plus cleanup time.
 - `compare` is a separate comparison operation, so it neither uses nor is limited by the caller's exchange.
-- parle writes the reviewer's answer to the ANSWER file, or to stdout without one.
+- parle writes the reviewer's answer to a new ANSWER file, or to stdout without one.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
 - `parle end [CALLER]` retires the caller's reviewer session, clears its exchange, and prints the exchange's
   total time since its first ask and the asks it used.
@@ -88,6 +107,60 @@ parle compare [-o MODEL] [-t MODEL] [CALLER] REQUEST OUTDIR
 
 parle writes no harness settings.
 A repository or user that wants `end` and `sweep` to run on their own wires them to its agents' session hooks.
+
+## Codex Rules
+
+Codex runs each command in its sandbox, where parle cannot start a reviewer, so it asks for approval on every parle
+call.
+These rules let Codex run parle outside its sandbox without that prompt.
+Save them as a `.rules` file in `$CODEX_HOME/rules/`, `~/.codex/rules/` by default, then restart Codex.
+
+```python
+# parle: let Codex run consultations outside its sandbox.
+prefix_rule(
+    pattern = ["parle", ["ask", "end"]],
+    decision = "allow",
+    justification = "parle ask and end run one read-only consultation and write only parle state and new answers",
+    match = ["parle ask /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-1.md", "parle end"],
+    not_match = ["parle compare request.md out", "parle sweep"],
+)
+
+prefix_rule(
+    pattern = ["parle", ["guide", "help", "version", "--help", "-h", "--version"]],
+    decision = "allow",
+    justification = "these parle commands print text and change no files",
+    match = ["parle guide", "parle --version"],
+    not_match = ["parle ask", "parle sweep"],
+)
+
+prefix_rule(
+    pattern = ["parle", ["compare", "sweep"]],
+    decision = "prompt",
+    justification = "compare runs two reviewers outside the exchange limit; sweep retires other callers' sessions",
+    match = ["parle compare request.md /tmp/parle.cmp", "parle sweep 0"],
+    not_match = ["parle ask", "parle end"],
+)
+```
+
+- The allowed commands run outside the Codex sandbox, and parle itself keeps them to a consultation: ANSWER and
+  OUTDIR must be parle folders, CALLER must be the session the environment names, and MODEL may not look like an
+  option.
+- `compare` prompts because it runs two reviewers outside the exchange limit; `sweep` prompts because it retires
+  other callers' sessions.
+- A parle command that these rules do not name falls to Codex's other policies.
+- The `match` and `not_match` lines are tests that Codex runs when it loads the file; their paths limit nothing.
+- The rules cannot check whether the user authorized a consultation, so the caller's own rules decide when an
+  exchange may start, a new one after `parle end` included.
+- The CALLER check limits which session a call may name; it does not prove which agent runs.
+- Codex matches a rule only on a plain command, so run parle as `parle guide` describes, with literal arguments.
+
+Residual risks:
+
+- A caller could make a `parle.*` folder inside another app's temp folder, and parle would create a new file there.
+- parle trusts `TMPDIR`, which a command that these rules allow cannot change; a `TMPDIR` outside conventional temp
+  storage, such as one inside the home folder, makes `parle.*` folders there valid destinations.
+- A process that moves a parle folder after parle opens it moves the answer with it, so a sandboxed caller can place
+  an answer only where its sandbox could already move that folder.
 
 ## Reviewer Controls
 

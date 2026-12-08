@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ pwd -P > "$f.cwd"
 printf '%s\n' "$@" > "$f.args"
 cat > "$f.stdin"
 echo claude >> "$FAKE_LOG/order"
+[ -n "$FAKE_CHECK" ] && [ -e "$FAKE_CHECK" ] && : > "$f.saw-answer"
 [ -n "$FAKE_MUTATE" ] && printf 'changed\n' > "$FAKE_MUTATE"
 case "$FAKE_MODE" in
 fail) echo boom >&2; exit 3 ;;
@@ -45,6 +48,7 @@ pwd -P > "$f.cwd"
 printf '%s\n' "$@" > "$f.args"
 cat > "$f.stdin"
 echo codex >> "$FAKE_LOG/order"
+[ -n "$FAKE_CHECK" ] && [ -e "$FAKE_CHECK" ] && : > "$f.saw-answer"
 [ -n "$FAKE_MUTATE" ] && printf 'changed\n' > "$FAKE_MUTATE"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
@@ -65,6 +69,12 @@ type fakeEnv struct {
 	log     string
 	work    string
 	request string
+	// root is the test's temp root, and out a parle folder below it.
+	root string
+	out  string
+	// answers counts the answer paths handed out; last is the newest.
+	answers int
+	last    string
 }
 
 // newFakeEnv puts fake claude and codex binaries first on PATH and returns a
@@ -75,10 +85,14 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	bin := filepath.Join(root, "bin")
 	log := filepath.Join(root, "log")
 	work := filepath.Join(root, "work")
+	out := filepath.Join(root, "parle.out")
 	for _, d := range []string{bin, log, work} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.Mkdir(out, 0o700); err != nil {
+		t.Fatal(err)
 	}
 	for name, body := range map[string]string{"claude": fakeClaude, "codex": fakeCodex} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
@@ -89,7 +103,7 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	// real claude and codex never answer.
 	t.Setenv("PATH", strings.Join([]string{bin, "/usr/bin", "/bin"}, string(os.PathListSeparator)))
 	t.Setenv("FAKE_LOG", log)
-	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX", "FAKE_MUTATE", "FAKE_DELAY_CODEX"} {
+	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX", "FAKE_MUTATE", "FAKE_DELAY_CODEX", "FAKE_CHECK"} {
 		t.Setenv(v, "")
 	}
 	request := filepath.Join(work, "request.md")
@@ -103,14 +117,26 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 			Limit:     10 * time.Second,
 			Dir:       work,
 			Now:       time.Now,
+			tempRoots: []string{root},
 		},
 		log:     log,
 		work:    work,
 		request: request,
+		root:    root,
+		out:     out,
 	}
 }
 
-func (e *fakeEnv) answer() string { return filepath.Join(e.work, "answer.md") }
+// answer returns a new answer path in the parle folder, since parle never
+// writes over a file.
+func (e *fakeEnv) answer() string {
+	e.answers++
+	e.last = filepath.Join(e.out, fmt.Sprintf("answer-%d.md", e.answers))
+	return e.last
+}
+
+// lastAnswer returns the path that answer handed out last.
+func (e *fakeEnv) lastAnswer() string { return e.last }
 
 func (e *fakeEnv) call(t *testing.T, agent string, n int) (args []string, cwd string) {
 	t.Helper()
@@ -181,7 +207,7 @@ func TestClaudeReviewerStartsInScratchThenResumes(t *testing.T) {
 	if !containsRun(args, "--session-id", id) || len(id) != 36 {
 		t.Errorf("first call should start session %q: %q", id, args)
 	}
-	if got := readTrim(e.answer()); got != "claude answer" {
+	if got := readTrim(e.lastAnswer()); got != "claude answer" {
 		t.Errorf("answer = %q", got)
 	}
 	if stdin, _ := os.ReadFile(filepath.Join(e.log, "claude-0.stdin")); string(stdin) != wantHeader(caller)+"Review arch.md.\n" {
@@ -221,14 +247,14 @@ func TestCodexReviewerStartsInScratchThenResumes(t *testing.T) {
 	args, cwd := e.call(t, "codex", 0)
 	assertScratchCall(t, e, caller, cwd)
 	scratch := filepath.Join(e.cfg.callerDir(caller), scratchDir)
-	want := []string{"exec", "-s", "read-only", "--skip-git-repo-check", "--json", "-C", scratch, "-o", e.answer(), "-"}
+	want := []string{"exec", "-s", "read-only", "--skip-git-repo-check", "--json", "-C", scratch, "-o", e.cfg.answerFile(caller), "-"}
 	if !slices.Equal(args, want) {
 		t.Errorf("first call args = %q, want %q", args, want)
 	}
 	if got := readTrim(filepath.Join(e.cfg.callerDir(caller), idFile)); got != "thread-1" {
 		t.Errorf("stored id = %q", got)
 	}
-	if got := readTrim(e.answer()); got != "codex answer" {
+	if got := readTrim(e.lastAnswer()); got != "codex answer" {
 		t.Errorf("answer = %q", got)
 	}
 
@@ -237,7 +263,7 @@ func TestCodexReviewerStartsInScratchThenResumes(t *testing.T) {
 	}
 	args, cwd = e.call(t, "codex", 1)
 	assertScratchCall(t, e, caller, cwd)
-	want = []string{"exec", "resume", "-c", `sandbox_mode="read-only"`, "--skip-git-repo-check", "--json", "-o", e.answer(), "thread-1", "-"}
+	want = []string{"exec", "resume", "-c", `sandbox_mode="read-only"`, "--skip-git-repo-check", "--json", "-o", e.cfg.answerFile(caller), "thread-1", "-"}
 	if !slices.Equal(args, want) {
 		t.Errorf("second call args = %q, want %q", args, want)
 	}
@@ -660,7 +686,7 @@ func TestDefaultFallsBackWhenOtherFailsItsFirstAsk(t *testing.T) {
 	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
 		t.Errorf("failed Codex session archived as %q, want thread-1", got)
 	}
-	if got := readTrim(e.answer()); got != "claude answer" {
+	if got := readTrim(e.lastAnswer()); got != "claude answer" {
 		t.Errorf("answer = %q", got)
 	}
 	if got := readTrim(filepath.Join(e.cfg.callerDir(caller), reviewerFile)); got != "claude" {
@@ -684,7 +710,7 @@ func TestDefaultFallsBackWhenOtherFailsItsFirstAsk(t *testing.T) {
 	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
 		t.Errorf("archive log = %q, want only the earlier thread-1", got)
 	}
-	if got := readTrim(e.answer()); got != "codex answer" {
+	if got := readTrim(e.lastAnswer()); got != "codex answer" {
 		t.Errorf("answer = %q", got)
 	}
 }
@@ -864,7 +890,7 @@ func TestCompareAsksOwnThenOtherInFreshSessions(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := snapshot(t, e.cfg.callerDir(caller))
-			outDir := filepath.Join(e.work, "cmp")
+			outDir := filepath.Join(e.root, "parle.cmp")
 			cmp, err := Compare(context.Background(), e.cfg, caller, "own-m", "other-m", e.request, outDir)
 			if err != nil {
 				t.Fatal(err)
@@ -921,7 +947,7 @@ func TestCompareSendsTheOriginalRequestBytesToBoth(t *testing.T) {
 	e := newFakeEnv(t)
 	original, _ := os.ReadFile(e.request)
 	t.Setenv("FAKE_MUTATE", e.request)
-	if _, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.work, "cmp")); err != nil {
+	if _, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp")); err != nil {
 		t.Fatal(err)
 	}
 	if now, _ := os.ReadFile(e.request); string(now) == string(original) {
@@ -942,7 +968,7 @@ func TestCompareSendsTheOriginalRequestBytesToBoth(t *testing.T) {
 func TestCompareRunsTheSecondReviewWhenTheFirstFails(t *testing.T) {
 	e := newFakeEnv(t)
 	t.Setenv("FAKE_FAIL_CLAUDE", "1")
-	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.work, "cmp"))
+	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"))
 	if err == nil || !strings.Contains(err.Error(), "own review (claude)") {
 		t.Fatalf("compare = %v, want the own review's failure", err)
 	}
@@ -965,7 +991,7 @@ func TestCompareRunsTheSecondReviewWhenTheFirstFails(t *testing.T) {
 func TestCompareKeepsAFailedRetirementMarked(t *testing.T) {
 	e := newFakeEnv(t)
 	t.Setenv("FAKE_ARCHIVE", "fail")
-	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.work, "cmp"))
+	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"))
 	if err == nil || !strings.Contains(err.Error(), "archive refused") {
 		t.Fatalf("compare = %v, want the retirement failure", err)
 	}
@@ -980,19 +1006,43 @@ func TestCompareKeepsAFailedRetirementMarked(t *testing.T) {
 
 func TestCompareRefusesBeforeAnyReview(t *testing.T) {
 	e := newFakeEnv(t)
-	outDir := filepath.Join(e.work, "cmp")
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	outDir := filepath.Join(e.root, "parle.cmp")
+	if err := os.Mkdir(outDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(outDir, "other.md"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	caller := mustCaller(t, "claude:s1")
-	if _, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, outDir); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, outDir); err == nil || !strings.Contains(err.Error(), "is not empty") {
 		t.Errorf("compare into a used OUTDIR: %v", err)
 	}
+	if got, _ := os.ReadFile(filepath.Join(outDir, "other.md")); string(got) != "old" {
+		t.Errorf("a refused comparison changed other.md to %q", got)
+	}
+	linked := filepath.Join(e.root, "link")
+	if err := os.Symlink(e.out, linked); err != nil {
+		t.Fatal(err)
+	}
+	open := filepath.Join(e.root, "parle.open")
+	if err := os.Mkdir(open, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{
+		"not named parle.*":            filepath.Join(e.root, "cmp"),
+		"outside every temp root":      filepath.Join(e.work, "..", "..", "parle.outside"),
+		"reached through a symlink":    filepath.Join(linked, "parle.cmp"),
+		"open to group or other users": open,
+	} {
+		if _, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, dir); err == nil {
+			t.Errorf("compare into an OUTDIR %s succeeded", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.out, "parle.cmp")); !os.IsNotExist(err) {
+		t.Errorf("a refused comparison created a folder through a symlink: %v", err)
+	}
 	e.removeCLI(t, "codex")
-	if _, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, filepath.Join(e.work, "new")); err == nil || !strings.Contains(err.Error(), "codex is not on PATH") {
+	if _, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, filepath.Join(e.root, "parle.new")); err == nil || !strings.Contains(err.Error(), "codex is not on PATH") {
 		t.Errorf("compare without codex: %v", err)
 	}
 	if e.calls("claude")+e.calls("codex") != 0 {
@@ -1270,7 +1320,7 @@ func TestBudgetCountsOnlyAsksThatReachAReviewer(t *testing.T) {
 		t.Errorf("second ask with one allowed = %v", err)
 	}
 	t.Setenv("FAKE_FAIL_CODEX", "")
-	if _, err := Compare(context.Background(), e.cfg, other, "", "", e.request, filepath.Join(e.work, "cmp")); err != nil {
+	if _, err := Compare(context.Background(), e.cfg, other, "", "", e.request, filepath.Join(e.root, "parle.cmp")); err != nil {
 		t.Errorf("compare after a spent exchange: %v", err)
 	}
 	if b := readBudget(t, e, other); b.Asks != 1 {
@@ -1386,7 +1436,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; call 1 of 5 took 0s; 0s since the first ask, 30m left\n") {
 		t.Errorf("codex stderr = %q", errOut.String())
 	}
-	if answer := readTrim(e.answer()); strings.Contains(answer, "parle:") {
+	if answer := readTrim(e.lastAnswer()); strings.Contains(answer, "parle:") {
 		t.Errorf("guidance leaked into the answer: %q", answer)
 	}
 	errOut.Reset()
@@ -1603,4 +1653,447 @@ func TestAnswerFileLeftByAKilledAskIsCleanedUp(t *testing.T) {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// budgetUnchanged fails the test when the caller has an exchange record.
+func budgetUnchanged(t *testing.T, e *fakeEnv, c Caller) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(e.cfg.callerDir(c), budgetFile)); !os.IsNotExist(err) {
+		t.Errorf("a refused ask changed the exchange record: %v", err)
+	}
+}
+
+func TestFileFormAskPublishesANewPrivateAnswer(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	answer := e.answer()
+	if err := Ask(e.cfg, caller, "claude", "", e.request, answer); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(answer)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("answer file = %v, %v; want a regular file of mode 0600", info, err)
+	}
+	if got := readTrim(answer); got != "claude answer" {
+		t.Errorf("answer = %q", got)
+	}
+	if _, err := os.Stat(e.cfg.answerFile(caller)); !os.IsNotExist(err) {
+		t.Errorf("parle's own answer file is left: %v", err)
+	}
+}
+
+func TestFileFormAskRefusesAnAnswerOutsideAParleFolder(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	private := filepath.Join(e.root, "private")
+	if err := os.Mkdir(private, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(filepath.Dir(e.root), "parle.outside")
+	if err := os.Mkdir(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"outside every temp root":       filepath.Join(outside, "answer.md"),
+		"in a folder not named parle.*": filepath.Join(private, "answer.md"),
+		"in the temp root itself":       filepath.Join(e.root, "answer.md"),
+		"in the current folder":         filepath.Join(e.work, "answer.md"),
+	} {
+		err := Ask(e.cfg, caller, "claude", "", e.request, path)
+		if err == nil || !strings.Contains(err.Error(), "mktemp -d -t parle.XXXXXXXXXX") {
+			t.Errorf("answer %s: %v, want a refusal with recovery guidance", name, err)
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("answer %s was created", name)
+		}
+	}
+	if e.calls("claude") != 0 {
+		t.Error("a refused ask reached a reviewer")
+	}
+	budgetUnchanged(t, e, caller)
+}
+
+func TestFileFormAskRefusesAnExistingAnswer(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	answer := e.answer()
+	if err := os.WriteFile(answer, []byte("old answer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, caller, "claude", "", e.request, answer); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("ask over an existing answer: %v", err)
+	}
+	if got, _ := os.ReadFile(answer); string(got) != "old answer" {
+		t.Errorf("existing answer changed to %q", got)
+	}
+	if e.calls("claude") != 0 {
+		t.Error("a refused ask reached a reviewer")
+	}
+	budgetUnchanged(t, e, caller)
+}
+
+func TestFileFormAskRefusesSymlinks(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	target := filepath.Join(e.work, "target.md")
+	answerLink := filepath.Join(e.out, "linked.md")
+	if err := os.Symlink(target, answerLink); err != nil {
+		t.Fatal(err)
+	}
+	inRoot := filepath.Join(e.root, "parle.in-root-link")
+	if err := os.Symlink(e.out, inRoot); err != nil {
+		t.Fatal(err)
+	}
+	away := filepath.Join(e.root, "away")
+	if err := os.Symlink(filepath.Dir(e.root), away); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"ANSWER that is a symlink":               answerLink,
+		"folder symlink to a folder in the root": filepath.Join(inRoot, "answer.md"),
+		"folder symlink out of the root":         filepath.Join(away, "parle.x", "answer.md"),
+	} {
+		if err := Ask(e.cfg, caller, "claude", "", e.request, path); err == nil {
+			t.Errorf("ask with %s succeeded", name)
+		}
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Error("parle wrote through a symlinked ANSWER")
+	}
+	if entries, _ := os.ReadDir(e.out); len(entries) != 1 {
+		t.Errorf("parle folder holds %d entries, want only the symlink", len(entries))
+	}
+	if e.calls("claude") != 0 {
+		t.Error("a refused ask reached a reviewer")
+	}
+}
+
+// swapAtSecondOpen runs swap the second time parle is about to open the
+// folder named name: the first open is the pre-ask check, the second is
+// publication.
+func swapAtSecondOpen(e *fakeEnv, name string, swap func()) {
+	opens := 0
+	e.cfg.hook = func(event, path string) {
+		if event == hookOpen && filepath.Base(path) == name {
+			opens++
+			if opens == 2 {
+				swap()
+			}
+		}
+	}
+}
+
+func TestPublicationRefusesAFolderSwappedBeforeItOpens(t *testing.T) {
+	for _, kind := range []string{"symlink to another folder", "another real folder"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newFakeEnv(t)
+			caller := mustCaller(t, "codex:t1")
+			moved := filepath.Join(e.root, "moved")
+			other := filepath.Join(e.root, "parle.other")
+			if err := os.Mkdir(other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			swapAtSecondOpen(e, "parle.out", func() {
+				if err := os.Rename(e.out, moved); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				if kind == "another real folder" {
+					err = os.Mkdir(e.out, 0o700)
+				} else {
+					err = os.Symlink("parle.other", e.out)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+			answer := e.answer()
+			err := Ask(e.cfg, caller, "claude", "", e.request, answer)
+			if err == nil || !strings.Contains(err.Error(), "changed while parle opened it") {
+				t.Fatalf("ask = %v, want a refusal of the swapped folder", err)
+			}
+			for _, dir := range []string{moved, other, e.out} {
+				if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+					t.Errorf("%s holds %v after a refused publication", dir, entries)
+				}
+			}
+		})
+	}
+}
+
+func TestPublicationWritesOnlyIntoTheInspectedFolder(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	saved := filepath.Join(e.root, "parle.saved")
+	swapAtSecondOpen(e, "parle.out", func() {
+		if err := os.Rename(e.out, saved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("parle.saved", e.out); err != nil {
+			t.Fatal(err)
+		}
+	})
+	answer := e.answer()
+	err := Ask(e.cfg, caller, "claude", "", e.request, answer)
+	inSaved := filepath.Join(saved, filepath.Base(answer))
+	if err != nil {
+		if _, serr := os.Lstat(inSaved); !os.IsNotExist(serr) {
+			t.Errorf("a refused publication left %s", inSaved)
+		}
+		return
+	}
+	if got := readTrim(inSaved); got != "claude answer" {
+		t.Errorf("answer in the inspected folder = %q", got)
+	}
+	entries, _ := os.ReadDir(e.root)
+	for _, entry := range entries {
+		if entry.Name() != "parle.saved" && entry.Name() != "parle.out" && entry.IsDir() {
+			if inner, _ := os.ReadDir(filepath.Join(e.root, entry.Name())); slices.ContainsFunc(inner, func(d os.DirEntry) bool { return d.Name() == filepath.Base(answer) }) {
+				t.Errorf("answer also landed in %s", entry.Name())
+			}
+		}
+	}
+}
+
+func TestPublicationFollowsAFolderMovedAfterItOpens(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	moved := filepath.Join(e.root, "parle.moved")
+	e.cfg.hook = func(event, path string) {
+		if event == hookCreate {
+			if err := os.Rename(e.out, moved); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	answer := e.answer()
+	if err := Ask(e.cfg, caller, "claude", "", e.request, answer); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTrim(filepath.Join(moved, filepath.Base(answer))); got != "claude answer" {
+		t.Errorf("answer in the moved folder = %q", got)
+	}
+	if _, err := os.Lstat(answer); !os.IsNotExist(err) {
+		t.Errorf("answer also exists at its old path: %v", err)
+	}
+}
+
+func TestFileFormAskRefusesAFolderThatIsNotPrivate(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	open := filepath.Join(e.root, "parle.open")
+	if err := os.Mkdir(open, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, caller, "claude", "", e.request, filepath.Join(open, "answer.md")); err == nil || !strings.Contains(err.Error(), "lets other users in") {
+		t.Errorf("ask into a group-readable folder: %v", err)
+	}
+
+	foreign := e.cfg
+	foreign.owner = func(fs.FileInfo) (int, bool) { return os.Getuid() + 1, true }
+	if err := Ask(foreign, caller, "claude", "", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "not owned by") {
+		t.Errorf("ask into another user's folder: %v", err)
+	}
+
+	home := filepath.Join(e.root, "home")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, h := range map[string]string{"the home folder": e.root, "a parent of the home folder": home} {
+		cfg := e.cfg
+		cfg.home = h
+		if err := Ask(cfg, caller, "claude", "", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "home folder or a parent of it") {
+			t.Errorf("temp root that is %s: %v", name, err)
+		}
+	}
+	if e.calls("claude") != 0 {
+		t.Error("a refused ask reached a reviewer")
+	}
+	budgetUnchanged(t, e, caller)
+
+	inside := e.cfg
+	inside.home = filepath.Dir(e.root)
+	if err := Ask(inside, caller, "claude", "", e.request, e.answer()); err != nil {
+		t.Errorf("temp root inside the home folder: %v", err)
+	}
+}
+
+func TestFileFormAskAcceptsATempRootByEitherPath(t *testing.T) {
+	e := newFakeEnv(t)
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(e.root, alias); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.tempRoots = []string{alias}
+	caller := mustCaller(t, "codex:t1")
+	for name, dir := range map[string]string{
+		"given path":    filepath.Join(alias, "parle.out"),
+		"resolved path": filepath.Join(realPath(t, e.root), "parle.out"),
+	} {
+		answer := filepath.Join(dir, "answer-"+strings.ReplaceAll(name, " ", "-")+".md")
+		if err := Ask(e.cfg, caller, "claude", "", e.request, answer); err != nil {
+			t.Errorf("answer through the %s: %v", name, err)
+		}
+		if got := readTrim(answer); got != "claude answer" {
+			t.Errorf("answer through the %s = %q", name, got)
+		}
+	}
+}
+
+func TestFailedAskCreatesNoAnswer(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	t.Setenv("FAKE_MODE", "fail")
+	answer := e.answer()
+	if err := Ask(e.cfg, caller, "claude", "", e.request, answer); err == nil {
+		t.Fatal("ask with a failing reviewer succeeded")
+	}
+	if _, err := os.Lstat(answer); !os.IsNotExist(err) {
+		t.Errorf("a failed ask created ANSWER: %v", err)
+	}
+	if _, err := os.Stat(e.cfg.answerFile(caller)); !os.IsNotExist(err) {
+		t.Errorf("a failed ask left parle's own answer file: %v", err)
+	}
+	t.Setenv("FAKE_MODE", "")
+	next := e.answer()
+	if err := Ask(e.cfg, caller, "claude", "", e.request, next); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTrim(next); got != "claude answer" {
+		t.Errorf("next answer = %q", got)
+	}
+}
+
+func TestPublicationFailureKeepsTheAnswerForTheCaller(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	failing := e.cfg
+	failing.write = func(f *os.File, data []byte) error {
+		_, _ = f.Write(data[:1])
+		return errors.New("disk full")
+	}
+	answer := e.answer()
+	err := Ask(failing, caller, "claude", "", e.request, answer)
+	staged := e.cfg.answerFile(caller)
+	if err == nil || !strings.Contains(err.Error(), "disk full") || !strings.Contains(err.Error(), staged) {
+		t.Fatalf("ask with a failing write = %v, want the failure and %s", err, staged)
+	}
+	if _, err := os.Lstat(answer); !os.IsNotExist(err) {
+		t.Errorf("a failed write left ANSWER: %v", err)
+	}
+	if got := readTrim(staged); got != "claude answer" {
+		t.Errorf("kept answer = %q", got)
+	}
+
+	raced := e.answer()
+	t.Setenv("FAKE_MUTATE", raced)
+	err = Ask(e.cfg, caller, "claude", "", e.request, raced)
+	if err == nil || !strings.Contains(err.Error(), "appeared during the ask") || !strings.Contains(err.Error(), staged) {
+		t.Fatalf("ask whose ANSWER appeared = %v", err)
+	}
+	if got, _ := os.ReadFile(raced); string(got) != "changed\n" {
+		t.Errorf("parle changed a file that appeared during the ask: %q", got)
+	}
+	if got := readTrim(staged); got != "claude answer" {
+		t.Errorf("kept answer = %q", got)
+	}
+	t.Setenv("FAKE_MUTATE", "")
+	if err := End(e.cfg, caller); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(staged); !os.IsNotExist(err) {
+		t.Errorf("the next parle call left the kept answer: %v", err)
+	}
+}
+
+func TestReviewersWriteToParlesOwnAnswerFile(t *testing.T) {
+	for _, reviewer := range []string{"claude", "codex"} {
+		t.Run(reviewer, func(t *testing.T) {
+			e := newFakeEnv(t)
+			caller := mustCaller(t, "claude:s1")
+			answer := e.answer()
+			t.Setenv("FAKE_CHECK", answer)
+			if err := Ask(e.cfg, caller, reviewer, "", e.request, answer); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(e.log, reviewer+"-0.saw-answer")); !os.IsNotExist(err) {
+				t.Error("ANSWER existed while the reviewer ran")
+			}
+			if readTrim(answer) != reviewer+" answer" {
+				t.Errorf("answer = %q", readTrim(answer))
+			}
+			if reviewer == "codex" {
+				args, _ := e.call(t, "codex", 0)
+				i := slices.Index(args, "-o")
+				if i < 0 || !strings.HasPrefix(args[i+1], e.cfg.StateRoot+string(filepath.Separator)) {
+					t.Errorf("codex -o %q is not in the state folder", args)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckCallerAcceptsOnlyTheNamedSessions(t *testing.T) {
+	env := func(vars map[string]string) func(string) string {
+		return func(k string) string { return vars[k] }
+	}
+	for _, tc := range []struct {
+		name   string
+		vars   map[string]string
+		accept []string
+		refuse []string
+	}{
+		{"codex only", map[string]string{"CODEX_THREAD_ID": "t1"}, []string{"codex:t1"}, []string{"claude:t1", "codex:t2"}},
+		{"claude only", map[string]string{"CLAUDE_CODE_SESSION_ID": "s1"}, []string{"claude:s1"}, []string{"codex:s1", "claude:s2"}},
+		{"both", map[string]string{"CLAUDE_CODE_SESSION_ID": "s1", "CODEX_THREAD_ID": "t1"}, []string{"claude:s1", "codex:t1"}, []string{"claude:t1", "codex:s1", "codex:x"}},
+		{"neither", map[string]string{}, []string{"claude:any", "codex:any"}, nil},
+	} {
+		for _, c := range tc.accept {
+			if err := CheckCaller(mustCaller(t, c), env(tc.vars)); err != nil {
+				t.Errorf("%s: %s refused: %v", tc.name, c, err)
+			}
+		}
+		for _, c := range tc.refuse {
+			if err := CheckCaller(mustCaller(t, c), env(tc.vars)); err == nil || !strings.Contains(err.Error(), "not this session") {
+				t.Errorf("%s: %s accepted: %v", tc.name, c, err)
+			}
+		}
+	}
+}
+
+func TestOptionShapedModelsAreRefused(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "codex:t1")
+	for _, m := range []string{"-x", "--dangerous", " --x"} {
+		if err := Ask(e.cfg, caller, "claude", m, e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "starts with -") {
+			t.Errorf("ask with model %q: %v", m, err)
+		}
+		for _, models := range [][2]string{{m, ""}, {"", m}} {
+			if _, err := Compare(context.Background(), e.cfg, caller, models[0], models[1], e.request, filepath.Join(e.root, "parle.cmp")); err == nil || !strings.Contains(err.Error(), "starts with -") {
+				t.Errorf("compare with models %q: %v", models, err)
+			}
+		}
+	}
+	if e.calls("claude")+e.calls("codex") != 0 {
+		t.Error("a refused model reached a reviewer")
+	}
+	if _, err := os.Stat(filepath.Join(e.cfg.callerDir(caller), modelFile)); !os.IsNotExist(err) {
+		t.Errorf("a refused model was stored: %v", err)
+	}
+
+	if err := Ask(e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.cfg.callerDir(caller), modelFile), []byte(" --x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Ask(e.cfg, caller, "", "", e.request, e.answer()); err == nil || !strings.Contains(err.Error(), "starts with -") {
+		t.Errorf("ask with a stored option-shaped model: %v", err)
+	}
+	if e.calls("claude") != 1 {
+		t.Errorf("a stored option-shaped model reached the reviewer: %d calls", e.calls("claude"))
+	}
 }

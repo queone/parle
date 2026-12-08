@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.8.0 | AC10: Answers go only to private parle.* folders, so Codex rules can allow parle |
 | 0.7.0 | Answer guidance asks callers to report each call's time and the running total |
 | 0.6.0 | Exchanges allow 5 asks in 30 min with 10-min calls, and report their times |
 | 0.5.2 | AC9 Adopt Govna canon v0.123.0, which makes parle the default consult tool |
