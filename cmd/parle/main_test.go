@@ -513,7 +513,9 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		t.Fatalf("guide = %d, %q", code, errOut)
 	}
 	for _, part := range []string{
-		"parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, and PEM private keys.",
+		"parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, PEM private keys,",
+		"Slack tokens, Google API keys, and Stripe live keys.",
+		"Each -f file may be at most 10 MiB; share an excerpt of a larger file.",
 		"Writing a request", "Send only the open questions and the context they need.",
 		"Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer",
 		"can read system files and the folders holding the codex binary.",
@@ -664,6 +666,7 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	flat := strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
 		"ask [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
+		"as a copy in its scratch folder, at most 10 MiB; repeat for each file",
 		"A Claude or Codex reviewer's effort",
 		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f, " +
 			"reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer, " +

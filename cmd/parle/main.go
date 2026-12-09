@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.15.0"
+const programVersion = "0.16.0"
 
 const programName = "parle"
 
@@ -64,7 +64,7 @@ func helpPage() usage.Page {
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
 			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
 			{Form: "-t, --other-model MODEL", Meaning: "compare: the model of the reviewer of the other agent type"},
-			{Form: "-f, --file PATH", Meaning: "ask, compare: a file the reviewer may read, as a copy in its scratch folder; repeat for each file"},
+			{Form: "-f, --file PATH", Meaning: "ask, compare: a file the reviewer may read, as a copy in its scratch folder, at most 10 MiB; repeat for each file"},
 		},
 		Extra: &usage.Section{
 			Title: "Environment",
@@ -94,7 +94,9 @@ const guideText = `Writing a request
   Send only the open questions and the context they need.
   Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer
   can read system files and the folders holding the codex binary.
-  parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, and PEM private keys.
+  Each -f file may be at most 10 MiB; share an excerpt of a larger file.
+  parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, PEM private keys,
+  Slack tokens, Google API keys, and Stripe live keys.
   List settled decisions and resolved findings as settled.
   Keep unrelated material and your user's personal details out.
   Ask for the answer format you need.

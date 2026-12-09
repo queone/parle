@@ -514,8 +514,33 @@ func (cfg Config) captureFiles(names []string) (_ *capture, err error) {
 	return c, nil
 }
 
+// maxSharedFile is the largest file that -f accepts, 10 MiB. parle reads each
+// named file whole to mask it, so a larger file would be held in memory twice.
+const maxSharedFile = 10 << 20
+
+// readShared reads the named file from r, whose reported size is size. It
+// reads nothing when size is above limit, and never more than limit plus one
+// byte, so a file that outgrows its reported size is refused too.
+func readShared(r io.Reader, name string, size, limit int64) ([]byte, error) {
+	if size > limit {
+		return nil, fmt.Errorf("-f %s is %d bytes, above the %d MiB limit for a shared file; share a smaller excerpt",
+			name, size, limit>>20)
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	// The size refusal comes first, since a read can cross the limit and fail at once.
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("-f %s exceeded the %d MiB limit for a shared file while being read; share a smaller excerpt",
+			name, limit>>20)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read -f %s: %w; check that the file is readable", name, err)
+	}
+	return data, nil
+}
+
 // copyNamed copies the named file f to dst, which it creates exclusively, so
-// two names that reach one file on a case-insensitive volume fail.
+// two names that reach one file on a case-insensitive volume fail. It masks
+// the copy, and refuses a file above maxSharedFile.
 func copyNamed(f *sharedFile, dst string, earlier []sharedFile) error {
 	src, err := os.OpenFile(f.abs, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -529,9 +554,9 @@ func copyNamed(f *sharedFile, dst string, earlier []sharedFile) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("-f %s is not a regular file (%s); name a regular file", f.name, info.Mode().Type())
 	}
-	data, err := io.ReadAll(src)
+	data, err := readShared(src, f.name, info.Size(), maxSharedFile)
 	if err != nil {
-		return fmt.Errorf("read -f %s: %w; check that the file is readable", f.name, err)
+		return err
 	}
 	masked, counts := maskSecrets(data)
 	f.counts = counts

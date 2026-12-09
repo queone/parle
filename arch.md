@@ -60,7 +60,9 @@ model, tokens, and time.
 4. parle copies each file the caller names with `-f` once, into a private folder in the system temp folder, and puts
    a header before the request that lists each original path and its copy and states the read-only rules. Before
    sending the request, parle masks known credential formats in the request and each captured file, including binary
-   files. It reads each file whole. The request header and stderr report counts by source and kind once per invocation.
+   files: AWS, GitHub, Anthropic, OpenAI, Slack, Google API, and Stripe live keys, and PEM private keys.
+   It reads each file whole, and refuses a source file above 10 MiB before any reviewer starts, which limits what
+   parle reads from each file; a masked copy can be larger than its source. The request header and stderr report counts by source and kind once per invocation.
    Fallbacks and both comparison sides reuse the masked payload and capture. Each resumed ask masks its new inputs.
    Exchange records hash the original request. Paths, answers, prior session context, and outside reads bypass masking.
    Before each reviewer call it removes and recreates the caller's scratch folder and copies the named files into it, so

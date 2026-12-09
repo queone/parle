@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.16.0 | AC16 Mask Slack, Google, Stripe keys; cap -f at 10 MiB; retire 3 plan ideas |
 | 0.15.0 | AC15 Mask six secret formats before review; reports lead with total time |
 | 0.14.0 | AC14 end/sweep remove parle folders; Codex uses /bin/sh; read-limit scope noted |
 | 0.13.0 | AC13 Reviewers read only -f named files; show Codex's failure reasons |

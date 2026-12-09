@@ -6,6 +6,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMaskCredentialFormats(t *testing.T) {
@@ -98,4 +99,64 @@ func TestMaskCountsAcrossFormats(t *testing.T) {
 	}, "\n")
 	checkMask(t, input, want, maskCounts{"aws-key": 1, "aws-secret": 1, "github-token": 1,
 		"anthropic-key": 1, "openai-key": 1, "private-key": 1})
+}
+
+func TestMaskSlackGoogleAndStripeKeys(t *testing.T) {
+	letters := strings.Repeat("b", 40)
+	google := func(fill string) string { return "AIza" + strings.Repeat(fill, 17) + "x" }
+	for _, tc := range []struct{ kind, token string }{
+		{"slack-token", "xoxb-" + letters[:24]}, {"slack-token", "xoxp-" + "12345678-12345678"[:17] + "9"},
+		{"slack-token", "xoxa-" + letters[:8]}, {"slack-token", "xoxr-" + letters[:12]},
+		{"slack-token", "xoxs-" + letters[:12]}, {"slack-token", "xapp-" + "1-" + letters[:24]},
+		{"google-api-key", google("a_")}, {"stripe-key", "sk_live_" + letters[:24]},
+		{"stripe-key", "rk_live_" + letters[:24]},
+	} {
+		t.Run(tc.token[:5], func(t *testing.T) {
+			checkMask(t, "("+tc.token+")", "([REDACTED:"+tc.kind+"])", maskCounts{tc.kind: 1})
+		})
+	}
+	checkMask(t, google("a_")+","+google("b-"), "[REDACTED:google-api-key],[REDACTED:google-api-key]",
+		maskCounts{"google-api-key": 2})
+	checkMask(t, "sk_live_"+letters[:30]+"_fixture", "[REDACTED:stripe-key]_fixture", maskCounts{"stripe-key": 1})
+	// A token that swallows an aws-secret name leaves the value masked.
+	value := strings.Repeat("Q", 40)
+	checkMask(t, "sk_live_"+letters[:20]+"SecretAccessKey="+value, "[REDACTED:stripe-key]=[REDACTED:aws-secret]",
+		maskCounts{"stripe-key": 1, "aws-secret": 1})
+	checkMask(t, "sk-ant-"+"aws_secret_access_key="+value, "[REDACTED:anthropic-key]=[REDACTED:aws-secret]",
+		maskCounts{"anthropic-key": 1, "aws-secret": 1})
+	for _, text := range []string{"sk_test_" + letters[:24], "rk_test_" + letters[:24], "xoxb-" + letters[:5],
+		"xapp-experimental-feature-flag", "AIza" + letters[:34], "AIza" + letters[:36], "prefix_sk_live_" + letters[:24]} {
+		checkMask(t, text, text, nil)
+	}
+}
+
+func TestMaskCountsAllNineKinds(t *testing.T) {
+	long := strings.Repeat("Z", 40)
+	slack := "xoxb-" + long[:24]
+	input := strings.Join([]string{
+		"ASIA" + long[:16], "SecretAccessKey=" + long, "gho_" + long, "sk-ant-" + long, "sk-admin-" + long,
+		slack, "AIza" + long[:35], "sk_live_" + long[:24],
+		"-----BEGIN PRIVATE KEY-----", slack, "-----END PRIVATE KEY-----",
+	}, "\n")
+	want := strings.Join([]string{
+		"[REDACTED:aws-key]", "SecretAccessKey=[REDACTED:aws-secret]", "[REDACTED:github-token]",
+		"[REDACTED:anthropic-key]", "[REDACTED:openai-key]", "[REDACTED:slack-token]", "[REDACTED:google-api-key]",
+		"[REDACTED:stripe-key]", "-----BEGIN PRIVATE KEY-----", "[REDACTED:private-key]", "-----END PRIVATE KEY-----",
+	}, "\n")
+	checkMask(t, input, want, maskCounts{"aws-key": 1, "aws-secret": 1, "github-token": 1, "anthropic-key": 1,
+		"openai-key": 1, "slack-token": 1, "google-api-key": 1, "stripe-key": 1, "private-key": 1})
+}
+
+func TestMaskScanTimeGrowsWithInputSize(t *testing.T) {
+	for _, prefix := range []string{"sk-proj-", "xoxb-"} {
+		input := []byte("a" + strings.Repeat(prefix, (1<<20)/len(prefix)))
+		started := time.Now()
+		got, counts := maskSecrets(input)
+		if took := time.Since(started); took > 5*time.Second {
+			t.Errorf("masking 1 MiB of repeated %s took %s", prefix, took)
+		}
+		if !bytes.Equal(got, input) || len(counts) != 0 {
+			t.Errorf("masking repeated %s changed the input or counted %v", prefix, counts)
+		}
+	}
 }

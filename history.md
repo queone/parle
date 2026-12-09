@@ -2,6 +2,39 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.16.0
+
+Added:
+- parle masks three more kinds: `slack-token`, `google-api-key`, and `stripe-key`.
+- `slack-token` covers `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, and `xoxs-` with 8 or more characters, and `xapp-` tokens.
+- `google-api-key` covers `AIza` followed by exactly 35 characters.
+- `stripe-key` covers `sk_live_` and `rk_live_` keys; `sk_test_` and `rk_test_` keys stay unmasked.
+- `ask` and `compare` refuse a `-f` file above 10 MiB before any reviewer starts, and count no ask.
+- parle reads at most 10 MiB plus one byte of a `-f` file, so a file that outgrows its size is refused too.
+
+Changed:
+- The token scan checks the leading boundary before it scans a token's body, so its time grows with the input size.
+- v0.15.0 took 24 seconds on a 128 KB word of repeated `sk-proj-` prefixes, and four times longer at double the size.
+- parle finds `aws-secret` values before tokens, so a token that swallows the secret's name leaves the value masked.
+- `sk-ant-aws_secret_access_key=<value>` now masks the value; v0.15.0 left it visible.
+
+Removed:
+- `plan.md` no longer lists a remote adapter, an OS sandbox for reviewer CLIs, or NFS-safe state locks.
+
+Decisions:
+- The three kinds, their prefixes, and unmasked Stripe test keys (Director, 2026-12-09).
+- A fixed 10 MiB limit for each `-f` file, with no setting to change it (Director, 2026-12-09).
+- An `aws-secret` value is masked even when a token match swallows its name (Director, 2026-12-09).
+- A variable-length token has no end boundary, so a key followed by `_fixture` masks only the key part.
+- A file-form `ask` still records its answer folder before it copies files, so `parle end` removes that folder.
+- The remote adapter, the OS sandbox, and NFS-safe locks are retired, not deferred (Director, 2026-12-09).
+
+Risks:
+- The `private-key` scan can be slow on crafted text with many rejected BEGIN markers.
+- The masker's timing test has a 5-second bound, so a heavily loaded machine could fail it without a defect.
+- A masked copy can be larger than its 10 MiB source, since a placeholder can be longer than its token.
+- A secret format outside the nine kinds still reaches the reviewer.
+
 ## v0.15.0
 
 Added:

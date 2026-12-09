@@ -8,17 +8,42 @@ import (
 
 const pemBreak = `(?:\r\n|\n|\\r\\n|\\n)`
 
+// tokenKinds maps each token pattern's group name to its kind. A token must
+// start the text or follow a byte that is not an identifier byte.
+var tokenKinds = []struct{ group, kind, pattern string }{
+	{"aws", "aws-key", `(?:AKIA|ASIA)[A-Z0-9]{16}`},
+	{"github", "github-token", `ghs_[0-9]+_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,}`},
+	{"anthropic", "anthropic-key", `sk-ant-[A-Za-z0-9_-]{20,}`},
+	{"openai", "openai-key", `sk-(?:proj-|svcacct-|admin-|service-)[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{40,}`},
+	{"slack", "slack-token", `xox[baprs]-[A-Za-z0-9-]{8,}|xapp-[0-9]-[A-Za-z0-9-]{20,}`},
+	{"google", "google-api-key", `AIza[A-Za-z0-9_-]{35}`},
+	{"stripe", "stripe-key", `[sr]k_live_[A-Za-z0-9]{20,}`},
+}
+
 var (
-	pemBegin    = regexp.MustCompile(`-----BEGIN ((?:[A-Za-z0-9-]+ )*PRIVATE KEY)-----` + pemBreak)
-	lineBreak   = regexp.MustCompile(pemBreak)
-	credentials = regexp.MustCompile(strings.Join([]string{
-		`(?P<aws>AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16})`,
-		`(?i:aws_secret_access_key|SecretAccessKey)["']?[ \t]*[=:][ \t]*(?P<quote>["']?)(?P<secret>[A-Za-z0-9/+]{40})`,
-		`(?P<github>ghs_[0-9]+_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})`,
-		`(?P<anthropic>sk-ant-[A-Za-z0-9_-]{20,})`,
-		`(?P<openai>sk-(?:proj-|svcacct-|admin-|service-)[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{40,})`,
-	}, "|"))
+	pemBegin  = regexp.MustCompile(`-----BEGIN ((?:[A-Za-z0-9-]+ )*PRIVATE KEY)-----` + pemBreak)
+	lineBreak = regexp.MustCompile(pemBreak)
+	// awsSecret matches an aws-secret name, separator, and value. The name
+	// is specific enough to match inside a longer identifier, such as
+	// TF_VAR_aws_secret_access_key, so it needs no leading boundary.
+	awsSecret = regexp.MustCompile(`(?P<name>(?i:aws_secret_access_key|SecretAccessKey))["']?[ \t]*[=:][ \t]*` +
+		`(?P<quote>["']?)(?P<secret>[A-Za-z0-9/+]{40})`)
+	// tokens finds a token together with the one byte before it, so the
+	// leading boundary is checked before a token's body is scanned and a
+	// rejected candidate is never rescanned. tokensAtStart finds a token at
+	// the very start of the text, which has no byte before it. Both hold the
+	// same groups in the same order.
+	tokens, tokensAtStart = compileTokens()
 )
+
+func compileTokens() (anywhere, atStart *regexp.Regexp) {
+	var groups []string
+	for _, k := range tokenKinds {
+		groups = append(groups, "(?P<"+k.group+">"+k.pattern+")")
+	}
+	all := strings.Join(groups, "|")
+	return regexp.MustCompile(`[^A-Za-z0-9_-](?:` + all + `)`), regexp.MustCompile(`\A(?:` + all + `)`)
+}
 
 func identifierByte(b byte) bool {
 	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b == '_' || b == '-'
@@ -83,47 +108,68 @@ func maskKeyBody(out *bytes.Buffer, counts maskCounts, body []byte) {
 	}
 }
 
+// maskCredentials masks the aws-secret values and the token kinds in
+// data[start:] and writes the result to out. The end of data counts as the
+// end of the text. It finds the values first and masks tokens only in the text
+// between them, so a token that swallows a secret's name leaves the value
+// masked.
 func maskCredentials(out *bytes.Buffer, counts maskCounts, data []byte, start int) {
+	name, quote, secret := 2*awsSecret.SubexpIndex("name"), 2*awsSecret.SubexpIndex("quote"), 2*awsSecret.SubexpIndex("secret")
 	for search := start; search < len(data); {
-		m := credentials.FindSubmatchIndex(data[search:])
+		m := awsSecret.FindSubmatchIndex(data[search:])
 		if m == nil {
 			break
 		}
-		begin, end := search+m[0], search+m[1]
-		// FindSubmatchIndex stores start/end offsets for each named group.
-		group := func(name string) int { return 2 * credentials.SubexpIndex(name) }
-		offset := search
+		begin, value, end := search+m[name], search+m[secret], search+m[1]
 		search = begin + 1
-		// The aws-secret name is specific enough to match inside a longer
-		// identifier, such as TF_VAR_aws_secret_access_key. A rejected match
-		// resumes one byte on, so an aws-secret name later in the same
-		// identifier is still found; other kinds there fail this check again.
-		if m[group("secret")] < 0 && begin > 0 && identifierByte(data[begin-1]) {
+		if m[quote] < m[quote+1] {
+			// A quoted value must end at its closing quote.
+			if end == len(data) || data[end] != data[value-1] {
+				continue
+			}
+		} else if end < len(data) && (identifierByte(data[end]) || strings.IndexByte("/+=", data[end]) >= 0) {
 			continue
 		}
-		kind := ""
-		switch {
-		case m[group("aws")] >= 0:
-			if end < len(data) && identifierByte(data[end]) {
-				continue
+		// No token holds a separator or quote, so none runs on into the value.
+		maskTokens(out, counts, data[:value], start)
+		out.WriteString("[REDACTED:aws-secret]")
+		counts["aws-secret"]++
+		start, search = end, end
+	}
+	maskTokens(out, counts, data, start)
+}
+
+// maskTokens masks the token kinds in data[start:] and writes the result to
+// out. The end of data counts as the end of the text.
+func maskTokens(out *bytes.Buffer, counts maskCounts, data []byte, start int) {
+	for search := start; search < len(data); {
+		// A token starts at search or later. Away from the start of the text,
+		// the match begins one byte earlier, at the token's leading byte.
+		var m []int
+		offset := 0
+		if search == 0 {
+			m = tokensAtStart.FindSubmatchIndex(data)
+		}
+		if m == nil {
+			offset = max(search-1, 0)
+			m = tokens.FindSubmatchIndex(data[offset:])
+		}
+		if m == nil {
+			break
+		}
+		var kind string
+		var begin int
+		for i, k := range tokenKinds {
+			if g := 2 * (i + 1); m[g] >= 0 {
+				kind, begin = k.kind, offset+m[g]
+				break
 			}
-			kind = "aws-key"
-		case m[group("secret")] >= 0:
-			quote := group("quote")
-			if m[quote] < m[quote+1] {
-				if end == len(data) || data[end] != data[offset+m[quote]] {
-					continue
-				}
-			} else if end < len(data) && (identifierByte(data[end]) || strings.IndexByte("/+=", data[end]) >= 0) {
-				continue
-			}
-			kind, begin = "aws-secret", offset+m[group("secret")]
-		case m[group("github")] >= 0:
-			kind = "github-token"
-		case m[group("anthropic")] >= 0:
-			kind = "anthropic-key"
-		default:
-			kind = "openai-key"
+		}
+		end := offset + m[1]
+		// The fixed-length kinds must not run on into a longer identifier.
+		if (kind == "aws-key" || kind == "google-api-key") && end < len(data) && identifierByte(data[end]) {
+			search = begin + 1
+			continue
 		}
 		out.Write(data[start:begin])
 		out.WriteString("[REDACTED:" + kind + "]")

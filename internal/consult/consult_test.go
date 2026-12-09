@@ -2,6 +2,7 @@ package consult
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -4232,4 +4233,95 @@ func TestCleanRequestOmitsMaskingReport(t *testing.T) {
 	if strings.Contains(string(body)+stderr.String(), "Masked values:") {
 		t.Fatal("clean request reported masking")
 	}
+}
+
+// sparseFile makes a file of the given size without writing its data.
+func sparseFile(t *testing.T, path string, size int64) {
+	t.Helper()
+	f, err := os.Create(path)
+	requireOK(t, err)
+	requireOK(t, f.Truncate(size))
+	requireOK(t, f.Close())
+}
+
+// zeroSource is an endless source of zero bytes that counts what was read.
+// With failAt set, the read that reaches that many bytes also returns an error.
+type zeroSource struct{ read, failAt int64 }
+
+func (z *zeroSource) Read(p []byte) (int, error) {
+	if z.failAt > 0 && z.read+int64(len(p)) >= z.failAt {
+		p = p[:z.failAt-z.read]
+		clear(p)
+		z.read = z.failAt
+		return len(p), errors.New("disk fault")
+	}
+	clear(p)
+	z.read += int64(len(p))
+	return len(p), nil
+}
+
+func TestSharedFileReadStopsAtTheLimit(t *testing.T) {
+	const limit = 4 << 20
+	src := &zeroSource{}
+	if _, err := readShared(src, "big", limit+1, limit); err == nil || src.read != 0 ||
+		!strings.Contains(err.Error(), fmt.Sprintf("-f big is %d bytes, above the 4 MiB limit", limit+1)) {
+		t.Errorf("a file reported above the limit: read %d bytes, err %v", src.read, err)
+	}
+	src = &zeroSource{}
+	if _, err := readShared(src, "grew", limit, limit); err == nil || src.read != limit+1 ||
+		!strings.Contains(err.Error(), "-f grew exceeded the 4 MiB limit for a shared file while being read") {
+		t.Errorf("a file that outgrew its size: read %d bytes, err %v", src.read, err)
+	}
+	// A read that crosses the limit and fails at once still reports the size.
+	failing := &zeroSource{failAt: limit + 1}
+	if _, err := readShared(failing, "both", limit, limit); err == nil || !strings.Contains(err.Error(), "while being read") {
+		t.Errorf("a read that crossed the limit and then failed: %v", err)
+	}
+	data, err := readShared(io.LimitReader(&zeroSource{}, limit), "edge", limit, limit)
+	if err != nil || len(data) != limit {
+		t.Errorf("a file at the limit: read %d bytes, err %v", len(data), err)
+	}
+}
+
+func TestCaptureAcceptsAFileAtTheSizeLimit(t *testing.T) {
+	e := newFakeEnv(t)
+	sparseFile(t, filepath.Join(e.work, "edge.bin"), maxSharedFile)
+	c, err := e.cfg.captureFiles([]string{"edge.bin"})
+	requireOK(t, err)
+	defer c.remove()
+	got, err := os.ReadFile(filepath.Join(c.dir, c.files[0].staged))
+	requireOK(t, err)
+	if !bytes.Equal(got, make([]byte, maxSharedFile)) {
+		t.Fatalf("captured %d bytes that differ from the %d zero bytes of the source", len(got), maxSharedFile)
+	}
+}
+
+func TestOversizedSharedFileStopsAskAndCompare(t *testing.T) {
+	e := newFakeEnv(t)
+	ctx := context.Background()
+	c := mustCaller(t, "claude:big")
+	writeFiles(t, e.work, map[string]string{"small.txt": "ok"})
+	sparseFile(t, filepath.Join(e.work, "big.bin"), maxSharedFile+1)
+	requireOK(t, Ask(ctx, e.cfg, c, "", "", e.request, e.answer(), "small.txt"))
+	before := readBudget(t, e, c)
+	codex, claude := e.calls("codex"), e.calls("claude")
+	check := func(command string, err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "-f big.bin is 10485761 bytes, above the 10 MiB limit for a shared file") {
+			t.Fatalf("%s with an oversized file: %v", command, err)
+		}
+		if e.calls("codex") != codex || e.calls("claude") != claude {
+			t.Fatalf("%s started a reviewer", command)
+		}
+		if left := e.captures(t); len(left) != 0 {
+			t.Fatalf("%s left capture folders %v", command, left)
+		}
+	}
+	check("ask", Ask(ctx, e.cfg, c, "", "", e.request, e.answer(), "small.txt", "big.bin"))
+	if after := readBudget(t, e, c); after.Asks != before.Asks || !after.First.Equal(before.First) {
+		t.Fatalf("the refused ask changed the exchange from %+v to %+v", before, after)
+	}
+	_, err := Compare(ctx, e.cfg, mustCaller(t, "claude:big-compare"), "", "", e.request,
+		filepath.Join(e.root, "parle.cmp"), "small.txt", "big.bin")
+	check("compare", err)
 }

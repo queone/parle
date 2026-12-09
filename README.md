@@ -29,8 +29,9 @@ parle ask [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
 parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
 ```
 
-- For each `ask` or `compare`, parle masks recognized AWS keys and named AWS secret access keys, GitHub tokens,
-  Anthropic and OpenAI keys, and PEM private-key bodies in the new request and every `-f` copy.
+- For each `ask` or `compare`, parle masks recognized AWS keys and named AWS secret access keys, GitHub and Slack
+  tokens, Anthropic, OpenAI, and Google API keys, Stripe live keys, and PEM private-key bodies in the new request
+  and every `-f` copy.
   The reviewer header and stderr list counts by source and kind when masking occurs.
   Source files stay unchanged. Masking can make a binary copy unreadable.
   Other formats and generic passwords can pass through. File paths, answers, earlier session context, and files
@@ -41,6 +42,7 @@ parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
   the current directory. The reviewer can read no other file, so name every file it needs, inside or outside the
   current directory.
   A missing path, a broken link, a directory, or another non-regular file fails the ask before any reviewer call.
+  So does a file above 10 MiB, since parle reads each file whole to mask it; share an excerpt of a larger file.
 - ANSWER must be a new file in a parle folder: a folder named `parle.*` below `$TMPDIR` or `/tmp`, owned by the
   user who runs parle, with no group or other permissions, such as one that `mktemp -d /tmp/parle.XXXXXXXXXX` makes.
   - parle refuses any symlink on the path below the temp folder, refuses a temp folder that is the home folder or
