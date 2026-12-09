@@ -11,11 +11,6 @@ rules for these items.
   stays read-only and keeps repository content private, since parle cannot use a local CLI's sandbox for an agent that
   runs elsewhere.
 
-- IE5: Redact secrets from all text that parle sends to a reviewer, as Daption-ciray/claude-codex-consult does, since a
-  review request carries repository content to a second AI provider; decide first which secret patterns to mask and how
-  a reviewer learns a value was masked; depends on IE8, since parle sends only the request text and the reviewer reads
-  the named files from disk, so redaction must apply to the copies that IE8 stages for the reviewer.
-
 - IE11: Run each reviewer CLI inside an OS sandbox that parle writes, so the read limit holds even when the CLI binary
   is compromised or buggy, since the IE8 limits are enforced by the CLI itself: Claude in its own process, Codex in a
   sandbox it builds for its commands; deferred by the Director on 2026-12-08 because it guards against a compromised
@@ -28,3 +23,8 @@ rules for these items.
 
 ### Open
 
+- IE17: Mask more secret formats, such as Slack, Google API, and Stripe tokens, since a format outside the six kinds
+  still reaches the reviewer with no masking line; each format costs one pattern and one test.
+
+- IE18: Refuse a `-f` file above a size limit with a clear error, since parle reads each named file whole to mask it,
+  so a multi-gigabyte file is held in memory twice before any reviewer starts; decide the limit first.

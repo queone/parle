@@ -29,6 +29,12 @@ parle ask [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
 parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
 ```
 
+- For each `ask` or `compare`, parle masks recognized AWS keys and named AWS secret access keys, GitHub tokens,
+  Anthropic and OpenAI keys, and PEM private-key bodies in the new request and every `-f` copy.
+  The reviewer header and stderr list counts by source and kind when masking occurs.
+  Source files stay unchanged. Masking can make a binary copy unreadable.
+  Other formats and generic passwords can pass through. File paths, answers, earlier session context, and files
+  read outside the staged copies fall outside masking.
 - `parle guide` prints how to write a request, how to run parle, and how to handle the answer; run it before the
   first ask.
 - `-f, --file PATH` names a file the reviewer may read; repeat it for each file. A relative PATH resolves against
@@ -92,8 +98,8 @@ To compare an author's own review with an independent one:
 parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR
 ```
 
-- parle reads the request once and sends the same bytes to a fresh reviewer of the caller's own agent type, then to
-  a fresh reviewer of the other type, and writes `OUTDIR/own.md` and `OUTDIR/other.md`.
+- parle reads and masks the request once and sends the same payload to a fresh reviewer of the caller's own agent
+  type, then to a fresh reviewer of the other type, and writes `OUTDIR/own.md` and `OUTDIR/other.md`.
 - OUTDIR is an empty parle folder, or a new `parle.*` folder that parle creates with mode `0700` in a folder at or
   below `$TMPDIR` or `/tmp`; parle checks it before either review.
 - parle writes each side's file only when that side succeeds; a side whose file cannot be written keeps its answer

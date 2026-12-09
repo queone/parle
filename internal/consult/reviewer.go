@@ -564,7 +564,7 @@ type exchange struct {
 	Choice string `json:"choice"`
 	// Fallback is true for an ask that fell back to the caller's own type.
 	Fallback bool `json:"fallback,omitempty"`
-	// RequestSHA256 identifies the exact request bytes the reviewer received.
+	// RequestSHA256 identifies the caller's original request bytes before masking and the header.
 	RequestSHA256 string `json:"request_sha256"`
 	// RequestedModel is the model the caller named, empty when none; Model
 	// stays the model the CLI reports.

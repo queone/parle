@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.14.0"
+const programVersion = "0.15.0"
 
 const programName = "parle"
 
@@ -94,6 +94,7 @@ const guideText = `Writing a request
   Send only the open questions and the context they need.
   Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer
   can read system files and the folders holding the codex binary.
+  parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, and PEM private keys.
   List settled decisions and resolved findings as settled.
   Keep unrelated material and your user's personal details out.
   Ask for the answer format you need.
@@ -120,7 +121,7 @@ Handling the answer
   Address every point: apply it, explain the disagreement, or bring it to your user as a decision.
   Ask again only to send revisions or clarify a finding.
   Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.
-  Give each call's time and the last answer's time since the first ask in that report.
+  Put the final answer's time since the first ask in that report's first sentence, such as: Codex found 3 problems in 2m13s.
   Then run parle end; it removes the parle.* folders the exchange registered, including for failed asks.
   Read every answer first, or pass -k to keep the folders.
   Exit status 3 means the exchange limit was reached: the exchange is over, and this is not a failure.

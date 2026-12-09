@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -1850,7 +1852,7 @@ func TestUserFacingTextNamesNoFramework(t *testing.T) {
 	_, lockErr := e.cfg.lock(caller)
 	release()
 	texts := []string{
-		string(withHeader(caller, nil, nil)), reminder, (&LimitError{Reason: "5 of 5 asks used"}).Error(),
+		string(Config{}.withHeader(caller, nil, nil)), reminder, (&LimitError{Reason: "5 of 5 asks used"}).Error(),
 		envErr.Error(), badErr.Error(), lockErr.Error(),
 	}
 	for _, text := range texts {
@@ -4141,5 +4143,93 @@ func TestReRegistrationStoresTheNewestPath(t *testing.T) {
 	requireOK(t, err)
 	if len(claims) != 1 || claims[0].Path != e.out {
 		t.Fatalf("claims = %v, want only %s", claims, e.out)
+	}
+}
+
+func TestBinaryCaptureMasksOnlyTheMatchedBytes(t *testing.T) {
+	e := newFakeEnv(t)
+	key := "AKIA" + strings.Repeat("X", 16)
+	original := "\x00" + key + "\xff"
+	writeFiles(t, e.work, map[string]string{"data.bin": original})
+	c, err := e.cfg.captureFiles([]string{"data.bin"})
+	requireOK(t, err)
+	defer c.remove()
+	got, err := os.ReadFile(filepath.Join(c.dir, c.files[0].staged))
+	requireOK(t, err)
+	source, err := os.ReadFile(filepath.Join(e.work, "data.bin"))
+	requireOK(t, err)
+	if string(got) != "\x00[REDACTED:aws-key]\xff" || string(source) != original {
+		t.Fatalf("captured %q, source %q", got, source)
+	}
+}
+
+func TestEveryReviewerReceivesMaskedInputs(t *testing.T) {
+	for _, mode := range []string{"ask", "stream", "compare", "fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newFakeEnv(t)
+			var stderr strings.Builder
+			e.cfg.Stderr = &stderr
+			c := mustCaller(t, "claude:masked")
+			turns := 1
+			if mode == "ask" || mode == "stream" {
+				turns = 2
+			}
+			for turn := range turns {
+				stderr.Reset()
+				key := "AKIA" + strings.Repeat("Q", 15) + strconv.Itoa(turn)
+				token := "ghp_" + strings.Repeat("A", 36) + strconv.Itoa(turn)
+				file := fmt.Sprintf("input%d", turn)
+				request := fmt.Sprintf("turn %d %s", turn, token)
+				writeFiles(t, e.work, map[string]string{file: key, "request.md": request})
+				agents := []string{"codex"}
+				ctx := context.Background()
+				switch mode {
+				case "stream":
+					requireOK(t, AskStream(ctx, e.cfg, c, "", "", []byte(request), io.Discard, file))
+				case "compare":
+					_, err := Compare(ctx, e.cfg, c, "", "", e.request, filepath.Join(e.root, "parle.cmp"), file)
+					requireOK(t, err)
+					agents = append(agents, "claude")
+				default:
+					if mode == "fallback" {
+						t.Setenv("FAKE_FAIL_CODEX", "1")
+						agents = append(agents, "claude")
+					}
+					requireOK(t, Ask(ctx, e.cfg, c, "", "", e.request, e.answer(), file))
+				}
+				report := fmt.Sprintf("Masked values: request (1 github-token); %q (1 aws-key). Placeholders mark values parle removed on purpose.", file)
+				if strings.Count(stderr.String(), "Masked values:") != 1 || !slices.Contains(strings.Split(stderr.String(), "\n"), "parle: "+report) {
+					t.Fatalf("unexpected masking report in %q", stderr.String())
+				}
+				for _, agent := range agents {
+					body, err := os.ReadFile(filepath.Join(e.log, fmt.Sprintf("%s-%d.stdin", agent, turn)))
+					requireOK(t, err)
+					if !strings.Contains(string(body), report+"\n") || strings.Contains(string(body), token) ||
+						!strings.HasSuffix(string(body), fmt.Sprintf("turn %d [REDACTED:github-token]", turn)) {
+						t.Fatalf("%s received %q", agent, body)
+					}
+					if got := e.sawContent(t, agent, turn, "files/"+file); got != "[REDACTED:aws-key]" {
+						t.Fatalf("%s saw %q", agent, got)
+					}
+				}
+				records := readExchanges(t, e.cfg.StateRoot)
+				if records[len(records)-1].RequestSHA256 != sha256Hex([]byte(request)) {
+					t.Fatal("exchange record lost the original request hash")
+				}
+			}
+		})
+	}
+}
+
+func TestCleanRequestOmitsMaskingReport(t *testing.T) {
+	e := newFakeEnv(t)
+	var stderr strings.Builder
+	e.cfg.Stderr = &stderr
+	c := mustCaller(t, "claude:clean")
+	requireOK(t, Ask(context.Background(), e.cfg, c, "", "", e.request, e.answer()))
+	body, err := os.ReadFile(filepath.Join(e.log, "codex-0.stdin"))
+	requireOK(t, err)
+	if strings.Contains(string(body)+stderr.String(), "Masked values:") {
+		t.Fatal("clean request reported masking")
 	}
 }

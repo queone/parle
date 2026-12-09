@@ -59,7 +59,11 @@ model, tokens, and time.
    back to a fresh session of the caller's own type when the other CLI is missing or fails its first ask.
 4. parle copies each file the caller names with `-f` once, into a private folder in the system temp folder, and puts
    a header before the request that lists each original path and its copy and states the read-only rules. Before
-   each reviewer call it removes and recreates the caller's scratch folder and copies the named files into it, so
+   sending the request, parle masks known credential formats in the request and each captured file, including binary
+   files. It reads each file whole. The request header and stderr report counts by source and kind once per invocation.
+   Fallbacks and both comparison sides reuse the masked payload and capture. Each resumed ask masks its new inputs.
+   Exchange records hash the original request. Paths, answers, prior session context, and outside reads bypass masking.
+   Before each reviewer call it removes and recreates the caller's scratch folder and copies the named files into it, so
    the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions.
    It runs the reviewer CLI binary that the session pinned by path and version, and starts or resumes the reviewer
    in the scratch folder under the CLI's own read limit: `--restricted` for Claude, and a Codex filesystem
@@ -71,8 +75,8 @@ model, tokens, and time.
    mode on the opened folder, and creates ANSWER exclusively through it, keeping the `.answer` file when that fails.
    parle appends the exchange record, and prints on stderr the reviewer's name, the call's time, the time since the
    first ask, the budget left, and how to handle the answer.
-6. The working agent addresses each point and reports the exchange to its user, with each call's time and the
-   last answer's time since the first ask.
+6. The working agent addresses each point and reports the exchange to its user, with the final
+   answer's time since the first ask in the report's first sentence.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
    exchange's total time and asks used.
 

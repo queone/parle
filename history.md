@@ -2,6 +2,44 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.15.0
+
+Added:
+- `ask` and `compare` mask six secret formats with `[REDACTED:<kind>]` in each new request and each `-f` copy.
+- The kinds are `aws-key`, `aws-secret`, `github-token`, `anthropic-key`, `openai-key`, and `private-key`.
+- The request header and one stderr line list the masked counts for the request and for each file.
+- A masked private-key block keeps its markers and line breaks, so line numbers and JSON strings hold.
+- A private-key BEGIN marker with no END marker of the same label masks to the end of the text.
+- `internal/consult/redact.go` holds the patterns and the masker, which never changes its input.
+
+Changed:
+- parle builds the masked request once per call and reuses it for each attempt, fallback, and `compare` side.
+- parle reads each `-f` file whole to mask it, where it copied the file as a stream before.
+- The answer guidance asks for the final answer's time in the report's first sentence, not for each call's time.
+- stderr still gives each call's time after each answer.
+
+Deferred:
+- More secret formats, such as Slack, Google API, and Stripe tokens.
+- A size limit for `-f` files, since the limit is not yet decided.
+
+Decisions:
+- The six kinds, the placeholder, and no flag to turn masking off (Director, 2026-12-09).
+- The `aws-secret` name matches inside a longer identifier, such as `TF_VAR_aws_secret_access_key`
+  (Director, 2026-12-09).
+- Any quote before a BEGIN marker counts, so a doubtful case masks too much instead of leaking (Director, 2026-12-09).
+- Every other prefix must follow a character that is not a letter, digit, `_`, or `-`, to spare ordinary words.
+- `openai-key` matches only known `sk-` shapes, since a bare `sk-` rule masked ordinary slugs.
+- The exchange record keeps the hash of the caller's original request bytes.
+- Masking applies to binary files too, since a leaked key costs more than a broken copy.
+- Callers report one total time, since each call's time added noise to reports (Director, 2026-12-09).
+
+Risks:
+- A secret format outside the six kinds still reaches the reviewer.
+- File paths, reviewer answers, and files a Codex reviewer reads outside its scratch folder are not masked.
+- A reviewer session that an exchange opened before the upgrade keeps the unmasked text it already saw.
+- A token glued directly to an END marker is not masked, because `-` counts as an identifier character.
+- A very large `-f` file is held in memory twice before any reviewer starts.
+
 ## v0.14.0
 
 Added:
