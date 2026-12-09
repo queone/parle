@@ -28,6 +28,14 @@ To scope the run to selected commands:
 
 Use space-separated target names. Supported CODE stacks may retain package-wide shared-code validation while limiting target-specific checks, tests, artifacts, and installation to the selected targets.
 
+To check a provisional release message before another AC enters Implement:
+
+```bash
+./build.sh fit "release message"
+```
+
+It applies every release-message check and writes nothing.
+
 Run `./build.sh` without targets for repository-wide validation. Run `./build.sh --markdown` (`-m`) for a change pass that edits only Markdown files: it runs only the Markdown checks, refuses when any file other than a Markdown file changed since the last commit, and never counts as Package evidence. Follow the applicable stack guidance above for release-prep evidence, pre-change validation, and build-state reuse. Release-prep validation uses the package-wide form.
 
 ## Independent Utility Versions
@@ -51,7 +59,7 @@ Run `./build.sh` without targets for repository-wide validation. Run `./build.sh
 Note: the operator flow has two steps. Prep stops on a bare AC, AT, or IE identifier that `AGENTS.md` `### AC Mechanics` does not allow.
 
 1. **Run prep.**
-   - Classify the AC scope under semver.
+   - Classify the AC scope rigorously under semver.
    - Draft a release message that names the delivered user-visible result and every established release-batch AC reference in no more than 80 bytes.
    - Name each direct-handled companion change inside that user-visible result without an AC reference.
    - Keep the release message on one line and inside one Markdown table cell.
@@ -69,10 +77,6 @@ Note: the operator flow has two steps. Prep stops on a bare AC, AT, or IE identi
    - Confirm the displayed candidate files and exact release sequence.
    - Approve the interactive prompt to commit, compile, validate, install, tag, and push.
    - Append `--yes` or `-y` to skip that prompt only for an agent-run release under `AGENTS.md` `### Agent Release`.
-
-- End the structured Package completion report with `Run below to release:`.
-- Place the exact release command immediately after that line.
-- Add nothing after the release command.
 
 ## CHANGELOG Conventions
 

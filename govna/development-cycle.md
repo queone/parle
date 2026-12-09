@@ -25,6 +25,11 @@ The lifecycle makes recurring programming checkpoints and their settled context 
 - Treat the snapshot as incomplete when a relevant ignored or external input cannot be identified.
 - Capture the snapshot after final validation and the last repository mutation.
 - Check the Implement evidence snapshot with non-mutating state, version, content-identity, and diff checks.
+- Treat evidence as current only when the snapshot is present, complete, and identity-matching.
+- Treat every non-current snapshot as stale evidence.
+- Treat an unrecorded input as stale when a reused validation or acceptance check can read it.
+- Treat uncertainty about an input's relevance as stale evidence.
+- Distinguish evidence currentness from acceptance-test outcome.
 
 ### Closure Audit
 

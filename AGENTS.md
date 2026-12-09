@@ -103,11 +103,7 @@ Note: an agent cannot see the terminal width, so a terminal narrower than 120 co
 - Read `govna/roles.md` before the first substantive govna-governed action of a session.
 - State `Govna <canon_version> loaded.` from `govna/metadata.txt` before the first substantive govna-governed action of a session, and only after internalizing AGENTS.md.
 - Run `govna version` once per session, right after the `Govna <canon_version> loaded.` line.
-- Compare the canon version it prints with `canon_version` in `govna/metadata.txt`.
-- Run `govna audit --check` once when the installed canon version is newer.
-- Recommend `govna audit` to the Director only when that check exits `3`.
-- Place that question at the end of the same response, before any final `Awaiting` line.
-- Skip the question when `govna` is absent, `govna version` or `govna audit --check` fails, either version is unreadable, the installed canon version is not newer, or the check exits `0`.
+- Ask the Director about the `govna audit` recommendation that `govna version` prints, at the end of the same response, before any final `Awaiting` line.
 - Treat planning, editing, reviewing, command choice, and implementation work as substantive actions.
 - Check the gate set silently before any primary-repository file change: AC status, explicit authorization, scoped edits, tests in the same pass, and no agent-run commits outside `### Agent Release`.
 - Route ancillary-repository and path changes through `### Primary And Ancillary Scope`.
@@ -199,13 +195,10 @@ Note: an agent cannot see the terminal width, so a terminal narrower than 120 co
 - Send the reviewer the plan or reply that the Director's message concerns, with settled decisions and resolved findings marked as settled.
 - Send the review request to the agent that the `consult` request or `## Project Rules` names.
 - Let the consultation tool select the reviewing agent when neither names one.
-- Ask the Director to name the reviewing agent when the named tool needs one and neither names one.
-- Add a reviewing agent to `## Project Rules` only when the Director chooses that repository default.
 - Write the review request in chat for the Director to relay when the consultation tool is missing, older than its minimum version, or fails.
 - State in one line why the request is relayed: the tool is missing, its installed and required versions, or the failed call's error.
 - Leave the reviewer choice to the Director in a relayed request.
 - Open each relayed review request by naming the requesting agent and stating that the review is read-only.
-- Treat a consultation tool's limit refusal as the end of the exchange, not as a failure.
 - Leave installing and upgrading the consultation tool to the Director.
 - Address every point that a review raises.
 - End each point one of three ways: apply it, explain the disagreement, or bring it to the Director as a decision.
@@ -325,8 +318,7 @@ Note: this rule does not prohibit batching independent commands.
 - Implement only the settled AC scope during Implement.
 - Return to Refine when Implement reveals a contract, scope, or Director decision change.
 - Return to Implement when Implement reveals an implementation-only correction.
-- Apply the bounded completeness exception only after the Director authorizes Implement.
-- Apply the exception only during Implement or its closure audit.
+- Apply the bounded completeness exception only during Implement or its closure audit.
 - Define the settled objective as the outcome in the active AC's `## Summary`.
 - Define the settled corrective behavior class as a correction required by an active acceptance test.
 - Define the settled repository surface as an existing artifact family named in the active AC.
@@ -340,14 +332,12 @@ Note: this rule does not prohibit batching independent commands.
 - Run Pre-Implementation Verification after each autonomous Refine correction.
 - Re-enter Implement automatically only after that verification passes.
 - Count one round for one automatic Implement-to-Refine transition, its AC correction, successful Pre-Implementation Verification, and one automatic Refine-to-Implement transition.
-- Reset the round counter only when the Director authorizes Implement again.
 - Limit the exception to three correction rounds per Director-authorized Implement.
 - Pause for the Director before a fourth correction round.
 - Define a decision re-entry as a return to Implement after a Refine that records only decisions the Director gave during that Implement.
 - Require the Director's message to name each change that the Refine records.
 - Require a clean Pre-Implementation Verification before a decision re-entry.
 - Re-enter Implement automatically when a decision re-entry is eligible.
-- Apply decision re-entry only after the Director authorizes Implement.
 - Prevent the exception and a decision re-entry from authorizing initial Implement, Audit, Ratify, Package, release preparation, publication, delegation, or commits.
 - Include tests, adversarial verification of each Summary promise, and defect correction in Implement.
 - Run one exhaustive, non-mutating closure audit after validation and defect correction.
@@ -360,18 +350,12 @@ Note: this rule does not prohibit batching independent commands.
 - Read `govna/development-cycle.md` `### Closure Audit` before the closure audit.
 - Block Implement completion when any required implementation path is unmapped or unverified or any implementation finding remains open.
 - Record pending Director review for manual acceptance tests without treating that pending review as an implementation finding or a path gap that blocks Implement completion.
-- Return to Implement for implementation defects found by the closure audit.
-- Return to Refine for scope, contract, or Director decision changes found by the closure audit.
 - Report each failed, pending, manual, or unexercised acceptance test in the Implement completion report.
 - Cover every passing automated acceptance test in one line of that report.
 - Report every residual risk in the Implement completion report.
 - Pause after Implement and await Ratify.
 - Treat standalone `Ratify` or `ratify` after successful Implement completion as the Director's acceptance action.
-- Treat evidence as current only when the snapshot is present, complete, and identity-matching.
-- Treat every non-current snapshot as stale evidence.
-- Treat an unrecorded input as stale when a reused validation or acceptance check can read it.
-- Treat uncertainty about an input's relevance as stale evidence.
-- Distinguish evidence currentness from acceptance-test outcome.
+- Read `govna/development-cycle.md` `### Implement Evidence Snapshot` at Ratify entry.
 - Preserve each recorded acceptance-test disposition exactly during reuse.
 - Apply existing Ratify routing to every current non-clean disposition.
 - Reuse current closure-audit findings, acceptance-test dispositions, render evidence, and final validation during Ratify.
@@ -385,7 +369,6 @@ Note: this rule does not prohibit batching independent commands.
 - Return Ratify feedback to Refine, without completing Ratify, for a contract, scope, product, security, destructive, publication, or release finding.
 - Auto-correct an implementation-only finding inline during Ratify.
 - Rerun applicable validation after an inline Ratify correction.
-- Run `./build.sh --markdown` in that revalidation when every change since the last commit is in a Markdown file.
 - Repeat the correct-validate-review cycle automatically for at least 3 rounds before treating an implementation-only finding as unresolved.
 - Return Ratify feedback to Implement, without completing Ratify, for an implementation-only finding still unresolved after 3 rounds.
 - Skip requests for a second acceptance signal after a clean Ratify review.
@@ -399,10 +382,8 @@ Note: this rule does not prohibit batching independent commands.
 - Use the successful final full build as current Package evidence for a direct batch.
 - Require every pending release-batch member to complete Ratify before Package.
 - Require the established release batch to equal the complete pending release batch.
-- Reject Package while excluded implemented work remains in the unreleased repository state.
 - Require the release-message AC-reference set to equal the established release batch before Package runs prep.
 - Describe each direct-handled change in the release message for a direct batch.
-- Reject a release message without AC references while any unpackaged implemented AC exists.
 - Preserve release-prep mutations, release behavior, and approval boundaries during `Package`.
 
 ### Phase-Advancement Rules
@@ -423,12 +404,12 @@ Note: this rule does not prohibit batching independent commands.
 - Apply standalone Package, package, pack, or prep to the established Ratified release batch.
 - Apply standalone Package, package, pack, or prep to an established direct batch when no AC can enter Package.
 - Ask the Director to name the release batch when multiple ungrouped Ratified ACs can enter Package.
-- Measure the projected complete pending release batch with one private provisional prefix-plus-summary string before another AC enters Implement.
+- Run `./build.sh fit` on one private provisional prefix-plus-summary string for the projected complete pending release batch before another AC enters Implement.
 - Use the provisional string only for the 80-byte fit check.
 - Discard the provisional string after the fit check.
 - Start another Implement only when the projected complete pending release batch can fit one compliant release message.
 - Require Package for the current fitting batch before another Implement when the projection cannot fit.
-- Recheck the complete pending release batch and exact release message before Package runs prep.
+- Recheck the complete pending release batch and exact release message rigorously before Package runs prep.
 - Reject an oversized or partial release batch.
 - Prohibit automatic release-batch splitting.
 - Treat a compound request as authorization for only the named action.
@@ -453,7 +434,7 @@ Note: this rule does not prohibit batching independent commands.
 - Retry nothing after a release failure.
 - Report the failure output and the printed recovery command to the Director.
 - Report Package and the release result in one completion report.
-- Replace `No commit or release command executed.` and `Run below to release:` with the release result in that report.
+- Replace `Run below to release:` and the release command with the release result in that report.
 - Treat a successful agent-run release as a completed release under `### Completed Release` unless `## Project Rules` name a later step that completes a release.
 
 ### Primary And Ancillary Scope
@@ -486,10 +467,7 @@ Note: this rule does not prohibit batching independent commands.
 - Keep a clean audit result or pre-emission failure outside the AC phases.
 - Audit the emitted AC immediately.
 - Authorize the bounded scratch-review procedure in `govna/audit.md` from the original explicit `govna audit` request.
-- Bind the scratch review to the resolved Govna executable and the emitted AC marker versions.
 - Limit scratch-review authority to one unique system-temporary directory outside the consumer repository.
-- Keep the emitted AC and consumer repository unchanged during integrated Audit and Refine.
-- Remove the exact scratch directory before reporting Audit completion or a blocker.
 - End scratch-review authority when Audit ends.
 - Pause integrated audit adoption while any blocking finding or Director decision remains unresolved.
 - Resume Refine after the Director resolves every blocking finding and decision.
@@ -561,21 +539,11 @@ Note: the Director triggers those actions; Ratify names what is pending.
 - Report successful routine gates only when they materially affect confidence.
 - Always report failures and skipped required gates.
 - Present architectural decisions to the director as: a recommendation when one viable option exists; two bounded options plus a recommendation when two exist; the best two plus a one-line note on the rest when more than two exist.
-- Include the three-part self-review structure (Verified / Red-teamed / Not checked) defined in `govna/roles.md` in every substantial completion report except a clean Ratify report.
+- Include the three-part self-review structure (Verified / Red-teamed / Not checked) defined in `govna/roles.md` in every substantial completion report except a clean Ratify report and a Package report.
 - Color `Verified:`, `Red-teamed:`, and `Not checked:` cyan only when the response channel explicitly supports native color or ANSI color and color is enabled.
-- Start every Package completion report with the plain, unbulleted, unindented line `Package complete.`.
-- Insert exactly one blank line after `Package complete.` before `Verified:`.
-- Keep `Verified:`, `Red-teamed:`, `Not checked:`, and `Run below to release:` in the Package completion report.
-- State `No commit or release command executed.`.
-- Present the exact drafted release command.
-
-### Package Self-review
-
-- Apply these rules to the Package completion report's self-review in place of roles.md's self-review reporting rules.
-- Limit each self-review heading to one sentence.
-- State the semver reason under `Verified:`.
-- State what changed after the Package evidence under `Red-teamed:`.
-- State the remaining check that needs a Director action or a new Director authorization, or that none remains, under `Not checked:`.
+- Report Package with the lines that `./build.sh prep` prints, with `<reason>` replaced by the version reason.
+- Add a line before `Run below to release:` only for a change after the Package evidence beyond Package's own writes, or for a check that needs the Director.
+- Add nothing after the release command in a Package report.
 
 ### Completed Release
 
@@ -645,12 +613,10 @@ Note: the Director triggers those actions; Ratify names what is pending.
 
 - Label each acceptance test with source axis (`[Automated]` / `[Manual]`) and timing axis (`[Pre-release gate]` default; `[Post-release verification]` explicit). See `govna/ac-template.md`.
 - Name test identifiers, output labels, comments, and errors by behavior.
-- Reserve bare AC and AT identifiers for CHANGELOG rows, commit messages, active `govna/ac<N>-<slug>.md` documents, literal examples in `govna/ac-template.md`, and `Historical:` comments.
-- Reserve bare Class and Round identifiers for CHANGELOG rows, commit messages, and `Historical:` comments.
-- Reserve bare Part and IE identifiers for CHANGELOG rows, commit messages, active `govna/ac<N>-<slug>.md` documents, and `Historical:` comments.
+- Reserve bare AC, AT, Part, and IE identifiers for CHANGELOG rows, commit messages, active `govna/ac<N>-<slug>.md` documents, literal examples in `govna/ac-template.md`, and `Historical:` comments.
 - Allow bare IE identifiers anywhere in `plan.md`.
 - Treat root `AGENTS.md`, `README.md`, `arch.md`, `plan.md`, `history.md`, `CHANGELOG.md`, and every Markdown file under `govna/` as governed Markdown.
-- Treat every other bare AC, AT, Class, Part, Round, or IE identifier in governed Markdown as out of bounds.
+- Treat every other bare AC, AT, Part, or IE identifier in governed Markdown as out of bounds.
 - Apply no bare-identifier rule to any other Markdown file.
 - Use the `Historical:` prefix only for a relevant shipped-AC comment.
 - Delete an irrelevant shipped-AC reference.
