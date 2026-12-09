@@ -66,6 +66,9 @@ fi
 if [ "$1" = archive ]; then
 	echo "$2" >> "$FAKE_LOG/archived"
 	echo "$0" >> "$FAKE_LOG/archived-by"
+	if [ -n "$FAKE_ARCHIVE_SWAP" ]; then
+		mv "$FAKE_ARCHIVE_SWAP" "$FAKE_ARCHIVE_SWAP.orig" && mkdir -m 700 "$FAKE_ARCHIVE_SWAP" && echo replacement > "$FAKE_ARCHIVE_SWAP/sentinel"
+	fi
 	[ "$FAKE_ARCHIVE" = fail ] && { echo "archive refused" >&2; exit 1; }
 	exit 0
 fi
@@ -104,9 +107,11 @@ type fakeEnv struct {
 	log     string
 	work    string
 	request string
-	// root is the test's temp root, and out a parle folder below it.
-	root string
-	out  string
+	// root is the test's temp root, and out a parle folder below it. root2
+	// is a second, empty temp root, so every sweep scans two fixture roots.
+	root  string
+	root2 string
+	out   string
 	// answers counts the answer paths handed out; last is the newest.
 	answers int
 	last    string
@@ -144,13 +149,14 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-home"))
 	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX", "FAKE_MUTATE", "FAKE_DELAY_CODEX",
-		"FAKE_CHECK", "FAKE_VERSION", "FAKE_VERSION_MODE", "FAKE_WAIT"} {
+		"FAKE_CHECK", "FAKE_VERSION", "FAKE_VERSION_MODE", "FAKE_WAIT", "FAKE_ARCHIVE_SWAP"} {
 		t.Setenv(v, "")
 	}
 	request := filepath.Join(work, "request.md")
 	if err := os.WriteFile(request, []byte("Review arch.md.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	root2 := t.TempDir()
 	return &fakeEnv{
 		bin: bin,
 		cfg: Config{
@@ -158,12 +164,13 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 			Limit:     10 * time.Second,
 			Dir:       work,
 			Now:       time.Now,
-			tempRoots: []string{root},
+			TempRoots: []string{root, root2},
 		},
 		log:     log,
 		work:    work,
 		request: request,
 		root:    root,
+		root2:   root2,
 		out:     out,
 	}
 }
@@ -393,7 +400,8 @@ func (e *fakeEnv) codexLimits(t *testing.T, scratch, effort string) []string {
 		add(d, "deny")
 	}
 	return []string{"-c", "analytics.enabled=false", "-c", fmt.Sprintf("model_reasoning_effort=%q", effort),
-		"-c", `default_permissions="parle"`, "-c", "permissions.parle.filesystem={" + b.String() + "}"}
+		"-c", `default_permissions="parle"`, "-c", "permissions.parle.filesystem={" + b.String() + "}",
+		"-c", "developer_instructions=" + tomlString(codexShellNote)}
 }
 
 func TestCodexProfileNeverDeniesTheRootFolder(t *testing.T) {
@@ -469,8 +477,11 @@ func TestFailedCodexAskKeepsSessionForEnd(t *testing.T) {
 	if got := readTrim(filepath.Join(e.cfg.callerDir(caller), idFile)); got != "thread-1" {
 		t.Errorf("failed ask kept id %q, want thread-1", got)
 	}
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
+	}
+	if exists(e.out) {
+		t.Fatal("failed ask folder survived end")
 	}
 	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
 		t.Errorf("archived %q", got)
@@ -487,7 +498,7 @@ func TestEndRecoversCodexIDFromEventLog(t *testing.T) {
 	_ = writeLine(filepath.Join(dir, reviewerFile), "codex")
 	_ = os.WriteFile(filepath.Join(dir, pinFile), []byte(filepath.Join(e.bin, "codex")+"\nfake 1.0\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, eventsFile), []byte("not json\n{\"type\":\"thread.started\",\"thread_id\":\"thread-9\"}\n"), 0o600)
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-9" {
@@ -521,7 +532,7 @@ func TestEndArchivesCodexAndRemovesFolder(t *testing.T) {
 	}
 	var out strings.Builder
 	e.cfg.Stdout = &out
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := readTrim(filepath.Join(e.log, "archived")); got != "thread-1" {
@@ -533,7 +544,7 @@ func TestEndArchivesCodexAndRemovesFolder(t *testing.T) {
 	if !strings.Contains(out.String(), "retired codex session thread-1") {
 		t.Errorf("end printed %q", out.String())
 	}
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Errorf("end without a session: %v", err)
 	}
 }
@@ -544,7 +555,7 @@ func TestEndLeavesClaudeSessionUnarchived(t *testing.T) {
 	if err := Ask(context.Background(), e.cfg, caller, "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(e.log, "archived")); !os.IsNotExist(err) {
@@ -562,7 +573,7 @@ func TestEndKeepsFolderMarkedWhenArchiveFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("FAKE_ARCHIVE", "fail")
-	err := End(e.cfg, caller)
+	err := End(e.cfg, caller, false)
 	if err == nil || !strings.Contains(err.Error(), "archive refused") {
 		t.Fatalf("end with failing archive: %v", err)
 	}
@@ -635,10 +646,11 @@ func TestSweepRetiresOnlyStaleFolders(t *testing.T) {
 	}
 }
 
-func TestSweepWithoutStateDoesNothing(t *testing.T) {
+func TestSweepWithoutStateRemovesStaleFolder(t *testing.T) {
 	e := newFakeEnv(t)
-	if err := Sweep(e.cfg, 24); err != nil {
-		t.Errorf("sweep with no state folder: %v", err)
+	ageFolder(t, e.out, 25*time.Hour)
+	if err := Sweep(e.cfg, 24); err != nil || exists(e.out) {
+		t.Errorf("stale folder survived absent-state sweep: %v", err)
 	}
 }
 
@@ -840,6 +852,12 @@ func TestDefaultFallsBackWhenOtherFailsItsFirstAsk(t *testing.T) {
 		recs[1].Reviewer != "claude" || !recs[1].Fallback || recs[1].ExitCode != 0 {
 		t.Errorf("records = %+v", recs)
 	}
+
+	requireOK(t, End(e.cfg, caller, false))
+	if exists(e.out) {
+		t.Fatal("end retained the fallback answer folder")
+	}
+	privateFolder(t, e.out)
 
 	// A Codex caller's failed Claude session is dropped, not archived.
 	t.Setenv("FAKE_FAIL_CODEX", "")
@@ -1243,6 +1261,9 @@ func TestAskStreamWritesOnlyTheAnswerAndCleansUp(t *testing.T) {
 	if err := AskStream(context.Background(), e.cfg, caller, "", "", []byte("Piped request.\n"), &out); err != nil {
 		t.Fatal(err)
 	}
+	if exists(filepath.Join(e.cfg.callerDir(caller), foldersFile)) {
+		t.Fatal("stream ask recorded an output folder")
+	}
 	if out.String() != "claude answer" {
 		t.Errorf("stdout = %q, want only the answer", out.String())
 	}
@@ -1279,7 +1300,10 @@ func TestAskLimitRefusesTheSixthAskUntilEnd(t *testing.T) {
 	if e.calls("codex") != 5 || readBudget(t, e, caller) != before {
 		t.Errorf("a refused ask reached a reviewer or changed the record")
 	}
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(e.out, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
@@ -1375,22 +1399,97 @@ func TestNoFallbackStartsAfterTheDeadline(t *testing.T) {
 	}
 }
 
-func TestSweepLocksACallerWhoseIDContainsCompare(t *testing.T) {
+func TestCallerIDsContainingCompareAreRefused(t *testing.T) {
+	for _, s := range []string{"claude:example-compare-session", "codex:a-compare-b-own"} {
+		if _, err := ParseCaller(s); err == nil || !strings.Contains(err.Error(), "reserves for comparison sessions") {
+			t.Errorf("ParseCaller(%q) = %v, want the -compare- refusal", s, err)
+		}
+	}
+	env := map[string]string{"CLAUDE_CODE_SESSION_ID": "x-compare-y"}
+	if _, err := CallerFromEnv(func(k string) string { return env[k] }); err == nil {
+		t.Error("accepted a session variable containing -compare-")
+	}
+}
+
+func TestEndCannotRetireAnActiveComparisonSide(t *testing.T) {
 	e := newFakeEnv(t)
-	caller := mustCaller(t, "claude:example-compare-session")
-	if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
-		t.Fatal(err)
+	signal := filepath.Join(e.root, "resume")
+	t.Setenv("FAKE_WAIT", signal)
+	c := mustCaller(t, "claude:s1")
+	done := make(chan error, 1)
+	go func() { _, err := Compare(t.Context(), e.cfg, c, "", "", e.request, e.out); done <- err }()
+	deadline := time.After(5 * time.Second)
+	for !exists(filepath.Join(e.log, "claude-0.started")) {
+		select {
+		case err := <-done:
+			t.Fatalf("comparison ended early: %v", err)
+		case <-deadline:
+			t.Fatal("comparison never started")
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
-	release, held, err := lockFile(filepath.Join(e.cfg.StateRoot, caller.key()+lockSuffix))
-	if err != nil || held {
-		t.Fatalf("take the lock: held %v, %v", held, err)
+	entries, err := os.ReadDir(e.cfg.StateRoot)
+	requireOK(t, err)
+	var name string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.Contains(entry.Name(), compareMark) && strings.HasSuffix(entry.Name(), "-own") {
+			name = entry.Name()
+		}
 	}
-	defer release()
-	if err := Sweep(e.cfg, 0); err != nil {
-		t.Fatal(err)
+	if name == "" {
+		t.Fatal("no active comparison side")
 	}
-	if _, err := os.Stat(e.cfg.callerDir(caller)); err != nil {
-		t.Errorf("sweep retired a locked caller whose id contains -compare-: %v", err)
+	// A caller whose key matches the side's folder, built past ParseCaller.
+	side := Caller{Type: "claude", ID: strings.TrimPrefix(name, "claude-")}
+	staged := filepath.Join(e.cfg.StateRoot, name+answerSuffix)
+	requireOK(t, writeLine(staged, "staged"))
+	err = End(e.cfg, side, false)
+	if err == nil || !strings.Contains(err.Error(), "another parle call is using") {
+		t.Errorf("end of an active comparison side = %v", err)
+	}
+	if readTrim(filepath.Join(e.cfg.StateRoot, name, reviewerFile)) != "claude" || readTrim(staged) != "staged" {
+		t.Error("end changed an active comparison side")
+	}
+	requireOK(t, os.Remove(staged))
+	requireOK(t, writeLine(signal, "resume"))
+	requireOK(t, <-done)
+	if !exists(filepath.Join(e.out, "own.md")) || !exists(filepath.Join(e.out, "other.md")) {
+		t.Fatal("comparison lost an answer")
+	}
+}
+
+func TestEndWithoutCallerStateRemovesNothing(t *testing.T) {
+	for _, kind := range []string{"file", "folder"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newFakeEnv(t)
+			e.cfg.StateRoot = e.root2
+			requireOK(t, os.Chmod(e.root2, 0o700))
+			path := filepath.Join(e.root2, "claude-s"+answerSuffix)
+			if kind == "file" {
+				requireOK(t, writeLine(path, "unrelated"))
+			} else {
+				privateFolder(t, path)
+			}
+			requireOK(t, End(e.cfg, mustCaller(t, "claude:s"), false))
+			if !exists(path) || (kind == "file" && readTrim(path) != "unrelated") {
+				t.Errorf("end without caller state removed %s", path)
+			}
+		})
+	}
+}
+
+func TestRetirementKeepsASessionFolderReplacedDuringArchive(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:s1")
+	requireOK(t, Ask(t.Context(), e.cfg, c, "codex", "", e.request, e.answer()))
+	dir := e.cfg.callerDir(c)
+	t.Setenv("FAKE_ARCHIVE_SWAP", dir)
+	err := End(e.cfg, c, false)
+	if err == nil || !strings.Contains(err.Error(), "was replaced during retirement") {
+		t.Fatalf("end = %v, want the replacement refusal", err)
+	}
+	if readTrim(filepath.Join(dir, "sentinel")) != "replacement" || readTrim(filepath.Join(e.log, "archived")) != "thread-1" {
+		t.Fatal("retirement removed the replacement or skipped the archive")
 	}
 }
 
@@ -1556,7 +1655,7 @@ func TestHeldLockRefusesAskAndEndAndSweepSkips(t *testing.T) {
 	}
 	for name, err := range map[string]error{
 		"ask": Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()),
-		"end": End(e.cfg, caller),
+		"end": End(e.cfg, caller, false),
 	} {
 		if err == nil || !strings.Contains(err.Error(), "still running") {
 			t.Errorf("%s while locked = %v", name, err)
@@ -1577,7 +1676,7 @@ func TestHeldLockRefusesAskAndEndAndSweepSkips(t *testing.T) {
 		t.Errorf("another caller was blocked: %v", err)
 	}
 	release()
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(lockPath); err != nil {
@@ -1646,26 +1745,29 @@ func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
 	if want := "call 2 of 5 took 42s; 5m42s since the first ask, 24m left\n"; !strings.Contains(errOut.String(), want) {
 		t.Errorf("second answer line = %q, want %q", errOut.String(), want)
 	}
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
 	if want := "parle: the exchange took 5m42s and used 2 asks\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("end printed %q, want it to end with %q", out.String(), want)
 	}
 	// One ask reads as singular; an end without an exchange prints no total.
+	if err := os.Mkdir(e.out, 0700); err != nil {
+		t.Fatal(err)
+	}
 	start, before = t0, 2
 	if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
 	if want := "parle: the exchange took 42s and used 1 ask\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("end after one ask printed %q, want it to end with %q", out.String(), want)
 	}
 	out.Reset()
-	if err := End(e.cfg, caller); err != nil || out.String() != "" {
+	if err := End(e.cfg, caller, false); err != nil || out.String() != "" {
 		t.Errorf("end without an exchange = %v, printed %q", err, out.String())
 	}
 }
@@ -1796,7 +1898,7 @@ func TestAnswerFileLeftByAKilledAskIsCleanedUp(t *testing.T) {
 
 	// end removes a leftover, even when the caller has no session folder.
 	write()
-	if err := End(e.cfg, caller); err != nil || exists(leftover) {
+	if err := End(e.cfg, caller, false); err != nil || exists(leftover) {
 		t.Errorf("end = %v, leftover kept %v", err, exists(leftover))
 	}
 
@@ -1991,17 +2093,18 @@ func TestFileFormAskRefusesSymlinks(t *testing.T) {
 	}
 }
 
-// swapAtSecondOpen runs swap the second time parle is about to open the
-// folder named name: the first open is the pre-ask check, the second is
-// publication.
-func swapAtSecondOpen(e *fakeEnv, name string, swap func()) {
-	opens := 0
+// swapAtPublicationOpen runs swap when publication is about to open the
+// folder named name. It arms only after the reviewer answers, so the pre-ask
+// check and registration open the folder untouched.
+func swapAtPublicationOpen(e *fakeEnv, name string, swap func()) {
+	armed, done := false, false
 	e.cfg.hook = func(event, path string) {
-		if event == hookOpen && filepath.Base(path) == name {
-			opens++
-			if opens == 2 {
-				swap()
-			}
+		if event == "before-publish" {
+			armed = true
+		}
+		if armed && !done && event == hookOpen && filepath.Base(path) == name {
+			done = true
+			swap()
 		}
 	}
 }
@@ -2016,7 +2119,7 @@ func TestPublicationRefusesAFolderSwappedBeforeItOpens(t *testing.T) {
 			if err := os.Mkdir(other, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			swapAtSecondOpen(e, "parle.out", func() {
+			swapAtPublicationOpen(e, "parle.out", func() {
 				if err := os.Rename(e.out, moved); err != nil {
 					t.Fatal(err)
 				}
@@ -2048,7 +2151,7 @@ func TestPublicationWritesOnlyIntoTheInspectedFolder(t *testing.T) {
 	e := newFakeEnv(t)
 	caller := mustCaller(t, "codex:t1")
 	saved := filepath.Join(e.root, "parle.saved")
-	swapAtSecondOpen(e, "parle.out", func() {
+	swapAtPublicationOpen(e, "parle.out", func() {
 		if err := os.Rename(e.out, saved); err != nil {
 			t.Fatal(err)
 		}
@@ -2150,7 +2253,7 @@ func TestFileFormAskAcceptsATempRootByEitherPath(t *testing.T) {
 	if err := os.Symlink(e.root, alias); err != nil {
 		t.Fatal(err)
 	}
-	e.cfg.tempRoots = []string{alias}
+	e.cfg.TempRoots = []string{alias}
 	caller := mustCaller(t, "codex:t1")
 	for name, dir := range map[string]string{
 		"given path":    filepath.Join(alias, "parle.out"),
@@ -2224,7 +2327,7 @@ func TestPublicationFailureKeepsTheAnswerForTheCaller(t *testing.T) {
 		t.Errorf("kept answer = %q", got)
 	}
 	t.Setenv("FAKE_MUTATE", "")
-	if err := End(e.cfg, caller); err != nil {
+	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(staged); !os.IsNotExist(err) {
@@ -2981,7 +3084,7 @@ func TestEndArchivesOnlyThroughThePinnedCodex(t *testing.T) {
 	}
 	t.Run("pinned codex still reports its version", func(t *testing.T) {
 		e, caller, _ := setup(t)
-		if err := End(e.cfg, caller); err != nil {
+		if err := End(e.cfg, caller, false); err != nil {
 			t.Fatal(err)
 		}
 		if got := readTrim(filepath.Join(e.log, "archived-by")); got != filepath.Join(e.bin, "codex") {
@@ -3000,7 +3103,7 @@ func TestEndArchivesOnlyThroughThePinnedCodex(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e, caller, out := setup(t)
 			change(t, e)
-			if err := End(e.cfg, caller); err != nil {
+			if err := End(e.cfg, caller, false); err != nil {
 				t.Fatal(err)
 			}
 			if exists(filepath.Join(e.log, "archived")) {
@@ -3048,5 +3151,995 @@ func TestCancelledAskKeepsItsSession(t *testing.T) {
 	}
 	if args, _ := e.call(t, "codex", 1); !containsRun(args, "thread-1", "-") || args[1] != "resume" {
 		t.Errorf("next ask = %q, want a resume of thread-1", args)
+	}
+}
+
+func TestCodexReviewerIsToldToRunBinSh(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:sh1")
+	for i := range 2 {
+		if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
+			t.Fatal(err)
+		}
+		args, _ := e.call(t, "codex", i)
+		if resumed := slices.Equal(args[:2], []string{"exec", "resume"}) && containsRun(args, "thread-1", "-"); resumed != (i == 1) {
+			t.Errorf("call %d args %q: want a new session first, then a resume of thread-1", i, args)
+		}
+		want := `developer_instructions="If you need a shell command for this read-only review, pass shell \"/bin/sh\" and login ` +
+			`false to exec_command: the user's login shell may not start under this session's file permissions."`
+		if !containsRun(args, "-c", want) {
+			t.Errorf("call %d args %q lack the /bin/sh instruction", i, args)
+		}
+	}
+}
+
+func requireOK(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func privateFolder(t *testing.T, path string) string {
+	t.Helper()
+	requireOK(t, os.MkdirAll(path, 0700))
+	return path
+}
+
+func ageFolder(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	then := time.Now().Add(-age)
+	entries, err := os.ReadDir(path)
+	requireOK(t, err)
+	for _, e := range entries {
+		requireOK(t, os.Chtimes(filepath.Join(path, e.Name()), then, then))
+	}
+	requireOK(t, os.Chtimes(path, then, then))
+}
+
+func registerFolder(t *testing.T, e *fakeEnv, c Caller, path string) {
+	t.Helper()
+	claim, err := e.cfg.checkNewAnswer(filepath.Join(path, "unused"))
+	requireOK(t, err)
+	requireOK(t, addClaim(e.cfg.callerDir(c), claim))
+}
+
+func TestRetirementReportsEveryRegisteredFolder(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprint("keep=", keep), func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "claude:s")
+			var out strings.Builder
+			e.cfg.Stdout = &out
+			second := privateFolder(t, filepath.Join(e.root, "parle.two"))
+			untouched := privateFolder(t, filepath.Join(e.root, "parle.unclaimed"))
+			for _, path := range []string{e.out, second} {
+				requireOK(t, Ask(t.Context(), e.cfg, c, "claude", "", e.request, filepath.Join(path, "answer")))
+			}
+			if keep {
+				requireOK(t, os.Chmod(second, 0755))
+			}
+			requireOK(t, End(e.cfg, c, keep))
+			action := "removed"
+			if keep {
+				action = "kept"
+			}
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if len(lines) != 4 || !strings.Contains(lines[0], "retired") || !strings.Contains(lines[3], "exchange took") {
+				t.Fatalf("output %q", out.String())
+			}
+			for i, path := range []string{e.out, second} {
+				if lines[i+1] != "parle: "+action+" "+path || exists(path) != keep {
+					t.Errorf("unexpected outcome for %s: %s", path, out.String())
+				}
+			}
+			if !exists(untouched) {
+				t.Error("removed unclaimed folder")
+			}
+		})
+	}
+}
+
+func TestCaptureFailureStillRegistersFolder(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:s")
+	if err := Ask(t.Context(), e.cfg, c, "claude", "", e.request, e.answer(), "absent"); err == nil {
+		t.Fatal("expected capture failure")
+	}
+	var out strings.Builder
+	e.cfg.Stdout = &out
+	dir := e.cfg.callerDir(c)
+	for _, name := range []string{reviewerFile, idFile, pinFile, scratchDir} {
+		if exists(filepath.Join(dir, name)) {
+			t.Fatalf("capture failure left reviewer session state %s", name)
+		}
+	}
+	requireOK(t, End(e.cfg, c, false))
+	if exists(e.out) || e.calls("claude") != 0 || strings.Contains(out.String(), "exchange took") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestRetirementPreflightKeepsAllEntries(t *testing.T) {
+	for _, kind := range []string{"mode", "symlink", "parent symlink", "dangling parent symlink", "subfolder", "entry symlink", "missing"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "claude:s")
+			outer := privateFolder(t, filepath.Join(e.root, "outer"))
+			path := privateFolder(t, filepath.Join(outer, "parle.ex"))
+			registerFolder(t, e, c, path)
+			sentinel := filepath.Join(path, "data")
+			requireOK(t, writeLine(sentinel, "untouched"))
+			unsafe := ""
+			switch kind {
+			case "mode":
+				requireOK(t, os.Chmod(path, 0755))
+			case "symlink", "parent symlink":
+				name := path
+				if kind == "parent symlink" {
+					name = outer
+					sentinel = filepath.Join(outer+".original", "parle.ex", "data")
+				}
+				requireOK(t, os.Rename(name, name+".original"))
+				requireOK(t, os.Symlink(name+".original", name))
+				unsafe = name
+			case "dangling parent symlink":
+				requireOK(t, os.Rename(outer, outer+".original"))
+				requireOK(t, os.Symlink(privateFolder(t, filepath.Join(e.root, "empty")), outer))
+				sentinel = filepath.Join(outer+".original", "parle.ex", "data")
+				unsafe = outer
+			case "entry symlink":
+				unsafe = filepath.Join(path, "link")
+				requireOK(t, os.Symlink("data", unsafe))
+			case "subfolder":
+				unsafe = privateFolder(t, filepath.Join(path, "child"))
+			case "missing":
+				requireOK(t, os.Rename(path, path+".original"))
+			}
+			var notes, out strings.Builder
+			e.cfg.Stderr = &notes
+			e.cfg.Stdout = &out
+			requireOK(t, End(e.cfg, c, false))
+			if kind == "missing" {
+				if notes.Len()+out.Len() != 0 {
+					t.Fatal(notes.String(), out.String())
+				}
+				return
+			}
+			if readTrim(sentinel) != "untouched" || !strings.Contains(notes.String(), "parle: kept "+path+": ") {
+				t.Fatalf("unexpected cleanup: %s", notes.String())
+			}
+			if _, err := os.Lstat(unsafe); unsafe != "" && err != nil {
+				t.Fatalf("cleanup removed the unsafe entry %s: %v", unsafe, err)
+			}
+		})
+	}
+}
+
+func TestDiscoveryUsesBothRootsAndAgeOfEveryEntry(t *testing.T) {
+	e := newFakeEnv(t)
+	makeOld := func(root, name string) string {
+		p := privateFolder(t, filepath.Join(root, name))
+		ageFolder(t, p, 2*time.Hour)
+		return p
+	}
+	old := makeOld(e.root, "parle.old")
+	other := makeOld(e.root2, "parle.other")
+	fresh := makeOld(e.root, "parle.fresh")
+	ageFolder(t, fresh, 30*time.Minute)
+	recentFile := makeOld(e.root, "parle.changed")
+	requireOK(t, writeLine(filepath.Join(recentFile, "data"), "new"))
+	then := time.Now().Add(-2 * time.Hour)
+	requireOK(t, os.Chtimes(recentFile, then, then))
+	deep := makeOld(e.root, "parent/parle.nested")
+	ordinary := makeOld(e.root, "ordinary")
+	mode := makeOld(e.root, "parle.open")
+	requireOK(t, os.Chmod(mode, 0755))
+	child := privateFolder(t, filepath.Join(e.root, "parle.parent", "child"))
+	ageFolder(t, filepath.Dir(child), 2*time.Hour)
+	requireOK(t, Sweep(e.cfg, int(^uint(0)>>1)))
+	if !exists(old) {
+		t.Fatal("HOURS overflow")
+	}
+	var notes strings.Builder
+	e.cfg.Stderr = &notes
+	requireOK(t, Sweep(e.cfg, 1))
+	for _, p := range []string{old, other} {
+		if exists(p) {
+			t.Error("kept stale folder", p)
+		}
+	}
+	for _, p := range []string{fresh, recentFile, deep, ordinary, mode, child} {
+		if !exists(p) {
+			t.Error("lost folder", p)
+		}
+	}
+	want := []string{
+		"parle: kept " + mode + ": " + mode + " has mode 0755, which lets other users in; " + folderHint,
+		"parle: kept " + filepath.Dir(child) + ": child is not a regular file",
+	}
+	got := strings.Split(strings.TrimSpace(notes.String()), "\n")
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("refusal lines = %q, want %q", got, want)
+	}
+	old = makeOld(e.root, "parle.old2")
+	requireOK(t, Sweep(e.cfg, 0))
+	if !exists(fresh) || exists(old) {
+		t.Error("sweep 0 did not keep the 30-minute folder and remove the 2-hour one")
+	}
+	broken := e.cfg
+	broken.StateRoot = e.request
+	old = makeOld(e.root, "parle.again")
+	if Sweep(broken, 1) == nil || !exists(old) {
+		t.Error("swept after state read error")
+	}
+}
+
+func TestNestedRetirementChecksRecordedIdentity(t *testing.T) {
+	for _, sweep := range []bool{false, true} {
+		t.Run(fmt.Sprint("sweep=", sweep), func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "claude:s")
+			nested := privateFolder(t, filepath.Join(e.root, "parent/parle.keep"))
+			gone := privateFolder(t, filepath.Join(e.root, "parent/parle.remove"))
+			for _, p := range []string{nested, gone, e.out} {
+				registerFolder(t, e, c, p)
+			}
+			for _, p := range []string{nested, e.out} {
+				requireOK(t, os.Rename(p, p+".orig"))
+				privateFolder(t, p)
+				requireOK(t, writeLine(filepath.Join(p, "data"), "replacement"))
+			}
+			var notes strings.Builder
+			e.cfg.Stderr = &notes
+			if sweep {
+				requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(c), retirePendingFile), ""))
+				requireOK(t, Sweep(e.cfg, 1))
+			} else {
+				requireOK(t, End(e.cfg, c, false))
+			}
+			if exists(gone) || readTrim(filepath.Join(nested, "data")) != "replacement" || !exists(e.out) || !strings.Contains(notes.String(), "was replaced") {
+				t.Fatal(notes.String())
+			}
+			ageFolder(t, e.out, 2*time.Hour)
+			requireOK(t, Sweep(e.cfg, 1))
+			if exists(e.out) {
+				t.Fatal("stale replacement survived discovery")
+			}
+		})
+	}
+}
+
+func TestRemovalUsesFileAndDirectoryOnlyUnlinks(t *testing.T) {
+	for _, kind := range []string{"pending folder", "pending file", "parent entry"} {
+		for _, sweep := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s sweep=%v", kind, sweep), func(t *testing.T) {
+				e := newFakeEnv(t)
+				c := mustCaller(t, "claude:s")
+				registerFolder(t, e, c, e.out)
+				for _, name := range []string{"first", "second"} {
+					requireOK(t, writeLine(filepath.Join(e.out, name), "data"))
+				}
+				var changed, reason string
+				e.cfg.hook = func(event, path string) {
+					if changed != "" {
+						return
+					}
+					if kind != "parent entry" && event == "unlinked" {
+						other := "first"
+						if filepath.Base(path) == other {
+							other = "second"
+						}
+						changed = filepath.Join(e.out, other)
+						if kind == "pending folder" {
+							requireOK(t, os.Remove(changed))
+							privateFolder(t, changed)
+						} else {
+							// The new file exists before the old one goes, so it
+							// cannot reuse the old inode.
+							requireOK(t, writeLine(changed+".new", "sentinel"))
+							requireOK(t, os.Rename(changed+".new", changed))
+						}
+						reason = "incomplete cleanup: " + other + " changed during cleanup"
+					}
+					if kind == "parent entry" && event == "before-rmdir" {
+						changed = e.out
+						requireOK(t, os.Rename(changed, changed+".original"))
+						privateFolder(t, changed)
+						reason = "incomplete cleanup: folder changed during cleanup"
+					}
+				}
+				var notes strings.Builder
+				e.cfg.Stderr = &notes
+				if sweep {
+					requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(c), retirePendingFile), ""))
+					requireOK(t, Sweep(e.cfg, 1))
+				} else {
+					requireOK(t, End(e.cfg, c, false))
+				}
+				want := "parle: kept " + e.out + ": " + reason + "\n"
+				if !exists(changed) || !strings.Contains(notes.String(), want) {
+					t.Fatalf("%s: %q, want %q", changed, notes.String(), want)
+				}
+				if kind == "pending file" && readTrim(changed) != "sentinel" {
+					t.Fatal("cleanup removed the replacement file")
+				}
+			})
+		}
+	}
+}
+
+func TestOtherCallerClaimsSurviveRetirementByEitherCommand(t *testing.T) {
+	for _, sweep := range []bool{false, true} {
+		t.Run(fmt.Sprint("sweep=", sweep), func(t *testing.T) {
+			e := newFakeEnv(t)
+			a := mustCaller(t, "claude:a")
+			b := mustCaller(t, "claude:b")
+			alias := filepath.Join(t.TempDir(), "alias")
+			requireOK(t, os.Symlink(e.root, alias))
+			e.cfg.TempRoots = append(e.cfg.TempRoots, alias)
+			sentinel := filepath.Join(e.out, "sentinel")
+			requireOK(t, writeLine(sentinel, "keep"))
+			// Age first: on macOS, an earlier modified time also moves the birth
+			// time back, which cleanup would read as a replaced folder.
+			ageFolder(t, e.out, 2*time.Hour)
+			registerFolder(t, e, a, e.out)
+			registerFolder(t, e, b, filepath.Join(alias, filepath.Base(e.out)))
+			var notes strings.Builder
+			e.cfg.Stderr = &notes
+			if sweep {
+				requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(a), retirePendingFile), ""))
+				requireOK(t, Sweep(e.cfg, 1))
+			} else {
+				requireOK(t, End(e.cfg, a, false))
+			}
+			if readTrim(sentinel) != "keep" || !strings.Contains(notes.String(), "parle: kept "+e.out+": another caller still claims this folder") {
+				t.Fatal(notes.String())
+			}
+			requireOK(t, End(e.cfg, b, false))
+			if exists(e.out) {
+				t.Fatal("last claim left folder behind")
+			}
+		})
+	}
+}
+
+func TestOneCallerRecordsAnAliasedFolderOnce(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:s")
+	alias := filepath.Join(t.TempDir(), "alias")
+	requireOK(t, os.Symlink(e.root, alias))
+	e.cfg.TempRoots = append(e.cfg.TempRoots, alias)
+	registerFolder(t, e, c, e.out)
+	registerFolder(t, e, c, filepath.Join(alias, filepath.Base(e.out)))
+	claims, err := readClaims(e.cfg.callerDir(c))
+	requireOK(t, err)
+	if len(claims) != 1 {
+		t.Fatalf("claims = %v, want one", claims)
+	}
+	var out strings.Builder
+	e.cfg.Stdout = &out
+	requireOK(t, End(e.cfg, c, true))
+	if strings.Count(out.String(), "parle: kept ") != 1 {
+		t.Fatalf("output %q, want one kept line", out.String())
+	}
+}
+
+func TestClaimsNeverPassThroughASymlinkedCallerFolder(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:s")
+	target := privateFolder(t, filepath.Join(t.TempDir(), "elsewhere"))
+	requireOK(t, os.MkdirAll(e.cfg.StateRoot, 0o700))
+	link := e.cfg.callerDir(c)
+	requireOK(t, os.Symlink(target, link))
+	err := Ask(t.Context(), e.cfg, c, "claude", "", e.request, e.answer())
+	if err == nil || !strings.Contains(err.Error(), "is not a folder") || exists(filepath.Join(target, foldersFile)) || e.calls("claude") != 0 {
+		t.Fatalf("ask through a symlinked caller folder = %v", err)
+	}
+	owner := mustCaller(t, "codex:owner")
+	registerFolder(t, e, owner, e.out)
+	second := privateFolder(t, filepath.Join(e.root, "parle.old"))
+	ageFolder(t, second, 2*time.Hour)
+	var endNotes, sweepNotes strings.Builder
+	endCfg, sweepCfg := e.cfg, e.cfg
+	endCfg.Stderr, sweepCfg.Stderr = &endNotes, &sweepNotes
+	requireOK(t, End(endCfg, owner, false))
+	requireOK(t, Sweep(sweepCfg, 1))
+	if !exists(e.out) || !exists(second) {
+		t.Fatal("cleanup removed a folder that the symlinked location might claim")
+	}
+	want := link + " is a symlink, so parle cannot rule out its folder claims"
+	for _, notes := range []string{endNotes.String(), sweepNotes.String()} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes %q lack %q", notes, want)
+		}
+	}
+}
+
+func TestUncertainClaimsPreventCleanup(t *testing.T) {
+	for _, kind := range []string{"malformed", "unreadable", "legacy"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "codex:owner")
+			dir := privateFolder(t, filepath.Join(e.cfg.StateRoot, "claude-other"))
+			requireOK(t, writeLine(filepath.Join(dir, reviewerFile), "claude"))
+			record := filepath.Join(dir, foldersFile)
+			switch kind {
+			case "malformed":
+				requireOK(t, writeLine(record, "bad"))
+			case "unreadable":
+				requireOK(t, writeLine(record, "[]"))
+				requireOK(t, os.Chmod(record, 0))
+			}
+			registerFolder(t, e, c, e.out)
+			second := privateFolder(t, filepath.Join(e.root, "parle.old"))
+			ageFolder(t, second, 2*time.Hour)
+			var endNotes, sweepNotes strings.Builder
+			endCfg, sweepCfg := e.cfg, e.cfg
+			endCfg.Stderr, sweepCfg.Stderr = &endNotes, &sweepNotes
+			requireOK(t, End(endCfg, c, false))
+			requireOK(t, Sweep(sweepCfg, 1))
+			if exists(e.out) != (kind != "legacy") || exists(second) != (kind != "legacy") {
+				t.Fatal(endNotes.String(), sweepNotes.String())
+			}
+			if kind == "legacy" {
+				return
+			}
+			if !strings.Contains(endNotes.String(), "parle: kept "+e.out+": ") || !strings.Contains(endNotes.String(), "folder record") {
+				t.Errorf("end notes %q", endNotes.String())
+			}
+			if !strings.Contains(sweepNotes.String(), "parle: kept "+second+": ") || !strings.Contains(sweepNotes.String(), "folder record") {
+				t.Errorf("sweep notes %q", sweepNotes.String())
+			}
+		})
+	}
+}
+
+func TestStateTreesAndUnrelatedTempFoldersSurviveRetirement(t *testing.T) {
+	e := newFakeEnv(t)
+	e.cfg.StateRoot = e.root
+	requireOK(t, os.Chmod(e.root, 0700))
+	c := mustCaller(t, "claude:s")
+	ordinary := privateFolder(t, filepath.Join(e.root, "ordinary"))
+	similar := privateFolder(t, filepath.Join(e.root, "claude-unrelated"))
+	alias := filepath.Join(t.TempDir(), "alias")
+	requireOK(t, os.Symlink(e.root, alias))
+	e.cfg.TempRoots = append(e.cfg.TempRoots, alias)
+	for _, name := range []string{"claude-reserved", "codex-s-compare-id-own"} {
+		folder := privateFolder(t, filepath.Join(e.root, name, "parle.ex"))
+		p := filepath.Join(alias, name, "parle.ex")
+		if err := Ask(t.Context(), e.cfg, c, "claude", "", e.request, filepath.Join(p, "answer")); err == nil {
+			t.Fatal("accepted state output")
+		}
+		for _, out := range []string{p, filepath.Join(filepath.Dir(p), "parle.new")} {
+			if _, _, err := e.cfg.prepareOutDir(out); err == nil {
+				t.Fatal("accepted comparison state output")
+			}
+		}
+		if !exists(folder) || exists(filepath.Join(filepath.Dir(folder), "parle.new")) {
+			t.Fatal("changed state output")
+		}
+	}
+	requireOK(t, writeLine(filepath.Join(similar, budgetFile), "unrelated notes"))
+	for _, p := range []string{ordinary, similar} {
+		requireOK(t, writeLine(filepath.Join(p, "sentinel"), "keep"))
+		ageFolder(t, p, 2*time.Hour)
+	}
+	if err := Ask(t.Context(), e.cfg, mustCaller(t, "claude:unrelated"), "claude", "", e.request, e.answer()); err == nil {
+		t.Fatal("adopted unrelated caller-like folder")
+	}
+	registerFolder(t, e, c, e.out)
+	requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(c), retirePendingFile), ""))
+	requireOK(t, Sweep(e.cfg, 1))
+	if exists(e.out) || readTrim(filepath.Join(ordinary, "sentinel")) != "keep" || readTrim(filepath.Join(similar, "sentinel")) != "keep" {
+		t.Fatal("incorrect session recognition")
+	}
+}
+
+func TestPublicationRechecksRegisteredIdentity(t *testing.T) {
+	for _, kind := range []string{"rename", "reused inode"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "claude:s")
+			birth := int64(1)
+			if kind == "reused inode" {
+				// The folder keeps its device and inode but reports a new birth
+				// time, as a deleted folder's successor that reuses its inode.
+				e.cfg.birth = func(*os.File) int64 { return birth }
+			}
+			e.cfg.hook = func(event, path string) {
+				if event != "before-publish" {
+					return
+				}
+				if kind == "rename" {
+					requireOK(t, os.Rename(e.out, e.out+".orig"))
+					privateFolder(t, e.out)
+				} else {
+					birth = 2
+				}
+			}
+			err := Ask(t.Context(), e.cfg, c, "claude", "", e.request, e.answer())
+			if err == nil || !strings.Contains(err.Error(), e.cfg.answerFile(c)) || readTrim(e.cfg.answerFile(c)) != "claude answer" || exists(e.lastAnswer()) {
+				t.Fatalf("publication: %v", err)
+			}
+		})
+	}
+}
+
+func TestRetirementComparesBirthTime(t *testing.T) {
+	for _, kind := range []string{"reused inode", "no birth time"} {
+		for _, sweep := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s sweep=%v", kind, sweep), func(t *testing.T) {
+				e := newFakeEnv(t)
+				c := mustCaller(t, "claude:s")
+				birth := int64(1)
+				e.cfg.birth = func(*os.File) int64 { return birth }
+				registerFolder(t, e, c, e.out)
+				data := filepath.Join(e.out, "data")
+				requireOK(t, writeLine(data, "replacement"))
+				reason := "recorded folder was replaced"
+				if kind == "reused inode" {
+					birth = 2
+				} else {
+					birth = 0
+					reason = "the filesystem reports no birth time, so parle cannot tell the recorded folder from a replacement"
+				}
+				var notes strings.Builder
+				e.cfg.Stderr = &notes
+				if sweep {
+					requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(c), retirePendingFile), ""))
+					requireOK(t, Sweep(e.cfg, 1))
+				} else {
+					requireOK(t, End(e.cfg, c, false))
+				}
+				want := "parle: kept " + e.out + ": " + reason + "\n"
+				if readTrim(data) != "replacement" || !strings.Contains(notes.String(), want) {
+					t.Fatalf("notes %q, want %q", notes.String(), want)
+				}
+			})
+		}
+	}
+}
+
+func TestDiscoveryAndFirstAskSerializeFolderRegistration(t *testing.T) {
+	for _, first := range []string{"registration", "discovery"} {
+		t.Run(first, func(t *testing.T) {
+			e := newFakeEnv(t)
+			ageFolder(t, e.out, 2*time.Hour)
+			c := mustCaller(t, "claude:race")
+			ask, sweep := e.cfg, e.cfg
+			acquired, contending, resume := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			stop := func(event string) func(string, string) {
+				return func(got, path string) {
+					if got == event {
+						close(acquired)
+						<-resume
+					}
+				}
+			}
+			waiting := func(got, path string) {
+				if got == "waiting-folder-lock" {
+					select {
+					case <-contending:
+					default:
+						close(contending)
+					}
+				}
+			}
+			askDone, sweepDone := make(chan error, 1), make(chan error, 1)
+			answer := e.answer()
+			runAsk := func() { askDone <- Ask(t.Context(), ask, c, "claude", "", e.request, answer) }
+			runSweep := func() { sweepDone <- Sweep(sweep, 1) }
+			if first == "registration" {
+				ask.hook = stop("registering")
+				sweep.hook = waiting
+				go runAsk()
+				<-acquired
+				go runSweep()
+			} else {
+				sweep.hook = stop("before-rmdir")
+				ask.hook = waiting
+				go runSweep()
+				<-acquired
+				go runAsk()
+			}
+			select {
+			case <-contending:
+			case <-time.After(5 * time.Second):
+				close(resume)
+				t.Fatal("second operation did not reach the shared lock")
+			}
+			close(resume)
+			requireOK(t, <-sweepDone)
+			err := <-askDone
+			if first == "registration" {
+				requireOK(t, err)
+				if !exists(answer) {
+					t.Fatal("lost registered answer")
+				}
+			} else {
+				if err == nil || exists(filepath.Join(e.cfg.callerDir(c), foldersFile)) {
+					t.Fatal("registered a removed folder")
+				}
+			}
+		})
+	}
+}
+
+func TestFallbackKeepsClaimsAndCountInPlace(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:fallback")
+	dir := e.cfg.callerDir(c)
+	old := privateFolder(t, filepath.Join(e.root, "parle.previous"))
+	ageFolder(t, old, 2*time.Hour)
+	registerFolder(t, e, c, old)
+	base := time.Now()
+	e.cfg.Now = func() time.Time {
+		if exists(filepath.Join(e.log, "order")) {
+			return base.Add(31 * time.Minute)
+		}
+		return base
+	}
+	t.Setenv("FAKE_FAIL_CODEX", "1")
+	sweep := e.cfg
+	sweepDone := make(chan error, 1)
+	waiting := make(chan struct{})
+	sweep.hook = func(event, path string) {
+		if event == "waiting-folder-lock" {
+			select {
+			case <-waiting:
+			default:
+				close(waiting)
+			}
+		}
+	}
+	before := map[string]fs.FileInfo{}
+	e.cfg.hook = func(event, path string) {
+		if event == "before-state-removal" && path == dir && len(before) == 0 {
+			for _, name := range []string{foldersFile, budgetFile} {
+				info, err := os.Lstat(filepath.Join(dir, name))
+				requireOK(t, err)
+				before[name] = info
+			}
+			go func() { sweepDone <- Sweep(sweep, 1) }()
+			<-waiting
+		}
+	}
+	err := Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer())
+	if !isLimit(err) || len(before) == 0 {
+		t.Fatalf("deadline fallback: %v", err)
+	}
+	requireOK(t, <-sweepDone)
+	claims, err := readClaims(dir)
+	requireOK(t, err)
+	if len(claims) != 2 || !exists(old) || readBudget(t, e, c).Asks != 1 {
+		t.Fatal("lost fallback claims or budget", claims)
+	}
+	// Neither record was removed or rewritten during the fallback.
+	for name, was := range before {
+		now, err := os.Lstat(filepath.Join(dir, name))
+		requireOK(t, err)
+		if !os.SameFile(was, now) || !now.ModTime().Equal(was.ModTime()) {
+			t.Errorf("fallback rewrote %s", name)
+		}
+	}
+	requireOK(t, End(e.cfg, c, false))
+	if exists(old) || exists(e.out) {
+		t.Fatal("claimed folders survived end")
+	}
+}
+
+func TestFailedFallbackRetirementKeepsRecords(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:fallback")
+	old := privateFolder(t, filepath.Join(e.root, "parle.previous"))
+	registerFolder(t, e, c, old)
+	t.Setenv("FAKE_FAIL_CODEX", "1")
+	e.cfg.removeState = func(path string) error {
+		if filepath.Base(path) == reviewerFile {
+			return errors.New("injected removal failure")
+		}
+		return os.RemoveAll(path)
+	}
+	err := Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer())
+	if err == nil || !strings.Contains(err.Error(), "injected removal failure") || e.calls("claude") != 0 {
+		t.Fatalf("fallback after a failed retirement = %v", err)
+	}
+	claims, err := readClaims(e.cfg.callerDir(c))
+	requireOK(t, err)
+	if len(claims) != 2 || readBudget(t, e, c).Asks != 1 {
+		t.Fatal("failed fallback retirement lost records", claims)
+	}
+	e.cfg.removeState = nil
+	for _, p := range []string{old, e.out} {
+		ageFolder(t, p, 2*time.Hour)
+	}
+	requireOK(t, Sweep(e.cfg, 1))
+	if !exists(old) || !exists(e.out) {
+		t.Fatal("sweep removed a claimed folder after a failed fallback")
+	}
+}
+
+func TestFailedRetirementProtectsClaimsThroughItsSweep(t *testing.T) {
+	for _, competing := range []bool{false, true} {
+		t.Run(fmt.Sprint("competing=", competing), func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "claude:partial")
+			nested := privateFolder(t, filepath.Join(e.root, "parent/parle.nested"))
+			for _, p := range []string{e.out, nested} {
+				registerFolder(t, e, c, p)
+				ageFolder(t, p, 2*time.Hour)
+			}
+			dir := e.cfg.callerDir(c)
+			requireOK(t, writeLine(filepath.Join(dir, retirePendingFile), ""))
+			// In the competing case, a second retirable caller claims the same
+			// folder, so the competing sweep runs recorded cleanup too. Its name
+			// sorts after the failing caller's, so the competing sweep reaches it.
+			zeta := mustCaller(t, "claude:zeta")
+			if competing {
+				registerFolder(t, e, zeta, e.out)
+				requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(zeta), retirePendingFile), ""))
+			}
+			other := e.cfg
+			var otherOut strings.Builder
+			other.Stdout = &otherOut
+			waiting := make(chan struct{})
+			done := make(chan error, 1)
+			other.hook = func(event, path string) {
+				if event == "waiting-folder-lock" {
+					select {
+					case <-waiting:
+					default:
+						close(waiting)
+					}
+				}
+			}
+			observed := false
+			e.cfg.removeState = func(dir string) error {
+				requireOK(t, os.Remove(filepath.Join(dir, foldersFile)))
+				// A competing command cannot enter the critical section while
+				// retirement is incomplete: a full sweep tries recorded cleanup
+				// and stale discovery of the claimed folders.
+				if competing {
+					go func() { done <- Sweep(other, 1) }()
+				} else {
+					go func() { done <- other.withFolderLock(func() error { return nil }) }()
+				}
+				<-waiting
+				observed = exists(e.out) && exists(nested)
+				return errors.New("partial state removal")
+			}
+			if err := Sweep(e.cfg, 1); err == nil || !observed {
+				t.Fatal("expected partial retirement", err)
+			}
+			requireOK(t, <-done)
+			if !exists(nested) {
+				t.Fatal("lost the nested folder")
+			}
+			if competing {
+				if exists(e.cfg.callerDir(zeta)) || !strings.Contains(otherOut.String(), "parle: removed "+e.out+"\n") {
+					t.Fatalf("competing sweep did not retire the second caller and its folder: %q", otherOut.String())
+				}
+			} else {
+				if !exists(e.out) {
+					t.Fatal("failed sweep lost a folder")
+				}
+				e.cfg.removeState = nil
+				requireOK(t, Sweep(e.cfg, 1))
+			}
+			// A later stale scan recovers only the eligible direct child.
+			if exists(e.out) || !exists(nested) {
+				t.Fatal("incorrect later discovery")
+			}
+		})
+	}
+}
+
+func TestDiscoveryProtectsActiveComparisonUntilItExits(t *testing.T) {
+	for _, outcome := range []string{"success", "failure", "cancel"} {
+		t.Run(outcome, func(t *testing.T) {
+			e := newFakeEnv(t)
+			ageFolder(t, e.out, 2*time.Hour)
+			signal := filepath.Join(e.root, "resume")
+			t.Setenv("FAKE_WAIT", signal)
+			if outcome == "failure" {
+				t.Setenv("FAKE_FAIL_CLAUDE", "1")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c := mustCaller(t, "claude:comparison")
+			done := make(chan error, 1)
+			go func() { _, err := Compare(ctx, e.cfg, c, "", "", e.request, e.out); done <- err }()
+			deadline := time.After(5 * time.Second)
+			for !exists(filepath.Join(e.log, "claude-0.started")) {
+				select {
+				case err := <-done:
+					t.Fatalf("comparison ended early: %v", err)
+				case <-deadline:
+					t.Fatal("comparison never started")
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			requireOK(t, Sweep(e.cfg, 0))
+			if !exists(e.out) {
+				t.Fatal("removed active comparison output")
+			}
+			if outcome == "cancel" {
+				cancel()
+			}
+			requireOK(t, writeLine(signal, "resume"))
+			if err := <-done; (err == nil) != (outcome == "success") {
+				t.Fatalf("comparison %s: %v", outcome, err)
+			}
+			requireOK(t, End(e.cfg, c, false))
+			if !exists(e.out) {
+				t.Fatal("end removed comparison output")
+			}
+			if outcome == "success" && (!exists(filepath.Join(e.out, "own.md")) || !exists(filepath.Join(e.out, "other.md"))) {
+				t.Fatal("missing comparison answer")
+			}
+			ageFolder(t, e.out, 2*time.Hour)
+			requireOK(t, Sweep(e.cfg, 1))
+			if exists(e.out) {
+				t.Fatal("comparison retained its claim")
+			}
+		})
+	}
+}
+
+func TestSweepRetiresDeadOwnerAndKeepsLiveOrBusyClaims(t *testing.T) {
+	e := newFakeEnv(t)
+	e.cfg.Alive = func(pid int) bool { return pid == 2 }
+	for i, name := range []string{"dead", "live", "busy"} {
+		c := mustCaller(t, "claude:"+name)
+		path := privateFolder(t, filepath.Join(e.root, "parle."+name))
+		registerFolder(t, e, c, path)
+		requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(c), pidFile), fmt.Sprint(i+1)))
+		if name == "busy" {
+			ageFolder(t, path, 2*time.Hour)
+			release, err := e.cfg.lock(c)
+			requireOK(t, err)
+			defer release()
+		}
+	}
+	requireOK(t, Sweep(e.cfg, 1))
+	if exists(filepath.Join(e.root, "parle.dead")) || !exists(filepath.Join(e.root, "parle.live")) || !exists(filepath.Join(e.root, "parle.busy")) {
+		t.Fatal("incorrect retirement or discovery")
+	}
+}
+
+func TestSharedTempRootCannotBecomePrivateState(t *testing.T) {
+	e := newFakeEnv(t)
+	e.cfg.StateRoot = e.root
+	requireOK(t, os.Chmod(e.root, 0755))
+	ageFolder(t, e.out, 2*time.Hour)
+	for _, op := range []func() error{
+		func() error { return Sweep(e.cfg, 1) },
+		func() error { return End(e.cfg, mustCaller(t, "claude:s"), false) },
+	} {
+		if err := op(); err == nil || !strings.Contains(err.Error(), "private folder") {
+			t.Fatalf("shared temp root: %v", err)
+		}
+	}
+	info, err := os.Stat(e.root)
+	requireOK(t, err)
+	if info.Mode().Perm() != 0755 || !exists(e.out) {
+		t.Fatal("changed shared temp root or its contents")
+	}
+}
+
+func TestRetirementActsOnlyOnTheOpenedSessionFolder(t *testing.T) {
+	for _, when := range []string{"after opening", "during a failing archive"} {
+		t.Run(when, func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "claude:s1")
+			requireOK(t, Ask(t.Context(), e.cfg, c, "codex", "", e.request, e.answer()))
+			dir := e.cfg.callerDir(c)
+			replace := func() {
+				requireOK(t, os.Rename(dir, dir+".orig"))
+				privateFolder(t, dir)
+				requireOK(t, writeLine(filepath.Join(dir, reviewerFile), "claude"))
+				requireOK(t, writeLine(filepath.Join(dir, "sentinel"), "replacement"))
+			}
+			if when == "after opening" {
+				e.cfg.hook = func(event, path string) {
+					if event == "state-opened" && path == dir {
+						e.cfg.hook = nil
+						replace()
+					}
+				}
+			} else {
+				t.Setenv("FAKE_ARCHIVE", "fail")
+				t.Setenv("FAKE_ARCHIVE_SWAP", dir)
+			}
+			err := End(e.cfg, c, false)
+			if err == nil || !strings.Contains(err.Error(), "was replaced during retirement") {
+				t.Fatalf("end = %v, want the replacement refusal", err)
+			}
+			if readTrim(filepath.Join(dir, "sentinel")) != "replacement" || exists(filepath.Join(dir, retirePendingFile)) {
+				t.Fatal("retirement changed the replacement folder")
+			}
+		})
+	}
+}
+
+func TestFallbackNeverRewritesTheExchangeRecord(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:s1")
+	dir := e.cfg.callerDir(c)
+	t.Setenv("FAKE_FAIL_CODEX", "1")
+	var before fs.FileInfo
+	e.cfg.hook = func(event, path string) {
+		if event == "before-state-removal" && path == dir && before == nil {
+			info, err := os.Lstat(filepath.Join(dir, budgetFile))
+			requireOK(t, err)
+			before = info
+		}
+	}
+	requireOK(t, Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer()))
+	after, err := os.Lstat(filepath.Join(dir, budgetFile))
+	requireOK(t, err)
+	if e.calls("claude") != 1 || before == nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("the fallback rewrote the exchange record")
+	}
+	if b := readBudget(t, e, c); b.Asks != 1 {
+		t.Fatalf("record after fallback = %+v", b)
+	}
+}
+
+func TestMalformedOwnRecordStopsEndBeforeArchiving(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:s1")
+	requireOK(t, Ask(t.Context(), e.cfg, c, "codex", "", e.request, e.answer()))
+	requireOK(t, writeLine(filepath.Join(e.cfg.callerDir(c), foldersFile), "bad"))
+	err := End(e.cfg, c, false)
+	if err == nil || !strings.Contains(err.Error(), "invalid folder record") || exists(filepath.Join(e.log, "archived")) {
+		t.Fatalf("end with a malformed own record = %v", err)
+	}
+}
+
+func TestSecondComparisonCannotShareALeasedOutdir(t *testing.T) {
+	e := newFakeEnv(t)
+	signal := filepath.Join(e.root, "resume")
+	t.Setenv("FAKE_WAIT", signal)
+	c := mustCaller(t, "claude:s1")
+	done := make(chan error, 1)
+	go func() { _, err := Compare(t.Context(), e.cfg, c, "", "", e.request, e.out); done <- err }()
+	deadline := time.After(5 * time.Second)
+	for !exists(filepath.Join(e.log, "claude-0.started")) {
+		select {
+		case err := <-done:
+			t.Fatalf("comparison ended early: %v", err)
+		case <-deadline:
+			t.Fatal("comparison never started")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	calls := e.calls("claude") + e.calls("codex")
+	_, err := Compare(t.Context(), e.cfg, mustCaller(t, "codex:c2"), "", "", e.request, e.out)
+	if err == nil || !strings.Contains(err.Error(), "is in use by another parle call") || e.calls("claude")+e.calls("codex") != calls {
+		t.Fatalf("second comparison = %v", err)
+	}
+	requireOK(t, writeLine(signal, "resume"))
+	requireOK(t, <-done)
+	if !exists(filepath.Join(e.out, "own.md")) || !exists(filepath.Join(e.out, "other.md")) {
+		t.Fatal("the first comparison lost an answer")
+	}
+}
+
+func TestReRegistrationStoresTheNewestPath(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:s")
+	alias := filepath.Join(t.TempDir(), "alias")
+	requireOK(t, os.Symlink(e.root, alias))
+	e.cfg.TempRoots = append(e.cfg.TempRoots, alias)
+	registerFolder(t, e, c, filepath.Join(alias, filepath.Base(e.out)))
+	registerFolder(t, e, c, e.out)
+	claims, err := readClaims(e.cfg.callerDir(c))
+	requireOK(t, err)
+	if len(claims) != 1 || claims[0].Path != e.out {
+		t.Fatalf("claims = %v, want only %s", claims, e.out)
 	}
 }

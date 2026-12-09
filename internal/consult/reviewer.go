@@ -46,6 +46,13 @@ var claudeReading = []string{
 // call; Codex refuses it together with sandbox_mode, so parle passes no -s.
 const codexProfile = "parle"
 
+// codexShellNote tells a Codex reviewer which shell to run. Codex runs the
+// user's login shell by default, and a login shell outside the system
+// folders, such as a Homebrew shell, cannot load its libraries under the
+// profile, so the reviewer would lose a turn to the failed start.
+const codexShellNote = `If you need a shell command for this read-only review, pass shell "/bin/sh" and login false ` +
+	`to exec_command: the user's login shell may not start under this session's file permissions.`
+
 type reviewerCall struct {
 	ctx     context.Context
 	cfg     Config
@@ -265,7 +272,8 @@ func (c reviewerCall) codex() result {
 		"-c", "analytics.enabled=false",
 		"-c", "model_reasoning_effort="+tomlString(c.cfg.effort()),
 		"-c", "default_permissions="+tomlString(codexProfile),
-		"-c", "permissions."+codexProfile+".filesystem="+profile)
+		"-c", "permissions."+codexProfile+".filesystem="+profile,
+		"-c", "developer_instructions="+tomlString(codexShellNote))
 	if c.model != "" {
 		args = append(args, "-m", c.model)
 	}

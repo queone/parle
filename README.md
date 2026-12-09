@@ -49,6 +49,7 @@ parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
 - The stdin form stays supported: without REQUEST and ANSWER, parle reads the request on stdin and writes only the
   answer bytes to stdout; it refuses a terminal or an empty stdin.
 - CALLER is the working agent's own session: `claude:<session-id>` or `codex:<session-id>`.
+  parle refuses a session id that contains `-compare-`, which names comparison sessions.
 - Without CALLER, parle uses `claude:$CLAUDE_CODE_SESSION_ID`, else `codex:$CODEX_THREAD_ID`, in that order, and
   fails with an error naming both variables when neither is set.
   An argument that starts with `claude:` or `codex:` is always CALLER.
@@ -108,9 +109,26 @@ parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR
 - `compare` is a separate comparison operation, so it neither uses nor is limited by the caller's exchange.
 - parle writes the reviewer's answer to a new ANSWER file, or to stdout without one.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
-- `parle end [CALLER]` retires the caller's reviewer session, clears its exchange, and prints the exchange's
-  total time since its first ask and the asks it used.
+- `parle end [-k, --keep] [CALLER]` retires the caller's reviewer session, clears its exchange, and prints the exchange's
+  total time since its first ask and the asks it used. It removes registered file-form ask folders, including
+  folders registered for failed asks. Pass `-k` or `--keep` to keep them at retirement.
 - `parle sweep [HOURS]` retires the sessions whose caller ended, or that went unused for HOURS, 24 by default.
+  It removes their registered folders at any depth under the current temp roots. It also scans directly below
+  `$TMPDIR` (the system temp folder by default) and `/tmp` for private, user-owned `parle.*` folders.
+  Discovery requires the folder and every entry to be older than HOURS and at least one hour old.
+  Discovery can remove folders that sessions using another state root left, and folders that `end -k` kept,
+  once they are old enough.
+- Cleanup checks a recorded folder's device, inode, and birth time, so a new folder that reuses a deleted
+  folder's inode is kept. Where the filesystem reports no birth time, cleanup keeps recorded folders and says
+  why. Cleanup refuses symlinks and nonregular entries, rechecks each file just before removing it, and
+  preserves folders another exchange using the same state root claims.
+- parle protects folders against other parle commands through a shared lock. Against other processes of the
+  same user it only narrows the race: concurrent changes or I/O errors can leave a partly emptied folder.
+  Use output folders outside session state trees. A temp root used as session state
+  must be private and owned by the user running parle. In such a root, a folder that another program makes with a
+  caller-like name, such as `claude-notes`, and a `reviewer` file naming `claude` or `codex` can be retired as a
+  session once stale. An active comparison protects its
+  output until it finishes; later sweeps can remove the folder once stale.
 - `parle --help` lists every command and setting.
 
 parle writes no harness settings.
@@ -164,6 +182,7 @@ prefix_rule(
 - The allowed commands run outside the Codex sandbox, and parle itself keeps them to a consultation: ANSWER and
   OUTDIR must be parle folders, CALLER must be the session the environment names, and MODEL may not look like an
   option.
+- The allowed `parle end` removes the exchange's registered folders by default.
 - `compare` prompts because it runs two reviewers outside the exchange limit; `sweep` prompts because it retires
   other callers' sessions.
 - A parle command that these rules do not name falls to Codex's other policies.
@@ -211,12 +230,19 @@ Residual risks:
   reports the recorded version; otherwise parle removes its own state and prints the session ID to archive by hand.
 - These limits stop a reviewer model that reads too much, including through prompt injection in a reviewed file.
   They do not protect against a compromised CLI binary.
+- The read limits were checked live only on Claude Code 2.1.339 and Codex CLI 0.173.0, on macOS. Each limit is the
+  CLI's own, so check it again before relying on another CLI version or operating system; `arch.md` describes the
+  check.
 - A Claude reviewer runs with `--permission-mode plan`, only the Read, Grep, and Glob tools, and no MCP server.
 - A reviewer runs at parle's own effort level, `high` by default, so a review does not inherit the effort set for
   interactive work; set `PARLE_EFFORT` to `low`, `medium`, `high`, `xhigh`, or `max` to change it. It sets a Claude
   reviewer's `--effort` and a Codex reviewer's `model_reasoning_effort`.
   In one measured review, `xhigh` took 2.5 times as long and cost 2.4 times as much as `high`.
 - A Codex reviewer uses the Codex default model unless `-m` names one.
+- A Codex reviewer is told, through Codex's `developer_instructions`, to pass `shell "/bin/sh"` and `login false` to
+  `exec_command`, since Codex otherwise starts the user's login shell, and a login shell outside the system folders,
+  such as a Homebrew shell, cannot start under the profile. This replaces any `developer_instructions` that a system
+  Codex config sets; admin guidance that must coexist belongs in `additional_developer_instructions`.
 - An interrupt or termination signal stops an ask, removes the copies, and keeps the reviewer session for the next
   ask to resume; a stopped ask never falls back.
 - Each call has a ten-minute limit; set `PARLE_LIMIT` in seconds to change it.

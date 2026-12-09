@@ -2,6 +2,46 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.14.0
+
+Added:
+- `parle end` removes the `parle.*` folders that the exchange registered, including folders of failed asks.
+- `end -k, --keep` keeps those folders and prints a `kept` line for each.
+- `parle sweep` removes the registered folders of each caller it retires, whatever their age.
+- `parle sweep` removes stale private `parle.*` folders directly below `$TMPDIR` and `/tmp`, at least one hour old.
+- A file-form ask records its answer folder before it copies shared files, so a failed ask still records it.
+- Three platform files read a folder's birth time: `stat` on macOS, `statx` on Linux, none elsewhere.
+- A Codex reviewer is told to run `/bin/sh` without a login shell, since a Homebrew login shell cannot start
+  under the profile.
+
+Changed:
+- A folder's identity is now its device, inode, and birth time, so a folder that reuses an inode is not mistaken.
+- Cleanup keeps a folder that another caller claims, holds anything but regular files, or changed during cleanup.
+- Each refusal prints `parle: kept <folder>: <reason>` on stderr and does not fail the command.
+- A fallback keeps the folder record and the exchange record in place, so no claim or count goes missing.
+- parle refuses a session id that contains `-compare-`, which names comparison sessions.
+- `end` takes the session-folder lock, so it never retires a folder that an active comparison uses.
+- `compare` takes an exclusive lock on OUTDIR, so two comparisons cannot share one folder.
+- `arch.md` names the CLI versions and the operating system on which the read limits were checked.
+
+Deferred:
+- State locks that work on Linux NFS, since parle is checked only on macOS and the fix changes the lock mechanism.
+
+Decisions:
+- `sweep` removes a retired caller's recorded folders whatever their age (Director, 2026-12-08).
+- Stale discovery uses HOURS, but never less than one hour, even for `sweep 0` (Director, 2026-12-08).
+- parle guarantees safety only against other parle commands; for other processes it narrows races
+  (Director, 2026-12-08).
+- Cleanup keeps a recorded folder when the filesystem reports no birth time; publication then compares device and inode.
+- The state layout stays; parle refuses `-compare-` caller ids instead of moving comparisons (Director, 2026-12-08).
+- Linux birth-time code is assumed to work until a Linux user reports otherwise (Director, 2026-12-08).
+
+Risks:
+- Linux birth time and the `O_NOFOLLOW` file open were neither compiled after the last change nor run on Linux.
+- On macOS, backdating a folder's modified time moves its birth time, so `end` keeps that folder as replaced.
+- Other processes of the same user can still race with cleanup and leave a partly emptied folder.
+- In a temp folder that is also the state folder, a stale caller-named folder from another program can be retired.
+
 ## v0.13.0
 
 Added:

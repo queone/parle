@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.14.0 | AC14 end/sweep remove parle folders; Codex uses /bin/sh; read-limit scope noted |
 | 0.13.0 | AC13 Reviewers read only -f named files; show Codex's failure reasons |
 | 0.12.0 | Request header names the caller's directory, so reviewers find relative paths |
 | 0.11.1 | AC12 Adopt Govna v0.129.0; add plan.md IE10 and reflow plan.md lines |

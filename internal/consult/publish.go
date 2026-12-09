@@ -3,11 +3,15 @@ package consult
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // parlePrefix starts the name of every folder that parle writes answers into.
@@ -46,7 +50,7 @@ type tempRoot struct {
 // roots lists the temp roots: os.TempDir() and /tmp, unless a test replaces
 // them. A root that does not resolve is left out.
 func (cfg Config) roots() []tempRoot {
-	given := cfg.tempRoots
+	given := cfg.TempRoots
 	if given == nil {
 		given = []string{os.TempDir(), "/tmp"}
 	}
@@ -194,7 +198,10 @@ func (cfg Config) openParleFolder(dir string) (*os.Root, error) {
 		w.root.Close()
 		return nil, fmt.Errorf("%s %s; %s", dir, why, folderHint)
 	}
-	if w.depth == 0 {
+	if cfg.reservedOutput(dir) {
+		return refuse("overlaps session state")
+	}
+	if w.depth == 0 || cfg.isTempRoot(dir) {
 		return refuse("is a temp folder itself, not a folder below one")
 	}
 	if why := parleFolderNameProblem(w.name); why != "" {
@@ -211,30 +218,34 @@ func (cfg Config) openParleFolder(dir string) (*os.Root, error) {
 
 // checkNewAnswer refuses path unless its folder is a parle folder and the
 // file does not exist yet.
-func (cfg Config) checkNewAnswer(path string) error {
+func (cfg Config) checkNewAnswer(path string) (folderClaim, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return fmt.Errorf("resolve answer path %s: %w", path, err)
+		return folderClaim{}, fmt.Errorf("resolve answer path %s: %w", path, err)
 	}
 	root, err := cfg.openParleFolder(filepath.Dir(abs))
 	if err != nil {
-		return err
+		return folderClaim{}, err
 	}
 	defer root.Close()
 	_, err = root.Lstat(filepath.Base(abs))
 	if err == nil {
-		return fmt.Errorf("%s already exists; pass a new file name for each answer, so an old answer is never read as new", abs)
+		return folderClaim{}, fmt.Errorf("%s already exists; pass a new file name for each answer, so an old answer is never read as new", abs)
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("inspect %s: %w", abs, err)
+		return folderClaim{}, fmt.Errorf("inspect %s: %w", abs, err)
 	}
-	return nil
+	id, err := cfg.rootIdentity(root)
+	if err != nil {
+		return folderClaim{}, err
+	}
+	return folderClaim{filepath.Dir(abs), id}, nil
 }
 
 // publish writes data to path as a new file in a parle folder. It creates
 // the file through the opened folder's handle, exclusively, so it never
 // writes over a file or through a symlink, and removes a partly written file.
-func (cfg Config) publish(path string, data []byte) error {
+func (cfg Config) publish(path string, data []byte, expected folderID) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("resolve answer path %s: %w", path, err)
@@ -244,6 +255,13 @@ func (cfg Config) publish(path string, data []byte) error {
 		return err
 	}
 	defer root.Close()
+	id, err := cfg.rootIdentity(root)
+	if err != nil {
+		return err
+	}
+	if !id.sameFolder(expected) {
+		return errors.New("answer folder changed since registration; use a fresh output folder")
+	}
 	base := filepath.Base(abs)
 	cfg.hookAt(hookCreate, abs)
 	f, err := root.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -269,12 +287,12 @@ func (cfg Config) publish(path string, data []byte) error {
 // publishStaged publishes a compare side's staged answer to path and removes
 // the staged file. When publication fails, the staged file stays, and the
 // error names it.
-func (cfg Config) publishStaged(staged, path string) error {
+func (cfg Config) publishStaged(staged, path string, expected folderID) error {
 	data, err := os.ReadFile(staged)
 	if err != nil {
 		return fmt.Errorf("read the answer: %w", err)
 	}
-	if err := cfg.publish(path, data); err != nil {
+	if err := cfg.publish(path, data, expected); err != nil {
 		return fmt.Errorf("%w; the answer is kept in %s; read it there, then delete it", err, staged)
 	}
 	_ = os.Remove(staged)
@@ -284,18 +302,21 @@ func (cfg Config) publishStaged(staged, path string) error {
 // prepareOutDir makes outDir ready for compare: an existing empty parle
 // folder, or a new parle.* folder that parle creates with mode 0700 in a
 // folder at or below a temp root. It returns outDir as an absolute path.
-func (cfg Config) prepareOutDir(outDir string) (string, error) {
+func (cfg Config) prepareOutDir(outDir string) (string, *os.File, error) {
 	abs, err := filepath.Abs(outDir)
 	if err != nil {
-		return "", fmt.Errorf("resolve output folder %s: %w", outDir, err)
+		return "", nil, fmt.Errorf("resolve output folder %s: %w", outDir, err)
+	}
+	if cfg.reservedOutput(abs) || cfg.isTempRoot(abs) {
+		return "", nil, fmt.Errorf("%s overlaps a temp root or session state; %s", abs, folderHint)
 	}
 	name := filepath.Base(abs)
 	if why := parleFolderNameProblem(name); why != "" {
-		return "", fmt.Errorf("%s %s; %s", abs, why, folderHint)
+		return "", nil, fmt.Errorf("%s %s; %s", abs, why, folderHint)
 	}
 	parent, err := cfg.walk(filepath.Dir(abs))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	_, err = parent.root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -308,23 +329,32 @@ func (cfg Config) prepareOutDir(outDir string) (string, error) {
 	}
 	parent.root.Close()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	root, err := cfg.openParleFolder(abs)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer root.Close()
 	d, err := root.Open(".")
 	if err != nil {
-		return "", fmt.Errorf("read output folder %s: %w", abs, err)
+		return "", nil, fmt.Errorf("read output folder %s: %w", abs, err)
 	}
-	names, _ := d.Readdirnames(1)
-	d.Close()
+	// An exclusive lease keeps a second comparison, and cleanup, out of OUTDIR.
+	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		d.Close()
+		return "", nil, fmt.Errorf("%s is in use by another parle call (%v); pass a new OUTDIR", abs, err)
+	}
+	names, err := d.Readdirnames(1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		d.Close()
+		return "", nil, fmt.Errorf("inspect %s: %w", abs, err)
+	}
 	if len(names) > 0 {
-		return "", fmt.Errorf("%s is not empty; pass an empty or new OUTDIR so runs do not mix", abs)
+		d.Close()
+		return "", nil, fmt.Errorf("%s is not empty; pass an empty or new OUTDIR so runs do not mix", abs)
 	}
-	return abs, nil
+	return abs, d, nil
 }
 
 func (cfg Config) hookAt(event, name string) {
@@ -357,4 +387,256 @@ func (cfg Config) writeTo(f *os.File, data []byte) error {
 	}
 	_, err := f.Write(data)
 	return err
+}
+
+// fileKey names a file by device and inode, across path spellings. A claim
+// protects every folder with its key, even one whose birth time differs.
+type fileKey struct {
+	Device uint64
+	Inode  uint64
+}
+
+// folderID identifies an opened directory across path spellings. Birth tells
+// a folder from a later one that reuses its inode.
+type folderID struct {
+	Device uint64
+	Inode  uint64
+	// Birth is the birth time in nanoseconds since the epoch; 0 means the
+	// filesystem reported none.
+	Birth int64
+}
+
+func (id folderID) key() fileKey { return fileKey{id.Device, id.Inode} }
+
+// sameFolder reports whether id and want name one folder for publication: the
+// same device and inode, and the same birth time when both have one.
+func (id folderID) sameFolder(want folderID) bool {
+	if id.key() != want.key() {
+		return false
+	}
+	return id.Birth == 0 || want.Birth == 0 || id.Birth == want.Birth
+}
+
+// recordedFolder explains why cleanup may not treat id as the folder recorded
+// as want, or returns "" when it may.
+func (id folderID) recordedFolder(want folderID) string {
+	if id.key() != want.key() {
+		return "recorded folder was replaced"
+	}
+	if id.Birth == 0 || want.Birth == 0 {
+		return "the filesystem reports no birth time, so parle cannot tell the recorded folder from a replacement"
+	}
+	if id.Birth != want.Birth {
+		return "recorded folder was replaced"
+	}
+	return ""
+}
+
+type folderClaim struct {
+	Path string
+	ID   folderID
+}
+
+// identity gives a file's device and inode, without a birth time.
+func identity(info fs.FileInfo) folderID {
+	st := info.Sys().(*syscall.Stat_t)
+	return folderID{Device: uint64(st.Dev), Inode: uint64(st.Ino)}
+}
+
+// fileIdentity identifies an open folder, birth time included.
+func (cfg Config) fileIdentity(f *os.File) (folderID, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return folderID{}, err
+	}
+	id := identity(info)
+	if cfg.birth != nil {
+		id.Birth = cfg.birth(f)
+	} else {
+		id.Birth = birthTime(f)
+	}
+	return id, nil
+}
+
+// rootIdentity identifies the folder that root has open.
+func (cfg Config) rootIdentity(root *os.Root) (folderID, error) {
+	f, err := root.Open(".")
+	if err != nil {
+		return folderID{}, err
+	}
+	defer f.Close()
+	return cfg.fileIdentity(f)
+}
+
+func (cfg Config) isTempRoot(path string) bool {
+	for _, r := range cfg.roots() {
+		if contains(path, r.resolved) {
+			return true
+		}
+	}
+	return false
+}
+
+// reservedOutput protects the state root and the subtrees used by retirement.
+// A state root may itself be a private temp root with ordinary outputs beside sessions.
+func (cfg Config) reservedOutput(path string) bool {
+	if contains(path, cfg.StateRoot) {
+		return true
+	}
+	for dir := physical(path); ; dir = filepath.Dir(dir) {
+		if isCallerKey(strings.ToLower(filepath.Base(dir))) && sameDirectory(filepath.Dir(dir), cfg.StateRoot) {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
+}
+
+func sameDirectory(a, b string) bool {
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	return err == nil && os.SameFile(ai, bi)
+}
+
+// incompleteError reports a cleanup that stopped after deletion began. It
+// wraps no cause, so no caller mistakes it for a folder that was already gone.
+type incompleteError struct{ msg string }
+
+func (e incompleteError) Error() string { return e.msg }
+
+func incomplete(format string, args ...any) error {
+	return incompleteError{fmt.Sprintf(format, args...)}
+}
+
+// cleanFolder checks all entries before the first unlink, and each entry
+// again just before its unlink. The final rmdir operates through the
+// inspected parent and can only remove an empty directory.
+func (cfg Config) cleanFolder(path string, expected *folderID, claims map[fileKey]bool, cutoff *time.Time) error {
+	root, err := cfg.openParleFolder(path)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	id, err := cfg.fileIdentity(dir)
+	if err != nil {
+		return err
+	}
+	if expected != nil {
+		if why := id.recordedFolder(*expected); why != "" {
+			return errors.New(why)
+		}
+	}
+	if claims[id.key()] {
+		return errors.New("another caller still claims this folder")
+	}
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return fmt.Errorf("folder is in use: %w", err)
+	}
+	if cutoff != nil && !info.ModTime().Before(*cutoff) {
+		return nil
+	}
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	// Each file stays open until its unlink, so its inode cannot be reused
+	// by a replacement before the recheck.
+	files := make([]fs.FileInfo, len(entries))
+	held := make([]*os.File, 0, len(entries))
+	defer func() {
+		for _, f := range held {
+			f.Close()
+		}
+	}()
+	for i, entry := range entries {
+		file, err := root.Lstat(entry.Name())
+		if err != nil {
+			return err
+		}
+		if !file.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", entry.Name())
+		}
+		if cutoff != nil && !file.ModTime().Before(*cutoff) {
+			return nil
+		}
+		f, err := root.OpenFile(entry.Name(), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return fmt.Errorf("open %s: %w", entry.Name(), err)
+		}
+		held = append(held, f)
+		opened, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !opened.Mode().IsRegular() || !os.SameFile(file, opened) {
+			return fmt.Errorf("%s changed during cleanup", entry.Name())
+		}
+		files[i] = opened
+	}
+	parent, err := cfg.walk(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer parent.root.Close()
+	parentDir, err := parent.root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer parentDir.Close()
+	base := filepath.Base(path)
+	checkName := func() error {
+		named, err := parent.root.Lstat(base)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(info, named) {
+			return errors.New("folder changed during cleanup")
+		}
+		return nil
+	}
+	if err := checkName(); err != nil {
+		return err
+	}
+	for i, entry := range entries {
+		cfg.hookAt("before-unlink", filepath.Join(path, entry.Name()))
+		now, err := root.Lstat(entry.Name())
+		if err != nil {
+			return incomplete("incomplete cleanup at %s: %v", entry.Name(), err)
+		}
+		if !now.Mode().IsRegular() || !os.SameFile(files[i], now) {
+			return incomplete("incomplete cleanup: %s changed during cleanup", entry.Name())
+		}
+		if err := unix.Unlinkat(int(dir.Fd()), entry.Name(), 0); err != nil {
+			return incomplete("incomplete cleanup at %s: %v", entry.Name(), err)
+		}
+		cfg.hookAt("unlinked", filepath.Join(path, entry.Name()))
+	}
+	cfg.hookAt("before-rmdir", path)
+	if err := checkName(); err != nil {
+		return incomplete("incomplete cleanup: %v", err)
+	}
+	if err := unix.Unlinkat(int(parentDir.Fd()), base, unix.AT_REMOVEDIR); err != nil {
+		return incomplete("incomplete cleanup: %v", err)
+	}
+	cfg.folderLine("removed", path)
+	return nil
+}
+
+func (cfg Config) folderLine(action, path string) {
+	if cfg.Stdout != nil {
+		fmt.Fprintf(cfg.Stdout, "parle: %s %s\n", action, path)
+	}
 }

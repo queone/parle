@@ -22,12 +22,9 @@ rules for these items.
   binary, a supply-chain threat already accepted for every tool on PATH, at a high cost: one mechanism per OS, Keychain
   access for Claude, and the network access each CLI still needs.
 
+- IE16: Make parle's state locks work on Linux NFS, since an exclusive `flock` there needs a writable descriptor and
+  parle locks the state folder through a read-only one, so `ask`, `compare`, and cleanup can fail on an NFS state root;
+  deferred by the Director on 2026-12-08 because parle is checked only on macOS and the fix changes the lock mechanism.
+
 ### Open
 
-- IE13: Give a Codex reviewer a shell that starts under parle's permission profile, since Codex's default shell exits
-  with status 134 there because the profile blocks a library it needs, and Codex then loses a turn or two falling back
-  to /bin/sh; verify the chosen shell under the same profile.
-
-- IE14: Name the claude and codex CLI versions and the operating systems that the live read-limit test covers, and
-  rerun that test before parle claims support for another CLI version or operating system, since the read limits are
-  each CLI's own and were observed only on Claude Code 2.1.339 and Codex CLI 0.173.0 on macOS.

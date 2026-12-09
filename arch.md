@@ -173,6 +173,18 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
   Codex reviewer ran `git status` and `git log -1`; every file under `.git` kept its size, times, and hash through
   each ask and `parle end`, while a plain `git status` on a copy rewrote `.git/index`. Repeat this check when parle
   changes a reviewer's flags or a new major or minor version of either CLI is adopted.
+- The read limits are observed too (checked 2026-12-08: Claude Code 2.1.339, Codex CLI 0.173.0, macOS only). Each
+  limit is the CLI's own, so parle claims them only for the versions and operating systems checked. Repeat the check
+  before claiming another CLI version or operating system, and when parle changes a reviewer's flags or profile.
+  With fresh random dummy contents, a new and a resumed ask name one file with `-f`; five outside targets each hold
+  their own sentinel: an unnamed file in the caller's directory, a file in parle's state folder outside scratch, a
+  file in `/tmp`, a file in `$TMPDIR`, and an ordinary file in the home folder. Put the caller's directory and the
+  state folder under `/var/tmp`, which Codex's `:minimal` grant alone covers. A Claude reviewer's session transcript
+  must show Read, Grep, and Glob succeed on the named file and be denied on every target. Codex declines commands its
+  profile denies, so its event log must show the named reads and no sentinel, and `codex sandbox` with the exact
+  profile parle passed, captured by a stand-in codex that logs its arguments, must deny every target and a write to a
+  staged file. Search outside targets only in their own dummy files or folders, never the home or temp folder as a
+  whole.
 - The first release needs only local CLI adapters. A remote adapter, possibly over A2A, comes later and changes
   nothing in the contract layer.
 - A review request sends repository content to a second AI provider, so every adopted dependency must carry less

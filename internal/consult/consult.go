@@ -74,12 +74,20 @@ type Caller struct {
 	ID   string
 }
 
-// ParseCaller accepts claude:<session-id> or codex:<session-id>.
+// compareMark joins a caller's key to a comparison id in a comparison
+// side's state folder name, so no caller id may contain it.
+const compareMark = "-compare-"
+
+// ParseCaller accepts claude:<session-id> or codex:<session-id>, refusing an
+// id that contains -compare-, which names comparison sessions.
 func ParseCaller(s string) (Caller, error) {
 	if !callerPattern.MatchString(s) {
 		return Caller{}, fmt.Errorf("caller %q is not claude:<session-id> or codex:<session-id>; pass the requesting agent's own session id", s)
 	}
 	typ, id, _ := strings.Cut(s, ":")
+	if strings.Contains(id, compareMark) {
+		return Caller{}, fmt.Errorf("caller %q contains %s, which parle reserves for comparison sessions; pass the requesting agent's own session id", s, compareMark)
+	}
 	return Caller{Type: typ, ID: id}, nil
 }
 
@@ -173,8 +181,8 @@ type Config struct {
 	StartTime func(pid int) string
 
 	// Tests replace these; the zero value uses the real one.
-	// tempRoots lists the folders that parle folders may sit below.
-	tempRoots []string
+	// TempRoots lists the folders that parle folders may sit below.
+	TempRoots []string
 	// home is the home folder, which no temp root may be or contain.
 	home string
 	// uid returns the user that runs parle.
@@ -186,6 +194,10 @@ type Config struct {
 	hook func(event, name string)
 	// write writes an answer into its new file.
 	write func(f *os.File, data []byte) error
+	// removeState replaces recursive state removal in partial-failure tests.
+	removeState func(string) error
+	// birth replaces the birth time that identifies an open folder.
+	birth func(*os.File) int64
 	// probeLimit bounds one --version probe; 0 means archiveLimit.
 	probeLimit time.Duration
 }
@@ -569,6 +581,20 @@ const reminder = "parle: address every point: apply it, explain the disagreement
 // lock takes the caller's lock without waiting, so overlapping calls for one
 // caller fail at once.
 func (cfg Config) lock(c Caller) (release func(), _ error) {
+	if err := cfg.checkStateRoot(); err != nil {
+		return nil, err
+	}
+	// In a mixed-use temp root, never turn a pre-existing unrelated directory
+	// into recognizable session state by registering an output inside it.
+	for _, r := range cfg.roots() {
+		if sameDirectory(cfg.StateRoot, r.resolved) {
+			dir := cfg.callerDir(c)
+			if _, err := os.Lstat(dir); err == nil && !recognizedState(dir) {
+				return nil, fmt.Errorf("unrecognized folder at %s; choose a dedicated PARLE_STATE directory", dir)
+			}
+			break
+		}
+	}
 	if err := os.MkdirAll(cfg.StateRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("create state folder %s: %w; check that the state folder is writable", cfg.StateRoot, err)
 	}
@@ -695,7 +721,7 @@ func Ask(ctx context.Context, cfg Config, caller Caller, reviewer, model, reques
 	if err != nil {
 		return err
 	}
-	if err := cfg.checkNewAnswer(answerPath); err != nil {
+	if _, err := cfg.checkNewAnswer(answerPath); err != nil {
 		return err
 	}
 	return cfg.ask(ctx, caller, reviewer, model, request, answerPath, nil, files)
@@ -734,6 +760,22 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		return err
 	}
 	defer release()
+	var claim folderClaim
+	if answerPath != "" {
+		err = cfg.withFolderLock(func() error {
+			var err error
+			cfg.hookAt("registering", answerPath)
+			claim, err = cfg.checkNewAnswer(answerPath)
+			if err != nil {
+				return err
+			}
+			return addClaim(cfg.callerDir(caller), claim)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
 	shared, err := cfg.captureFiles(files)
 	if err != nil {
 		return err
@@ -771,7 +813,14 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		ctx: ctx, dir: dir, reviewer: reviewer, model: model, shared: shared,
 		request: withHeader(caller, shared.files, raw), sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
 		deadline: deadline, windowReason: windowReason,
-		countAsk: func() error { return writeBudget(dir, counted) },
+		// A fallback's second reviewer finds the count already saved, so the
+		// record is never rewritten once it holds this ask.
+		countAsk: func() error {
+			if saved, err := loadBudget(dir); err == nil && saved.Asks == counted.Asks && saved.First.Equal(counted.First) {
+				return nil
+			}
+			return writeBudget(dir, counted)
+		},
 	}
 	var usedModel string
 	spec.reported = &usedModel
@@ -797,7 +846,8 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		}
 		return nil
 	}
-	if err := cfg.publish(answerPath, answer); err != nil {
+	cfg.hookAt("before-publish", answerPath)
+	if err := cfg.publish(answerPath, answer, claim.ID); err != nil {
 		keep = true
 		return fmt.Errorf("%w; the answer is kept in %s until your next parle call; read it there", err, staged)
 	}
@@ -836,15 +886,10 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 	// The ask goes on, so the retired-session line belongs on stderr.
 	quiet := cfg
 	quiet.Stdout = cfg.Stderr
-	if rerr := quiet.retire(spec.dir); rerr != nil {
-		return other, fmt.Errorf("%w; retiring the failed %s session also failed: %v; no fallback was tried", err, other, rerr)
-	}
-	// Retiring removed the caller's folder and its exchange record, so the
-	// record is restored before anything else can end the ask.
-	if spec.countAsk != nil {
-		if rerr := spec.countAsk(); rerr != nil {
-			return other, fmt.Errorf("%w; restoring the exchange record also failed: %v", err, rerr)
-		}
+	// The folder record and the exchange record stay in place throughout, so
+	// no claim or ask count is missing while the shared lock is free.
+	if rerr := quiet.retireState(spec.dir, true, func(remove func() error) error { return remove() }); rerr != nil {
+		return other, fmt.Errorf("%w; retiring the failed %s session failed: %v; no fallback was tried", err, other, rerr)
 	}
 	if !cfg.now().Before(spec.deadline) {
 		cfg.note("parle: %s failed its first ask (%v); the exchange deadline has passed, so no fallback starts\n", other, err)
@@ -890,7 +935,19 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 		return Comparison{}, err
 	}
 	defer shared.remove()
-	outDir, err = cfg.prepareOutDir(outDir)
+	if why := parleFolderNameProblem(filepath.Base(outDir)); why != "" {
+		return Comparison{}, fmt.Errorf("%s %s; %s", outDir, why, folderHint)
+	}
+	var lease *os.File
+	err = cfg.withFolderLock(func() error {
+		outDir, lease, err = cfg.prepareOutDir(outDir)
+		return err
+	})
+	if err != nil {
+		return Comparison{}, err
+	}
+	defer lease.Close()
+	target, err := cfg.fileIdentity(lease)
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -908,17 +965,31 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 			errs = append(errs, fmt.Errorf("comparison cancelled before the %s review", side.label))
 			break
 		}
-		dir := filepath.Join(cfg.StateRoot, caller.key()+"-compare-"+cmp.ID+"-"+side.label)
+		dir := filepath.Join(cfg.StateRoot, caller.key()+compareMark+cmp.ID+"-"+side.label)
 		// The side's answer waits beside its folder, so retiring the folder
 		// never removes an answer that parle could not publish.
 		staged := dir + answerSuffix
 		spec := askSpec{ctx: ctx, dir: dir, reviewer: side.reviewer, model: side.model, shared: shared,
 			request: withHeader(caller, shared.files, request), sum: sha256.Sum256(request),
 			answer: staged, choice: choiceCompare, comparisonID: cmp.ID}
+		if err := os.Mkdir(dir, 0700); err != nil {
+			errs = append(errs, fmt.Errorf("create %s comparison session: %w", side.label, err))
+			continue
+		}
+		active, err := os.Open(dir)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("open %s comparison session: %w", side.label, err))
+			continue
+		}
+		if err := syscall.Flock(int(active.Fd()), syscall.LOCK_SH); err != nil {
+			active.Close()
+			errs = append(errs, fmt.Errorf("lock %s comparison session: %w", side.label, err))
+			continue
+		}
 		if _, err := askOnce(cfg, caller, spec); err != nil {
 			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
 			_ = os.Remove(staged)
-		} else if err := cfg.publishStaged(staged, side.answer); err != nil {
+		} else if err := cfg.publishStaged(staged, side.answer, target); err != nil {
 			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
 		}
 		if _, err := os.Stat(dir); err == nil {
@@ -926,6 +997,7 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 				errs = append(errs, fmt.Errorf("retire the %s review session: %w", side.label, err))
 			}
 		}
+		active.Close()
 	}
 	return cmp, errors.Join(errs...)
 }
@@ -1152,7 +1224,7 @@ func (cfg Config) recordOwner(dir string) {
 // End retires the caller's reviewer session, if it has one, and with it the
 // caller's exchange record. It fails at once while another call holds the
 // caller's lock.
-func End(cfg Config, caller Caller) error {
+func End(cfg Config, caller Caller, keep bool) error {
 	if _, err := os.Stat(cfg.StateRoot); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -1161,15 +1233,27 @@ func End(cfg Config, caller Caller) error {
 		return err
 	}
 	defer release()
-	// Holding the lock, an answer file is one a killed ask left behind.
-	_ = os.Remove(cfg.answerFile(caller))
 	dir := cfg.callerDir(caller)
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
+	}
+	if recognizedState(dir) {
+		// Take the folder lock that sweep honors, so end never retires a
+		// folder, or removes an answer, that a comparison still uses.
+		active, err := os.Open(dir)
+		if err != nil {
+			return fmt.Errorf("open state folder %s: %w", dir, err)
+		}
+		defer active.Close()
+		if err := syscall.Flock(int(active.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			return fmt.Errorf("another parle call is using %s; retry after it finishes", dir)
+		}
+		// Holding both locks, an answer file is one a killed ask left behind.
+		removeStagedAnswer(cfg.answerFile(caller))
 	}
 	// Read the exchange before retire removes it; a damaged record has no total.
 	b, budgetErr := loadBudget(dir)
-	if err := cfg.retire(dir); err != nil {
+	if err := cfg.retireFolders(dir, keep, map[fileKey]bool{}); err != nil {
 		return err
 	}
 	if budgetErr == nil && b.Asks > 0 && cfg.Stdout != nil {
@@ -1188,6 +1272,57 @@ func End(cfg Config, caller Caller) error {
 // otherwise it removes the folder without archiving and prints the session
 // ID. A failed archive keeps the folder marked for the next sweep.
 func (cfg Config) retire(dir string) error {
+	// A comparison owns this unique directory and can fail before recording a reviewer.
+	if !recognizedState(dir) {
+		return syscall.Rmdir(dir)
+	}
+	return cfg.retireState(dir, false, func(remove func() error) error { return remove() })
+}
+
+// removeStagedAnswer removes a staged answer that a killed ask left behind,
+// and nothing that is not a regular file.
+func removeStagedAnswer(path string) {
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		_ = os.Remove(path)
+	}
+}
+
+// retireState keeps the archive operation outside the short folder lock.
+// Its callback runs remove under that lock. It holds the inspected session
+// folder open throughout and removes nothing when a different folder has
+// taken its place. With keepRecords, remove clears the session but keeps the
+// folder record and the exchange record in place, for a fallback.
+func (cfg Config) retireState(dir string, keepRecords bool, transition func(func() error) error) error {
+	unrecognized := fmt.Errorf("unrecognized session state at %s; inspect it before retirement", dir)
+	held, err := os.Open(dir)
+	if err != nil {
+		if !recognizedState(dir) {
+			return unrecognized
+		}
+		return fmt.Errorf("open state folder %s: %w", dir, err)
+	}
+	defer held.Close()
+	cfg.hookAt("state-opened", dir)
+	heldInfo, err := held.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect state folder %s: %w", dir, err)
+	}
+	unchanged := func() error {
+		named, err := os.Lstat(dir)
+		if err != nil || !os.SameFile(heldInfo, named) {
+			return fmt.Errorf("state folder %s was replaced during retirement; parle kept what is there now; inspect it", dir)
+		}
+		return nil
+	}
+	// Recognize the state only once the folder is open, then confirm that the
+	// path still names the open folder, so recognition read the held one.
+	if !recognizedState(dir) {
+		return unrecognized
+	}
+	if err := unchanged(); err != nil {
+		return err
+	}
+
 	kind := readTrim(filepath.Join(dir, reviewerFile))
 	id := readTrim(filepath.Join(dir, idFile))
 	if kind == "codex" && id == "" {
@@ -1206,43 +1341,72 @@ func (cfg Config) retire(dir string) error {
 		} else if now != version {
 			skipped = fmt.Sprintf("%s now reports %s, not the recorded %s", bin, now, version)
 		} else if err := archiveCodex(bin, id); err != nil {
+			if uerr := unchanged(); uerr != nil {
+				return fmt.Errorf("could not archive Codex session %s: %v; %w", id, err, uerr)
+			}
 			_ = writeLine(filepath.Join(dir, retirePendingFile), "")
 			return fmt.Errorf("could not archive Codex session %s: %v; state kept for the next parle sweep", id, err)
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("remove state folder %s: %w", dir, err)
-	}
-	if id == "" || cfg.Stdout == nil {
-		return nil
-	}
-	if skipped != "" {
-		fmt.Fprintf(cfg.Stdout, "parle: removed codex session %s without archiving it (%s); archive it by hand with codex archive %s\n",
-			id, skipped, id)
-		return nil
-	}
-	fmt.Fprintf(cfg.Stdout, "parle: retired %s session %s\n", kind, id)
-	return nil
+	return cfg.withFolderLock(func() error {
+		return transition(func() error {
+			cfg.hookAt("before-state-removal", dir)
+			if err := unchanged(); err != nil {
+				return err
+			}
+			removeState := cfg.removeState
+			if removeState == nil {
+				removeState = os.RemoveAll
+			}
+			if keepRecords {
+				entries, err := held.ReadDir(-1)
+				if err != nil {
+					return fmt.Errorf("read state folder %s: %w", dir, err)
+				}
+				for _, e := range entries {
+					if e.Name() == foldersFile || e.Name() == budgetFile {
+						continue
+					}
+					if err := removeState(filepath.Join(dir, e.Name())); err != nil {
+						return fmt.Errorf("clear state folder %s: %w", dir, err)
+					}
+				}
+			} else if err := removeState(dir); err != nil {
+				return fmt.Errorf("remove state folder %s: %w", dir, err)
+			}
+			if id == "" || cfg.Stdout == nil {
+				return nil
+			}
+			if skipped != "" {
+				fmt.Fprintf(cfg.Stdout, "parle: removed codex session %s without archiving it (%s); archive it by hand with codex archive %s\n",
+					id, skipped, id)
+				return nil
+			}
+			fmt.Fprintf(cfg.Stdout, "parle: retired %s session %s\n", kind, id)
+			return nil
+		})
+	})
 }
 
 // Sweep retires every caller folder that is marked for retirement, whose
 // caller process ended or was replaced, or that has no recorded process and
 // went unused for longer than hours.
 func Sweep(cfg Config, hours int) error {
-	entries, err := os.ReadDir(cfg.StateRoot)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if err := cfg.checkStateRoot(); err != nil {
+		return err
 	}
-	if err != nil {
+	entries, err := os.ReadDir(cfg.StateRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read state folder %s: %w", cfg.StateRoot, err)
 	}
 	var failed int
+	retained := map[fileKey]bool{}
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		dir := filepath.Join(cfg.StateRoot, e.Name())
-		if !cfg.stale(dir, hours) {
+		if !recognizedState(dir) || !cfg.stale(dir, hours) {
 			continue
 		}
 		// Every folder is locked by its own name, so no caller id can match a
@@ -1252,15 +1416,29 @@ func Sweep(cfg Config, hours int) error {
 			cfg.note("parle: skipped %s: another parle call for it is still running\n", e.Name())
 			continue
 		}
+		active, openErr := os.Open(dir)
+		if openErr != nil {
+			release()
+			continue
+		}
+		if lockErr := syscall.Flock(int(active.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); lockErr != nil {
+			active.Close()
+			release()
+			continue
+		}
 		if cfg.stale(dir, hours) {
 			// Holding the lock, an answer file is one a killed ask left behind.
-			_ = os.Remove(filepath.Join(cfg.StateRoot, e.Name()+answerSuffix))
-			if err := cfg.retire(dir); err != nil {
+			removeStagedAnswer(filepath.Join(cfg.StateRoot, e.Name()+answerSuffix))
+			if err := cfg.retireFolders(dir, false, retained); err != nil {
 				failed++
 				cfg.note("parle: %v\n", err)
 			}
 		}
+		active.Close()
 		release()
+	}
+	if err := cfg.sweepFolders(hours, retained); err != nil {
+		return err
 	}
 	if failed > 0 {
 		return fmt.Errorf("%d session(s) could not be retired; run parle sweep again later", failed)
@@ -1288,7 +1466,7 @@ func (cfg Config) stale(dir string, hours int) bool {
 	if err != nil {
 		return false
 	}
-	return cfg.Now().Sub(info.ModTime()) > time.Duration(hours)*time.Hour
+	return info.ModTime().Before(ageCutoff(cfg.now(), hours))
 }
 
 // recoverCodexID reads the thread id from a Codex event log that a failed or
@@ -1299,4 +1477,327 @@ func recoverCodexID(dir string) string {
 		return ""
 	}
 	return parseCodexEvents(bytes.NewReader(data)).id
+}
+
+const foldersFile = "folders"
+
+func isCallerKey(name string) bool {
+	typ, id, ok := strings.Cut(name, "-")
+	return ok && callerPattern.MatchString(typ+":"+id)
+}
+
+func recognizedState(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !isCallerKey(filepath.Base(dir)) {
+		return false
+	}
+	if regularStateFile(dir, reviewerFile) && ValidReviewer(readTrim(filepath.Join(dir, reviewerFile))) {
+		return true
+	}
+	// Registration can precede reviewer startup, and an interrupted legacy ask
+	// can have a budget before it records the reviewer's name.
+	if regularStateFile(dir, foldersFile) {
+		list, err := readClaims(dir)
+		if err == nil && len(list) > 0 {
+			return true
+		}
+	}
+	if regularStateFile(dir, budgetFile) {
+		b, err := loadBudget(dir)
+		return err == nil && b.Asks > 0
+	}
+	return false
+}
+
+func regularStateFile(dir, name string) bool {
+	info, err := os.Lstat(filepath.Join(dir, name))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// A shared system temp root cannot serve as private session state. In particular,
+// never chmod it or interpret files supplied by other users as session records.
+func (cfg Config) checkStateRoot() error {
+	for _, r := range cfg.roots() {
+		if !sameDirectory(cfg.StateRoot, r.resolved) {
+			continue
+		}
+		info, err := os.Stat(cfg.StateRoot)
+		if err != nil {
+			return err
+		}
+		uid, ok := cfg.ownerOf(info)
+		if !ok || uid != cfg.userID() || info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("state root %s is a shared temp folder; set PARLE_STATE to a private folder", cfg.StateRoot)
+		}
+	}
+	return nil
+}
+
+// withFolderLock serializes short claim updates and removals across processes.
+// Lock the stable state directory itself so there is no lock-file unlink race.
+func (cfg Config) withFolderLock(fn func() error) error {
+	if err := cfg.checkStateRoot(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.StateRoot, 0700); err != nil {
+		return fmt.Errorf("open cleanup state: %w", err)
+	}
+	dir, err := os.Open(cfg.StateRoot)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	for {
+		cfg.hookAt("waiting-folder-lock", cfg.StateRoot)
+		err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("lock folder records: %w", err)
+	}
+	return fn()
+}
+
+// A byte path round-trips Unix filenames through JSON. Pointer fields distinguish
+// a missing identity component from a legitimate zero-valued device number.
+type folderRecord struct {
+	Path   []byte
+	Device *uint64
+	Inode  *uint64
+	// Birth is the folder's birth time in nanoseconds; absent when the
+	// filesystem reported none.
+	Birth int64 `json:",omitempty"`
+}
+
+func readClaims(dir string) ([]folderClaim, error) {
+	path := filepath.Join(dir, foldersFile)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read folder record in %s: %w", dir, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	invalid := fmt.Errorf("invalid folder record in %s; inspect the record", dir)
+	if !info.Mode().IsRegular() {
+		return nil, invalid
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fmt.Errorf("read folder record in %s: %w", dir, err)
+	}
+	var records []folderRecord
+	if json.Unmarshal(data, &records) != nil || records == nil {
+		return nil, invalid
+	}
+	claims := make([]folderClaim, 0, len(records))
+	for _, record := range records {
+		path := string(record.Path)
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexByte(path, 0) >= 0 || record.Device == nil || record.Inode == nil || *record.Inode == 0 {
+			return nil, invalid
+		}
+		claims = append(claims, folderClaim{path, folderID{*record.Device, *record.Inode, record.Birth}})
+	}
+	return claims, nil
+}
+
+func writeClaims(dir string, claims []folderClaim) error {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	records := make([]folderRecord, 0, len(claims))
+	for _, c := range claims {
+		records = append(records, folderRecord{[]byte(c.Path), &c.ID.Device, &c.ID.Inode, c.ID.Birth})
+	}
+	data, err := json.Marshal(records)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".folders-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	cerr := f.Close()
+	if err != nil {
+		return err
+	}
+	if cerr != nil {
+		return cerr
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, foldersFile))
+}
+
+// addClaim records c in the caller's state folder dir, once per folder
+// identity, whatever path names it. It writes only into a real folder, never
+// through a symlink, so every claim stays where cleanup looks for it.
+func addClaim(dir string, c folderClaim) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create state folder %s: %w", dir, err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect state folder %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("state folder %s is not a folder (%s); remove it, then ask again", dir, info.Mode().Type())
+	}
+	claims, err := readClaims(dir)
+	if err != nil {
+		return err
+	}
+	for i, old := range claims {
+		if old.ID.key() != c.ID.key() {
+			continue
+		}
+		if old.ID == c.ID {
+			if old.Path == c.Path {
+				return nil
+			}
+			// Keep the newest spelling, which the current temp roots reach.
+			claims[i] = c
+			return writeClaims(dir, claims)
+		}
+		// The recorded folder is gone, and a new one reuses its inode.
+		claims[i] = c
+		return writeClaims(dir, claims)
+	}
+	return writeClaims(dir, append(claims, c))
+}
+
+// otherClaims gathers every folder that a caller's record in the state root
+// claims, with retained. A caller-named entry that is a symlink could hold
+// claims that parle cannot inspect, so it fails the gathering.
+func (cfg Config) otherClaims(retained map[fileKey]bool) (map[fileKey]bool, error) {
+	claims := make(map[fileKey]bool, len(retained))
+	for id := range retained {
+		claims[id] = true
+	}
+	entries, err := os.ReadDir(cfg.StateRoot)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		if !isCallerKey(e.Name()) {
+			continue
+		}
+		path := filepath.Join(cfg.StateRoot, e.Name())
+		if e.Type()&fs.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%s is a symlink, so parle cannot rule out its folder claims; inspect it", path)
+		}
+		if !e.IsDir() {
+			continue
+		}
+		list, err := readClaims(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range list {
+			claims[c.ID.key()] = true
+		}
+	}
+	return claims, nil
+}
+
+// absent reports whether path verifiably no longer exists: the walk from its
+// temp root to its parent meets no symlink, and the parent has no entry by
+// its name.
+func (cfg Config) absent(path string) bool {
+	w, err := cfg.walk(filepath.Dir(path))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	defer w.root.Close()
+	_, err = w.root.Lstat(filepath.Base(path))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+func (cfg Config) retireFolders(dir string, keep bool, retained map[fileKey]bool) error {
+	// A malformed record stops retirement before any Codex archive runs.
+	if _, err := readClaims(dir); err != nil {
+		return err
+	}
+	return cfg.retireState(dir, false, func(remove func() error) error {
+		list, err := readClaims(dir)
+		if err != nil {
+			return err
+		}
+		if err := remove(); err != nil {
+			for _, c := range list {
+				retained[c.ID.key()] = true
+			}
+			return err
+		}
+		if len(list) == 0 {
+			return nil
+		}
+		claims, claimErr := cfg.otherClaims(retained)
+		for _, c := range list {
+			if cfg.absent(c.Path) {
+				continue
+			}
+			if keep {
+				cfg.folderLine("kept", c.Path)
+				continue
+			}
+			err := claimErr
+			if err == nil {
+				err = cfg.cleanFolder(c.Path, &c.ID, claims, nil)
+			}
+			if err != nil {
+				cfg.note("parle: kept %s: %v\n", c.Path, err)
+			}
+		}
+		return nil
+	})
+}
+
+func ageCutoff(now time.Time, hours int) time.Time {
+	if int64(hours) > math.MaxInt64/int64(time.Hour) {
+		return time.Time{}
+	}
+	return now.Add(-time.Duration(hours) * time.Hour)
+}
+
+func (cfg Config) sweepFolders(hours int, retained map[fileKey]bool) error {
+	cutoff := ageCutoff(cfg.now(), max(hours, 1))
+	seen := map[string]bool{}
+	for _, r := range cfg.roots() {
+		if r.home || seen[r.resolved] {
+			continue
+		}
+		seen[r.resolved] = true
+		entries, err := os.ReadDir(r.resolved)
+		if err != nil {
+			return fmt.Errorf("scan temp root %s: %w", r.given, err)
+		}
+		for _, e := range entries {
+			if !strings.HasPrefix(e.Name(), parlePrefix) {
+				continue
+			}
+			path := filepath.Join(r.given, e.Name())
+			if err := cfg.withFolderLock(func() error {
+				claims, err := cfg.otherClaims(retained)
+				if err == nil {
+					err = cfg.cleanFolder(path, nil, claims, &cutoff)
+				}
+				// Only a folder that is verifiably gone gets no line.
+				if err != nil && (!errors.Is(err, fs.ErrNotExist) || !cfg.absent(path)) {
+					cfg.note("parle: kept %s: %v\n", path, err)
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

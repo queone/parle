@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.13.0"
+const programVersion = "0.14.0"
 
 const programName = "parle"
 
@@ -36,8 +36,8 @@ func helpPage() usage.Page {
 		Commands: []usage.Row{
 			{Form: "ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
 			{Form: "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
-			{Form: "end [CALLER]", Meaning: "Retire CALLER's reviewer session and clear its exchange; writes parle state"},
-			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default; writes parle state"},
+			{Form: "end [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
+			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
 			{Form: "guide", Meaning: "Print how to write a request and handle the answer; changes no files"},
 			{Form: "help", Meaning: "Print this help; changes no files"},
 			{Form: "version", Meaning: "Print the version; changes no files"},
@@ -60,6 +60,7 @@ func helpPage() usage.Page {
 			"reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
 			"and writes nothing.",
 		Options: []usage.Row{
+			{Form: "-k, --keep", Meaning: "end: keep the exchange's registered folders"},
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
 			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
 			{Form: "-t, --other-model MODEL", Meaning: "compare: the model of the reviewer of the other agent type"},
@@ -120,7 +121,8 @@ Handling the answer
   Ask again only to send revisions or clarify a finding.
   Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.
   Give each call's time and the last answer's time since the first ask in that report.
-  Then run parle end.
+  Then run parle end; it removes the parle.* folders the exchange registered, including for failed asks.
+  Read every answer first, or pass -k to keep the folders.
   Exit status 3 means the exchange limit was reached: the exchange is over, and this is not a failure.
   Report to your user, then run parle end; parle end clears exchange state but does not authorize another exchange.
 `
@@ -130,7 +132,7 @@ func main() {
 }
 
 // run executes one parle command and returns its exit status.
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, tempRoots ...string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "parle: missing command; run parle --help for usage")
 		return 2
@@ -162,6 +164,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool) i
 		fmt.Fprintf(stderr, "parle: %v\n", err)
 		return 1
 	}
+	cfg.TempRoots = tempRoots
 	switch args[0] {
 	case "ask":
 		return runAsk(cfg, args[1:], stdin, stdout, stderr)
@@ -196,15 +199,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool) i
 		}
 		return fail(stderr, "compare", err)
 	case "end":
-		if len(args) > 2 {
-			fmt.Fprintln(stderr, "parle: use parle end [CALLER]")
+		keep := false
+		if len(args) > 1 && (args[1] == "-k" || args[1] == "--keep") {
+			keep = true
+			args = args[1:]
+		}
+		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
+			fmt.Fprintln(stderr, "parle: use parle end [-k] [CALLER]")
 			return 2
 		}
 		caller, err := resolveCaller(args[1:], len(args) == 2)
 		if err != nil {
 			return fail(stderr, "end", err)
 		}
-		return fail(stderr, "end", consult.End(cfg, caller))
+		return fail(stderr, "end", consult.End(cfg, caller, keep))
 	default:
 		hours := 24
 		if len(args) > 2 {

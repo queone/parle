@@ -17,7 +17,11 @@ import (
 func runParle(t *testing.T, color bool, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 	var out, errOut strings.Builder
-	code = run(args, strings.NewReader(""), &out, &errOut, color)
+	if len(args) > 0 && args[0] == "sweep" {
+		code = run(args, strings.NewReader(""), &out, &errOut, color, t.TempDir(), t.TempDir())
+	} else {
+		code = run(args, strings.NewReader(""), &out, &errOut, color)
+	}
 	return out.String(), errOut.String(), code
 }
 
@@ -40,7 +44,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
 		"may run; default 600", "allows; default 5", "its deadline; default 1800",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
@@ -471,11 +475,29 @@ func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
 			t.Errorf("%q during the paused ask = %d, %q", args[0], code, errOut)
 		}
 	}
-	if _, errOut, code := runParle(t, false, "sweep", "0"); code != 0 || !exists(filepath.Join(e.state, "codex-c1")) {
-		t.Errorf("sweep during the paused ask = %d, %q", code, errOut)
+	// The sweep scans two fixture roots; the second holds the paused ask's
+	// folder, aged past the stale age, which its claim must protect.
+	// An equally old unclaimed folder beside it proves that sweep scans that root.
+	loose := filepath.Join(e.tmp, "parle.loose")
+	if err := os.Mkdir(loose, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	then := time.Now().Add(-2 * time.Hour)
+	for _, p := range []string{e.out, loose} {
+		if err := os.Chtimes(p, then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sweepOut, sweepErr strings.Builder
+	if code := run([]string{"sweep", "0"}, strings.NewReader(""), &sweepOut, &sweepErr, false, t.TempDir(), e.tmp); code != 0 ||
+		!exists(filepath.Join(e.state, "codex-c1")) || !exists(e.out) || exists(loose) ||
+		!strings.Contains(sweepOut.String(), "parle: removed "+loose+"\n") ||
+		!strings.Contains(sweepErr.String(), "parle: kept "+e.out+": another caller still claims this folder\n") {
+		t.Errorf("sweep during the paused ask = %d, %q, %q", code, sweepOut.String(), sweepErr.String())
 	}
 	stop()
-	if _, errOut, code := runParle(t, false, "ask", "codex:c1", "codex", e.request, filepath.Join(e.out, "c.md")); code != 0 || !strings.Contains(errOut, "call 2 of 5") {
+	if _, errOut, code := runParle(t, false, "ask", "codex:c1", "codex", e.request, filepath.Join(e.out, "c.md")); code != 0 || !strings.Contains(errOut, "call 2 of 5") ||
+		readFile(filepath.Join(e.out, "c.md")) != "codex answer" {
 		t.Errorf("ask after the paused process ended = %d, %q", code, errOut)
 	}
 	if !exists(filepath.Join(e.state, "codex-c1.lock")) {
@@ -498,7 +520,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Keep unrelated material and your user's personal details out.", "Ask for the answer format you need.",
 		"Handling the answer", "apply it, explain the disagreement, or bring it to your user as a decision",
 		"Ask again only to send revisions or clarify a finding.",
-		"attributes the reviewer's final answer and lists every unresolved finding", "Then run parle end.",
+		"attributes the reviewer's final answer and lists every unresolved finding", "Then run parle end;",
 		"Give each call's time and the last answer's time since the first ask in that report.",
 		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",
 	} {
@@ -551,6 +573,27 @@ func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 	}
 	if _, errOut, code := runParle(t, false, "end", "codex:t1"); code != 0 {
 		t.Errorf("end as this session = %d, %q", code, errOut)
+	}
+}
+
+func TestCallerIDsContainingCompareChangeNoState(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	for _, args := range [][]string{
+		{"ask", "claude:x-compare-y-own", "claude", e.request, filepath.Join(e.out, "a.md")},
+		{"compare", "claude:x-compare-y-own", e.request, filepath.Join(e.tmp, "parle.cmp")},
+		{"end", "claude:x-compare-y-own"},
+	} {
+		if _, errOut, code := runParle(t, false, args...); code != 1 || !strings.Contains(errOut, "reserves for comparison sessions") {
+			t.Errorf("%q = %d, %q; want exit 1 and the -compare- refusal", args, code, errOut)
+		}
+	}
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "x-compare-y")
+	if _, errOut, code := runParle(t, false, "end"); code != 1 || !strings.Contains(errOut, "CLAUDE_CODE_SESSION_ID") {
+		t.Errorf("end with a -compare- session variable = %d, %q", code, errOut)
+	}
+	if exists(e.state) || exists(filepath.Join(e.tmp, "parle.cmp")) || exists(filepath.Join(e.out, "a.md")) {
+		t.Error("a refused -compare- caller changed state or wrote a file")
 	}
 }
 
@@ -729,5 +772,43 @@ func TestInterruptedFirstAskKeepsTheDefaultReviewersSession(t *testing.T) {
 	calls := strings.Split(readFile(filepath.Join(e.log, "codex-args")), "\n")
 	if last := calls[len(calls)-1]; !strings.Contains(last, "exec resume") || !strings.Contains(last, "thread-7") {
 		t.Errorf("next ask ran %q, want a resume of thread-7", last)
+	}
+}
+
+func TestEndKeepOptionsPreserveRegisteredOutput(t *testing.T) {
+	help, _, _ := runParle(t, false, "help")
+	guide, _, _ := runParle(t, false, "guide")
+	for _, row := range []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^  end \[-k\] \[CALLER\] +Retire CALLER's reviewer session, clear its exchange, and remove the parle ` +
+			`folders it registered, including for failed asks; writes parle state and removes those folders$`),
+		regexp.MustCompile(`(?m)^  sweep \[HOURS\] +Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their ` +
+			`parle folders, and remove parle\.\* folders directly below a temp folder unused for HOURS, at least 1; writes ` +
+			`parle state and removes those folders$`),
+		regexp.MustCompile(`(?m)^  -k, --keep +end: keep the exchange's registered folders$`),
+	} {
+		if !row.MatchString(help) {
+			t.Errorf("help lacks the row %s", row)
+		}
+	}
+	want := "Then run parle end; it removes the parle.* folders the exchange registered, including for failed asks. " +
+		"Read every answer first, or pass -k to keep the folders."
+	if !strings.Contains(strings.Join(strings.Fields(guide), " "), want) {
+		t.Fatal("missing cleanup guidance")
+	}
+	for _, flag := range []string{"-k", "--keep"} {
+		t.Run(flag, func(t *testing.T) {
+			e := newCmdEnv(t)
+			useEnv(t, e)
+			if _, msg, code := runParle(t, false, "ask", "claude:s", "codex", e.request, filepath.Join(e.out, "answer")); code != 0 {
+				t.Fatal(msg)
+			}
+			out, msg, code := runParle(t, false, "end", flag, "claude:s")
+			if code != 0 || !strings.Contains(out, "kept "+e.out) || !exists(filepath.Join(e.out, "answer")) || exists(filepath.Join(e.state, "claude-s")) {
+				t.Fatal(out, msg)
+			}
+		})
+	}
+	if _, _, code := runParle(t, false, "end", "--unknown"); code != 2 {
+		t.Fatal("accepted unknown option")
 	}
 }
