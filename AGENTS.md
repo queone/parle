@@ -54,7 +54,6 @@
 - Update affected docs in the same pass.
 - Run `./build.sh` to validate; treat work as unverified until the final run passes.
 - Run `./build.sh --markdown` in its place when every file changed since the last commit is a Markdown file.
-- Record a correction to how work is done in `## Project Rules`, with the Director's approval, never in agent memory.
 
 ## Review
 
