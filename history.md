@@ -2,6 +2,30 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.17.0
+
+Added:
+- Every request header from `ask` and `compare` ends with five fixed review rules.
+- The rules tell the reviewer to assume defects, and to judge the shared copies before the caller's own account.
+- The rules ask for the file, the line, and the effect of each finding, and for what the reviewer could not check.
+- No option turns the rules off, and the header says that no request or shared file relaxes them.
+- parle starts no reviewer for a request whose header is not the exact one it builds.
+
+Changed:
+- The header prints a shared file's path Go-quoted when the path holds a control character, such as a line break.
+
+Deferred:
+- A form of `ask` that attaches the working tree's diff, and a report of changed agent memory files.
+
+Decisions:
+- parle owns the rules text, so a caller's own summary cannot stand in for the work (Director, 2026-12-10).
+- Rule 2 names the file copies that the header lists, so the same text can serve a later diff form.
+- The header check sits where parle refuses an unknown reviewer, before it probes a CLI or records a session.
+
+Risks:
+- Each request grows by ten header lines, so each review uses more input tokens.
+- A reviewer model can still ignore the rules; parle only makes sure that it receives them.
+
 ## v0.16.0
 
 Added:

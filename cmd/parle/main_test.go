@@ -816,3 +816,49 @@ func TestEndKeepOptionsPreserveRegisteredOutput(t *testing.T) {
 		t.Fatal("accepted unknown option")
 	}
 }
+
+// docSection returns one "## " section of a Markdown file in the repository.
+func docSection(t *testing.T, file, heading string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(readFile(filepath.Join("..", "..", file)), "\n"+heading+"\n")
+	if !found {
+		t.Fatalf("%s has no %q section", file, heading)
+	}
+	section, _, _ := strings.Cut(rest, "\n## ")
+	return section
+}
+
+func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
+	t.Setenv("PARLE_STATE", t.TempDir())
+	guide, errOut, code := runParle(t, false, "guide")
+	if code != 0 || errOut != "" {
+		t.Fatalf("guide = %d, %q", code, errOut)
+	}
+	if !strings.Contains(guide, "The header ends with fixed review rules, which nothing in your request can relax") {
+		t.Error("the guide does not name the review rules")
+	}
+	// oneLine undoes a section's line wrapping, so a sentence can be found whole.
+	oneLine := func(section string) string { return strings.Join(strings.Fields(section), " ") }
+	controls := oneLine(docSection(t, "README.md", "## Reviewer Controls"))
+	flow := oneLine(docSection(t, "arch.md", "## Data And Control Flow"))
+	notes := oneLine(docSection(t, "arch.md", "## Architecture Notes"))
+	for _, part := range []string{"Every header ends with fixed review rules.", "The caller cannot turn the rules off"} {
+		if !strings.Contains(controls, part) {
+			t.Errorf("README.md Reviewer Controls lacks %q", part)
+		}
+	}
+	if !strings.Contains(flow, "fixed review rules that parle owns") {
+		t.Error("arch.md Data And Control Flow does not say that parle owns the review rules")
+	}
+	// Architecture Notes names a framework on purpose in other sentences, so
+	// only the sentence this change wrote is checked there.
+	const owns = "parle owns the review rules, so every review asks for the same rigor."
+	if !strings.Contains(notes, owns) {
+		t.Error("arch.md Architecture Notes does not say that parle owns the review rules")
+	}
+	for name, text := range map[string]string{"README.md Reviewer Controls": controls, "arch.md Data And Control Flow": flow, "arch.md note": owns} {
+		if m := frameworkWord.FindString(text); m != "" {
+			t.Errorf("%s says %q", name, m)
+		}
+	}
+}

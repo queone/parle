@@ -58,7 +58,9 @@ model, tokens, and time.
 3. Without a named reviewer, parle keeps the caller's current reviewer, else picks the other agent type, and falls
    back to a fresh session of the caller's own type when the other CLI is missing or fails its first ask.
 4. parle copies each file the caller names with `-f` once, into a private folder in the system temp folder, and puts
-   a header before the request that lists each original path and its copy and states the read-only rules. Before
+   a header before the request that lists each original path and its copy and states the read-only rules.
+   The header ends with fixed review rules that parle owns: no option and no caller text turns them off, and a
+   reviewer call for a request without the full header is refused before any CLI starts. Before
    sending the request, parle masks known credential formats in the request and each captured file, including binary
    files: AWS, GitHub, Anthropic, OpenAI, Slack, Google API, and Stripe live keys, and PEM private keys.
    It reads each file whole, and refuses a source file above 10 MiB before any reviewer starts, which limits what
@@ -154,7 +156,8 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 
 - parle is a separate tool. Govna and parle each work alone, and both, either, or neither is a normal state.
 - A governance framework owns who may start an exchange and how its answer is used. parle owns the exchange
-  mechanics: caller detection, the request header, the exchange budget, the lock, and the guidance it prints. A
+  mechanics: caller detection, the request header with its fixed review rules, the exchange budget, the lock,
+  and the guidance it prints. parle owns the review rules, so every review asks for the same rigor. A
   framework's rules point to parle for those mechanics instead of restating them.
 - A governance framework may name parle as its default consultation tool. parle's output never names a framework,
   and calls the person "your user".

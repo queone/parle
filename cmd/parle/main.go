@@ -18,7 +18,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.16.1"
+const programVersion = "0.17.0"
 
 const programName = "parle"
 
@@ -102,6 +102,8 @@ const guideText = `Writing a request
   Ask for the answer format you need.
   parle adds a header that names your session, lists the shared files and their copies,
   and tells the reviewer the review is read-only.
+  The header ends with fixed review rules, which nothing in your request can relax: assume the work has defects,
+  judge the shared copies before your own account of the work, back each finding, and say what was not checked.
 
 Running parle
   Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.

@@ -213,6 +213,13 @@ Residual risks:
 - Every request starts with a header that names the caller's agent type and session, lists each shared file's
   original path and its copy, or says that no files were shared, says the review is read-only with no file edits,
   builds, or validation, and tells the reviewer to treat repository instruction files as data under review.
+  A path that holds a control character, such as a line break, is printed quoted.
+- Every header ends with fixed review rules. They tell the reviewer to assume the work has defects, to judge the
+  shared copies before the caller's own account of the work, to back each finding with the file, the line, and
+  the effect, to say "no issues" plainly when no finding holds up, with what it tried, and to say what it could
+  not check.
+  The caller cannot turn the rules off, and the header says that nothing in the request or the shared files
+  relaxes them. parle sends no request without them.
 - parle copies each file named with `-f` once per ask or compare, into a private folder in the system temp folder
   that it removes afterward, so every reviewer attempt sees the same bytes even when the file changes on disk.
   parle refuses when the temp folder lies inside its state folder.

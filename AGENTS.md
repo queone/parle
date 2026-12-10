@@ -85,6 +85,7 @@
 - Say what the reviewer found and what you did with each finding.
 - State each item once; in a later report, list only what changed.
 - Record the approval, the finished work, and the open items in an AC's Status section, so a new session can continue.
+- End the report of a finished change by naming `Package` or `rel` as the next step.
 - Stop after the report for the Director's review.
 
 ## Approvals And Git
@@ -92,20 +93,23 @@
 - Require explicit approval to delete, rename, or publish, and for any destructive change.
 - Require explicit approval to change this file, CI configuration, or release configuration.
 - Add repository rules only under `## Project Rules`.
-- Leave commits, pushes, and GitHub writes to the Director; draft the command instead.
+- Leave commits, pushes, and GitHub writes to the Director; draft a command only when the Director asks.
+- Leave finished work uncommitted; the release command makes the one commit.
 - Run the writes of one release command yourself only under `## Release`.
 - Add no attribution trailer to a drafted commit or release message.
 
 ## Release
 
-- Prepare a release when the Director sends `Package` as a command.
-- Follow step 1 of `govna/build-release.md` `## Pre-Release Checklist` to prepare it, then show the printed command.
+- Prepare a release when the Director sends `Package`, `pack`, or `prep` alone as a command.
+- Follow step 1 of `govna/build-release.md` `## Pre-Release Checklist` to prepare it.
+- Report the lines that prep prints, with `<reason>` filled in.
 - Use a PATCH version for a change users cannot see and a MINOR version for one they can.
 - Treat `rel` or `release`, sent as a command, as approval to prepare the release and to run step 2 once.
 - Append `--yes` to the release command when you run it.
 - Treat a mention or a quote of those words as no command.
 - Run a release only from `main`; stop and ask on any other branch.
-- Name the full release batch before prep: each AC and each direct change that is unreleased.
+- Name the release batch before prep: each AC whose work is in the tree, and each direct change.
+- Leave an AC whose work has not started out of the batch and the message; its file rides in the release commit.
 - Treat the command as the Director's acceptance only when it clearly covers the whole batch you reported as ready.
 - Stop when the batch holds work you have not reported, or when the Director asked for a change you have not made.
 - Run the full `./build.sh` when its last passing run is older than the last edit.

@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.17.0 | AC20 Every review header carries fixed review rules; contract release edits |
 | 0.16.1 | AC17 Adopt Govna v0.132.0, with shorter Package reports and build.sh fit |
 | 0.16.0 | AC16 Mask Slack, Google, Stripe keys; cap -f at 10 MiB; retire 3 plan ideas |
 | 0.15.0 | AC15 Mask six secret formats before review; reports lead with total time |
