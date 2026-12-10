@@ -28,6 +28,7 @@ model, tokens, and time.
   - one state folder per caller, readable only by its owner, so no caller resumes another's reviewer
   - one adapter per agent type: the local `claude` and `codex` CLIs, each held read-only by its own controls
   - `exchanges.jsonl`: one record per ask of reviewer kind, model, tokens, and time
+  - the diff builder of `ask -d`: the working tree's diff, built from masked copies of both sides of each file
 - `internal/usage`: the shared help renderer
 - the contract layer: one authorized exchange, limited context, read-only review, attribution of the answer, and
   no transfer of the Director's approval; it stays the same for every adapter, and a remote adapter comes later
@@ -41,6 +42,7 @@ model, tokens, and time.
 - `govna/development-cycle.md`: workflow from roadmap through release
 - `govna/ac-template.md`: acceptance-criteria template for new work
 - `govna/build-release.md`: build, test, and release rules
+- `internal/consult/review.go`: the diff builder of `ask -d`
 
 ## Data And Control Flow
 
@@ -66,6 +68,19 @@ model, tokens, and time.
    It reads each file whole, and refuses a source file above 10 MiB before any reviewer starts, which limits what
    parle reads from each file; a masked copy can be larger than its source. The request header and stderr report counts by source and kind once per invocation.
    Fallbacks and both comparison sides reuse the masked payload and capture. Each resumed ask masks its new inputs.
+   With `ask -d`, parle then builds the diff of the working tree itself, after the budget check and within 60
+   seconds. It asks git only for the list of changed and untracked files and for the stored copy of each one, reads
+   the files on disk through the top folder so that no path leads outside it, masks both sides, and has git compare
+   the masked copies in a temp folder, with no configuration. git lists the changes from a private copy of its
+   index, dated at second zero, so git never rereads a file through a clean filter; parle compares the bytes
+   itself for each file that is as new as the index. It walks to each file through folder handles, and follows
+   no symlink. The copy is git's index file as it is, with tracked file names
+   unmasked, and parle removes it with the temp folder. parle switches the file monitor and replacement refs off, and
+   passes git no inherited `GIT_` variable, so no program that a repository names runs. The diff
+   joins the captured files as `review/changes.diff`, and the header lists it, with each entry that parle left out,
+   under a line that says the caller did not choose it. The ask goes on without a diff when git cannot serve this
+   folder. It stops when a git call fails, when the diff passes 10 MiB, at the time limit, or when the top folder
+   is replaced while parle reads it.
    Exchange records hash the original request. Paths, answers, prior session context, and outside reads bypass masking.
    Before each reviewer call it removes and recreates the caller's scratch folder and copies the named files into it, so
    the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions.
@@ -88,12 +103,6 @@ model, tokens, and time.
 the other type, each in a state folder of its own, records both under one comparison id, and retires both, so a
 governed repository can compare an author's own review with independent ones. Its OUTDIR is a parle folder, and it
 publishes each side's file the same way, only when that side succeeds.
-
-## AC Lifecycle Control Flow
-
-The governed change path is `Draft → Audit → Refine → Implement → Ratify → Package`. Draft creates the AC; Audit, Refine, Implement, and Ratify are the four AC phases; Package is post-Ratify release preparation and is not a fifth phase.
-
-Integrated audit adoption is the only command-mediated phase exception. It can advance one emitted adoption AC through immediate Audit and no-edit Refine, but it cannot enter Implement. Every unpackaged AC with implementation in the unreleased state enters the pending release batch, including work awaiting Ratify. A private pre-Implement calculation prevents that complete batch from growing beyond one 80-byte prefix-plus-summary message. Package requires every member to be Ratified, rejects excluded implemented work, and rechecks the complete batch before prep. A named request such as `Package AC<N>+AC<M>` establishes a fitting multi-AC batch; a standalone Package alias reuses the complete batch already established in the active session.
 
 ## Overlapping Projects
 

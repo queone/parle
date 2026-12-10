@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.17.0"
+const programVersion = "0.18.0"
 
 const programName = "parle"
 
@@ -34,7 +35,7 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
+			{Form: "ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
 			{Form: "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
 			{Form: "end [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
@@ -56,10 +57,12 @@ func helpPage() usage.Page {
 			"An exchange allows PARLE_ASKS asks until PARLE_WINDOW after its first ask; end clears it.\n" +
 			"A refused ask exits 3: the exchange is over, which is not a failure.\n" +
 			"compare never falls back, retires both sessions, and can take twice PARLE_LIMIT plus cleanup.\n" +
-			"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f,\n" +
-			"reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
+			"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f\n" +
+			"and, with ask -d, the diff that parle builds, as review/changes.diff.\n" +
+			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
 			"and writes nothing.",
 		Options: []usage.Row{
+			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer"},
 			{Form: "-k, --keep", Meaning: "end: keep the exchange's registered folders"},
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
 			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
@@ -82,6 +85,7 @@ func helpPage() usage.Page {
 			"parle ask codex:$CODEX_THREAD_ID /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-3.md",
 			"parle ask -m sonnet claude /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-4.md",
 			"parle ask -f plan.md -f internal/app.go /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-5.md",
+			"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
 			"parle ask < request.md",
 			"parle compare -o opus -t gpt-5.5 /tmp/parle.a1b2/request.md /tmp/parle.a1b2/parle.compare-1",
 			"parle end",
@@ -94,6 +98,7 @@ const guideText = `Writing a request
   Send only the open questions and the context they need.
   Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer
   can read system files and the folders holding the codex binary.
+  With ask -d, parle adds the diff of your change itself.
   Each -f file may be at most 10 MiB; share an excerpt of a larger file.
   parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, PEM private keys,
   Slack tokens, Google API keys, and Stripe live keys.
@@ -104,6 +109,16 @@ const guideText = `Writing a request
   and tells the reviewer the review is read-only.
   The header ends with fixed review rules, which nothing in your request can relax: assume the work has defects,
   judge the shared copies before your own account of the work, back each finding, and say what was not checked.
+
+Reviewing a change
+  Use parle ask -d for a change, and plain parle ask for any other question.
+  parle builds the diff of the working tree against the last commit and attaches it, so you pick no changed file;
+  -f adds any other file the reviewer needs.
+  The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.
+  It leaves out ignored files, submodules, and the entries that stderr names as left out.
+  The header tells the reviewer what parle built, and says so when the reviewer does not see all of the work.
+  ask -d needs git 2.45 or newer; without it, the review runs with no diff, and the header says why.
+  ask -d stops with no review when git fails, when the diff passes 10 MiB, or when building it takes too long.
 
 Running parle
   Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.
@@ -240,8 +255,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 // REVIEWER, REQUEST ANSWER, or REVIEWER REQUEST ANSWER. Without REQUEST and
 // ANSWER the request comes on stdin and the answer goes to stdout.
 func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	const use = "use parle ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
-	opts, rest, err := parseOptions(args, map[string]string{"-m": "model", "--model": "model", "-f": "file", "--file": "file"})
+	const use = "use parle ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
+	opts, rest, err := parseOptions(args, map[string]string{
+		"-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "--diff": "diff",
+	}, "diff")
 	if err != nil {
 		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
 		return 2
@@ -273,6 +290,7 @@ func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr i
 		return fail(stderr, "ask", err)
 	}
 	model, shared := last(opts["model"]), opts["file"]
+	cfg.Diff = len(opts["diff"]) > 0
 	if files != nil {
 		ctx, stop := signalContext()
 		defer stop()
@@ -339,9 +357,10 @@ func askResult(stderr io.Writer, err error) int {
 
 // parseOptions takes the options before a command's positional arguments.
 // forms maps each accepted spelling to its key; every option takes a value,
-// given as the next argument or after "=". Each key keeps its values in
-// order; a single-valued option uses its last one, through last.
-func parseOptions(args []string, forms map[string]string) (map[string][]string, []string, error) {
+// given as the next argument or after "=", except a key listed in flags,
+// which takes none. Each key keeps its values in order; a single-valued
+// option uses its last one, through last.
+func parseOptions(args []string, forms map[string]string, flags ...string) (map[string][]string, []string, error) {
 	opts := map[string][]string{}
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		if args[0] == "--" {
@@ -351,6 +370,13 @@ func parseOptions(args []string, forms map[string]string) (map[string][]string, 
 		key, ok := forms[name]
 		if !ok {
 			return nil, nil, fmt.Errorf("unknown option %s", name)
+		}
+		if slices.Contains(flags, key) {
+			if inline {
+				return nil, nil, fmt.Errorf("option %s takes no value", name)
+			}
+			opts[key], args = append(opts[key], "set"), args[1:]
+			continue
 		}
 		if inline {
 			args = args[1:]

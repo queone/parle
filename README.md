@@ -27,11 +27,12 @@ The working agent writes its review request to a file in a private folder, and p
 mktemp -d /tmp/parle.XXXXXXXXXX
 parle ask [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
 parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
+parle ask -d [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
 ```
 
 - For each `ask` or `compare`, parle masks recognized AWS keys and named AWS secret access keys, GitHub and Slack
-  tokens, Anthropic, OpenAI, and Google API keys, Stripe live keys, and PEM private-key bodies in the new request
-  and every `-f` copy.
+  tokens, Anthropic, OpenAI, and Google API keys, Stripe live keys, and PEM private-key bodies in the new request,
+  in every `-f` copy, and in the diff that `ask -d` builds.
   The reviewer header and stderr list counts by source and kind when masking occurs.
   Source files stay unchanged. Masking can make a binary copy unreadable.
   Other formats and generic passwords can pass through. File paths, answers, earlier session context, and files
@@ -39,10 +40,25 @@ parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
 - `parle guide` prints how to write a request, how to run parle, and how to handle the answer; run it before the
   first ask.
 - `-f, --file PATH` names a file the reviewer may read; repeat it for each file. A relative PATH resolves against
-  the current directory. The reviewer can read no other file, so name every file it needs, inside or outside the
-  current directory.
+  the current directory. The reviewer can read no other file, apart from the diff that `ask -d` adds, so name
+  every other file it needs, inside or outside the current directory.
   A missing path, a broken link, a directory, or another non-regular file fails the ask before any reviewer call.
   So does a file above 10 MiB, since parle reads each file whole to mask it; share an excerpt of a larger file.
+- `-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it, so the
+  caller picks no changed file. Use it to review a change, and plain `ask` for any other question.
+  - The diff is the net change from the last commit to the files on disk, for the whole working tree, with each
+    new file that git does not ignore. In a repository with no commit, every file is new.
+  - parle masks both sides of each file before git compares them, and masks a secret in a file's name too.
+    It runs no filter, hook, or diff program that the repository's or the user's git configuration names.
+  - The diff leaves out ignored files, submodules, and files that git is told to skip. It also leaves out, and
+    names on stderr and in the header, each symlink, nested repository, unreadable file, and file above 10 MiB.
+  - stderr names what parle attached before the reviewer starts, with each new file in the diff.
+  - The review runs with no diff, and the header says why, on a clean tree, outside a git working tree, without
+    git on `PATH`, and with a git older than 2.45.
+  - The ask stops, with no reviewer call, when a git call fails, when the diff passes 10 MiB, when building
+    it takes more than 60 seconds, or when the working tree's top folder is replaced meanwhile.
+    Commit, stash, or ignore the work that the review does not cover.
+  - `compare` does not take `-d`.
 - ANSWER must be a new file in a parle folder: a folder named `parle.*` below `$TMPDIR` or `/tmp`, owned by the
   user who runs parle, with no group or other permissions, such as one that `mktemp -d /tmp/parle.XXXXXXXXXX` makes.
   - parle refuses any symlink on the path below the temp folder, refuses a temp folder that is the home folder or
@@ -191,6 +207,7 @@ prefix_rule(
   OUTDIR must be parle folders, CALLER must be the session the environment names, and MODEL may not look like an
   option.
 - The allowed `parle end` removes the exchange's registered folders by default.
+- The `ask` rule also allows `parle ask -d`, which sends the reviewer each new file that git does not ignore.
 - `compare` prompts because it runs two reviewers outside the exchange limit; `sweep` prompts because it retires
   other callers' sessions.
 - A parle command that these rules do not name falls to Codex's other policies.
@@ -220,6 +237,10 @@ Residual risks:
   not check.
   The caller cannot turn the rules off, and the header says that nothing in the request or the shared files
   relaxes them. parle sends no request without them.
+- With `ask -d`, the header also lists what parle built itself, under a line that says the caller did not
+  choose it: the `review/changes.diff` copy, with the working tree's top folder and the commit it is compared
+  with, each file whose only change lies inside a masked value, and each entry that parle left out, with the
+  reason. When parle knows of work that it did not attach, the header tells the reviewer to say so in its answer.
 - parle copies each file named with `-f` once per ask or compare, into a private folder in the system temp folder
   that it removes afterward, so every reviewer attempt sees the same bytes even when the file changes on disk.
   parle refuses when the temp folder lies inside its state folder.

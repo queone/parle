@@ -171,7 +171,10 @@ type Config struct {
 	Effort string
 	// Dir is the caller's current directory. A relative -f path resolves
 	// against it, and a named file below it is staged under files/.
-	Dir    string
+	Dir string
+	// Diff makes an ask build the diff of the working tree that holds Dir and
+	// attach it for the reviewer.
+	Diff   bool
 	Stdout io.Writer
 	Stderr io.Writer
 	Now    func() time.Time
@@ -202,6 +205,14 @@ type Config struct {
 	birth func(*os.File) int64
 	// probeLimit bounds one --version probe; 0 means archiveLimit.
 	probeLimit time.Duration
+	// buildLimit bounds one build of the diff; 0 means defaultBuildLimit.
+	buildLimit time.Duration
+	// diffLimit is the largest diff that an ask sends; 0 means maxSharedFile.
+	diffLimit int64
+	// foldCase makes the diff build treat its temp folder as one that folds case.
+	foldCase bool
+	// opened sees each file of the working tree that the diff build opened.
+	opened func(rel string, info fs.FileInfo)
 }
 
 // homeDir is the home folder, or "" when unknown.
@@ -430,9 +441,10 @@ func headerPath(p string) string {
 
 // checkHeader reports whether request starts with a complete header, built
 // as withHeader builds it: the caller line, the no-files line or the file
-// list with at least one row, the masked-values line when there is one, the
-// read-only line, the instruction-files line, and the review rules, in that
-// order and with nothing else, up to the first "---" line. Only a parle
+// list with at least one row, the part that ask -d builds when there is one,
+// the masked-values line when there is one, the read-only line, the
+// instruction-files line, and the review rules, in that order and with
+// nothing else, up to the first "---" line. Only a parle
 // defect can fail it, since withHeader builds every header; it keeps a
 // request without the review rules from reaching a reviewer.
 func checkHeader(request []byte) error {
@@ -469,14 +481,30 @@ func checkHeader(request []byte) error {
 		line = next()
 	case headerFiles:
 		rows := 0
-		for line = next(); strings.HasPrefix(line, "- ") && strings.Contains(line, " -> "); line = next() {
+		// A named file's row starts with its absolute path, quoted or not, which
+		// no row of the built part does.
+		for line = next(); (strings.HasPrefix(line, "- /") || strings.HasPrefix(line, `- "`)) && strings.Contains(line, " -> "); line = next() {
 			rows++
 		}
 		if rows == 0 {
 			return defect("its file list is empty")
 		}
+	case headerBuilt:
+		// The diff is the only shared file, so the built part stands alone.
 	default:
 		return defect("it lacks the file list")
+	}
+	if line == headerBuilt {
+		rows := 0
+		for line = next(); strings.HasPrefix(line, "- "); line = next() {
+			rows++
+		}
+		if rows == 0 {
+			return defect("its built part is empty")
+		}
+		if line == headerPartial {
+			line = next()
+		}
 	}
 	if strings.HasPrefix(line, headerMasked) {
 		line = next()
@@ -499,6 +527,13 @@ func checkHeader(request []byte) error {
 // reviewer's working folder, since the reviewer can read only those copies.
 // It ends with the review rules, which every request carries.
 func (cfg Config) withHeader(c Caller, files []sharedFile, raw []byte) []byte {
+	return cfg.withReview(c, files, nil, raw)
+}
+
+// withReview is withHeader for an ask that built a review: after the files
+// that the caller named, the header lists what parle built itself and what it
+// left out, and says so when the reviewer does not see all of the work.
+func (cfg Config) withReview(c Caller, files []sharedFile, built *review, raw []byte) []byte {
 	masked, counts := maskSecrets(raw)
 	var reports []string
 	report := func(source string, counts maskCounts) {
@@ -516,12 +551,30 @@ func (cfg Config) withHeader(c Caller, files []sharedFile, raw []byte) []byte {
 	}
 	var h strings.Builder
 	h.WriteString(headerStart + c.Type + " session " + c.ID + ".\n")
-	if len(files) == 0 {
-		h.WriteString(headerNoFiles + "\n")
-	} else {
+	named := 0
+	for _, f := range files {
+		if !f.built {
+			named++
+		}
+	}
+	switch {
+	case named > 0:
 		h.WriteString(headerFiles + "\n")
 		for _, f := range files {
-			h.WriteString("- " + headerPath(f.abs) + " -> " + headerPath(f.staged) + "\n")
+			if !f.built {
+				h.WriteString("- " + headerPath(f.abs) + " -> " + headerPath(f.staged) + "\n")
+			}
+		}
+	case len(files) == 0:
+		h.WriteString(headerNoFiles + "\n")
+	}
+	if built != nil {
+		h.WriteString(headerBuilt + "\n")
+		for _, row := range built.rows() {
+			h.WriteString("- " + row + "\n")
+		}
+		if built.partial {
+			h.WriteString(headerPartial + "\n")
 		}
 	}
 	if len(reports) > 0 {
@@ -542,6 +595,8 @@ type sharedFile struct {
 	// caller's directory>, else external/<abs without its leading slash>.
 	staged string
 	counts maskCounts
+	// built marks a file that parle built itself, which has no original path.
+	built bool
 }
 
 // capture holds one private copy of every named file, taken once, so every
@@ -556,6 +611,46 @@ func (c *capture) remove() {
 	if c != nil && c.dir != "" {
 		_ = os.RemoveAll(c.dir)
 	}
+}
+
+// privateTemp makes a folder in the system temp folder and returns its
+// absolute path with every link resolved. A TMPDIR that is relative, or that
+// climbs out of a link, would else name another place once the path is
+// cleaned or used from another folder.
+func privateTemp(pattern string) (string, error) {
+	made, err := os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", err
+	}
+	dir, err := filepath.EvalSymlinks(made)
+	if err == nil {
+		dir, err = filepath.Abs(dir)
+	}
+	if err != nil {
+		os.RemoveAll(made)
+		return "", err
+	}
+	return dir, nil
+}
+
+// add puts a file that parle built into the capture, at its staged path, so
+// every reviewer attempt of the ask gets the same bytes of it.
+func (c *capture) add(staged string, data []byte, counts maskCounts) error {
+	if c.dir == "" {
+		dir, err := privateTemp("parle-capture-")
+		if err != nil {
+			return fmt.Errorf("create a private folder for the shared files: %w; check TMPDIR", err)
+		}
+		c.dir = dir
+	}
+	err := copyExclusive(bytes.NewReader(data), filepath.Join(c.dir, staged), func() error {
+		return fmt.Errorf("staged path %s exists twice", staged)
+	})
+	if err != nil {
+		return err
+	}
+	c.files = append(c.files, sharedFile{name: staged, staged: staged, counts: counts, built: true})
+	return nil
 }
 
 // captureFiles copies each named file into a private folder in the system
@@ -578,7 +673,7 @@ func (cfg Config) captureFiles(names []string) (_ *capture, err error) {
 			return nil, fmt.Errorf("read the current directory: %w", err)
 		}
 	}
-	dir, err := os.MkdirTemp("", "parle-capture-")
+	dir, err := privateTemp("parle-capture-")
 	if err != nil {
 		return nil, fmt.Errorf("create a private folder for the shared files: %w; check TMPDIR", err)
 	}
@@ -963,10 +1058,16 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	if !now.Before(deadline) {
 		return &LimitError{Reason: windowReason}
 	}
+	var built *review
+	if cfg.Diff {
+		if built, err = cfg.review(ctx, shared, deadline.Sub(now), windowReason); err != nil {
+			return err
+		}
+	}
 	counted := budget{First: b.First, Asks: b.Asks + 1}
 	spec := askSpec{
 		ctx: ctx, dir: dir, reviewer: reviewer, model: model, shared: shared,
-		request: cfg.withHeader(caller, shared.files, raw), sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
+		request: cfg.withReview(caller, shared.files, built, raw), sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
 		deadline: deadline, windowReason: windowReason,
 		// A fallback's second reviewer finds the count already saved, so the
 		// record is never rewritten once it holds this ask.
@@ -1008,6 +1109,69 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	}
 	return nil
 }
+
+// review builds the diff of the working tree for one ask, puts it into the
+// capture, and reports it on stderr. The build stops at its own time limit
+// or at the exchange's deadline, which is untilDeadline away; the deadline
+// wins when both end together, since the exchange is then over.
+func (cfg Config) review(ctx context.Context, shared *capture, untilDeadline time.Duration, windowReason string) (*review, error) {
+	limit := cfg.buildTimeout()
+	bctx, cancel := context.WithTimeout(ctx, min(limit, untilDeadline))
+	defer cancel()
+	// The build runs apart, so a read that the filesystem stalls cannot hold
+	// the ask past the limit. A stopped build gets a moment to clean up.
+	type outcome struct {
+		built *review
+		err   error
+	}
+	done := make(chan outcome, 1)
+	made := make(chan string, 1)
+	go func() {
+		built, err := cfg.buildReview(bctx, func(tmp string) { made <- tmp })
+		done <- outcome{built, err}
+	}()
+	var res outcome
+	select {
+	case res = <-done:
+	case <-bctx.Done():
+		select {
+		case res = <-done:
+		case <-time.After(buildGrace):
+			// The build is stuck, and the process may end before it does. Its
+			// temp folder goes now.
+			select {
+			case tmp := <-made:
+				_ = os.RemoveAll(tmp)
+			default:
+			}
+		}
+	}
+	// A build that ended after the limit is as late as one that did not end.
+	if bctx.Err() != nil {
+		res = outcome{err: bctx.Err()}
+	}
+	if res.err == nil && res.built.diff != nil {
+		res.err = shared.add(reviewDiff, res.built.diff, res.built.counts)
+		cfg.hookAt("review-write", filepath.Join(shared.dir, reviewDiff))
+	}
+	switch {
+	case res.err == nil:
+		cfg.reportReview(res.built)
+		return res.built, nil
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("stopped while building the diff of the working tree: %w", ctx.Err())
+	case bctx.Err() == nil:
+		return nil, res.err
+	case untilDeadline <= limit:
+		return nil, &LimitError{Reason: windowReason}
+	}
+	return nil, fmt.Errorf("building the diff of the working tree passed its %s limit; "+
+		"commit, stash, or ignore the work that this review does not cover", span(limit))
+}
+
+// buildGrace is how long a stopped build of the diff may take to remove its
+// temp folder before the ask returns without it.
+const buildGrace = time.Second
 
 // pick asks the named reviewer, or chooses one and falls back as Ask
 // describes. It returns the reviewer that answered.

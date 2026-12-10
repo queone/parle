@@ -2,6 +2,58 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.18.0
+
+Added:
+- `ask -d`, or `--diff`, builds the diff of the working tree against the last commit and attaches it as
+  `review/changes.diff`.
+- The diff covers the whole working tree, with each new file that git does not ignore.
+- In a repository with no commit, every file is new against the empty tree.
+- The request header lists what parle built under `Built by parle, not chosen by the caller:`.
+- The header and stderr name each entry that parle left out.
+- The header then tells the reviewer that it does not see all of the work.
+- stderr names the diff, and each new file in it, before the reviewer starts.
+- The help, the guide, and `README.md` describe `ask -d`; the guide has a section on reviewing a change.
+
+Changed:
+- Each temp folder of parle's has an absolute path with its links resolved, the folder of `-f` copies too.
+
+Deferred:
+- A plan option for `ask`, with default questions and a report rule in the guide.
+- A base option for `ask -d`, with a limit on the total bytes read.
+- A report of changed agent memory files.
+- `sweep` removes no temp folder that a killed or stuck ask leaves.
+
+Decisions:
+- git only lists the changed files and serves the stored copies; parle reads the files on disk itself.
+- parle masks both sides of each file before git compares them, so no unmasked byte reaches the diff.
+- git lists changes from a private copy of its index, dated at second zero.
+- With that date, git never rereads a file through a clean filter that the configuration names.
+- parle compares the bytes itself for each tracked file that is as new as git's index.
+- parle walks to each file through folder handles, and follows no symlink.
+- The review runs with no diff on a clean tree, outside a working tree, without git, and with a git older than 2.45.
+- The ask stops when a git call fails, when the diff passes 10 MiB, or when the build passes 60 seconds
+  (Director, 2026-12-10).
+- The ask also stops when the top folder is replaced during the build.
+- The ask also stops when the temp volume cannot keep the date of the index copy.
+- The diff leaves out symlinks, nested repositories, submodules, unreadable files, and files above 10 MiB.
+- The diff leaves out each file that git is told to skip, a staged change of one too.
+- parle's own folders stay out of the diff; a folder of parle's that holds the whole tree hides nothing.
+- The Director accepted each risk below as it stands, after four review rounds (2026-12-10).
+
+Risks:
+- A top folder that another program swaps and swaps back between two checks is not seen.
+- A folder that moves out of the tree after parle walked into it is still read.
+- After the time limit, the removal of the temp folder can hang or fail, and masked copies can stay.
+- A malformed branch ref reads as a repository with no commit, so every tracked file shows as new.
+- The copy of the finished diff into the capture folder is outside the time limit.
+- A folder named `parle-capture-*` or `parle-diff-*`, directly below a temp folder root in the tree, stays out
+  of the diff unnamed.
+- The masked counts count the marks in the diff, so a file that holds such a mark as text adds to them.
+- The private index copy holds tracked file names unmasked in parle's temp folder during the build.
+- With `core.fileMode=false`, the diff shows no change of the executable bit.
+- `ask -d` sends each new file that git does not ignore, so an unignored private file reaches the reviewer.
+
 ## v0.17.0
 
 Added:

@@ -5,18 +5,9 @@
 - Write every reply, AC, report, and doc in simple language.
 - Use short, common words.
 - Put one idea in each sentence.
-- Start each sentence on a new line in chat.
 - Lead with the answer, the result, or the question.
 - Skip preambles, recaps, and jargon.
-- Use one line for a small result or an acknowledgment.
-- Report a routine check only when it fails.
-- Leave out what the Director already knows and what went as expected.
-- Name a file you wrote or changed; paste its text or diff only when the Director asks.
-- Use a heading or a table only when a reply has several parts that need one.
 - Explain each term from this file the first time you use it.
-- Number each item the Director may act on, and give your recommendation.
-- End a reply that needs decisions with one question that covers them all.
-- Put commands, paths, and program names in backticks.
 - Use plain ASCII.
 
 ## Roles
@@ -40,7 +31,7 @@
 - Treat a request for a change that needs an AC as approval to write that AC.
 - Work on one AC at a time: start the next only after the Director has reviewed the result of the current one.
 - When a request needs more than one AC, write the first and name the others for the Director, one line each.
-- Search `history.md` for the paths, commands, and terms the change touches before you write the AC.
+- Search `history.md` and `plan.md` for the paths, commands, and terms the change touches before you write the AC.
 - Treat each decision recorded in `history.md` as settled until the Director reopens it.
 - List each path in In Scope with what changes in it; leave how it is built to the code.
 - State each behavior once, as a test.
@@ -82,8 +73,8 @@
 - Report every change that differs from the AC.
 - Report every failed, skipped, or unrun check and every residual risk.
 - Name each check that only the Director can make.
+- Name each follow-up idea in the report; write it to `plan.md` only when the Director says so.
 - Say what the reviewer found and what you did with each finding.
-- State each item once; in a later report, list only what changed.
 - Record the approval, the finished work, and the open items in an AC's Status section, so a new session can continue.
 - End the report of a finished change by naming `Package` or `rel` as the next step.
 - Stop after the report for the Director's review.
@@ -96,7 +87,6 @@
 - Leave commits, pushes, and GitHub writes to the Director; draft a command only when the Director asks.
 - Leave finished work uncommitted; the release command makes the one commit.
 - Run the writes of one release command yourself only under `## Release`.
-- Add no attribution trailer to a drafted commit or release message.
 
 ## Release
 
@@ -116,6 +106,7 @@
 - Stop when a required check fails or a Director decision is open.
 - Write the release's `history.md` section in plain words, with no bare AC number, before `./build.sh prep` runs.
 - Match the release message's AC references to the batch before prep.
+- Remove an idea from `plan.md` in the release that ships it.
 - Treat the release request as approval for prep to remove those AC files.
 - Run only the command that a successful prep prints, after you check its preview.
 - Report the error and stop when the release command fails; retry nothing.
@@ -131,8 +122,9 @@
 - Send the work back while a round finds a High finding, for at most three rounds.
 - Stop when the third round still finds one, list each finding that is left, and ask the Director whether to continue.
 - Answer every point the reviewer raises: apply it, explain why not, or ask the Director.
+- Bring a finding that adds a behavior the request did not name to the Director as a scope question.
 - Review the work yourself, and say so in the report, when `parle` is missing or fails.
-- Start one more review exchange when the Director sends `consult` as a command.
+- When the Director sends `consult` as a command, start one more review exchange on the work the message concerns.
 
 ## Govna Files
 

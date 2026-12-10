@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -44,7 +45,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
 		"may run; default 600", "allows; default 5", "its deadline; default 1800",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
@@ -665,11 +666,12 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	}
 	flat := strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
-		"ask [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
+		"ask [-d] [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
 		"as a copy in its scratch folder, at most 10 MiB; repeat for each file",
 		"A Claude or Codex reviewer's effort",
-		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f, " +
-			"reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer, " +
+		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f " +
+			"and, with ask -d, the diff that parle builds, as review/changes.diff. " +
+			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer, " +
 			"and writes nothing.",
 	} {
 		if !strings.Contains(flat, want) {
@@ -858,6 +860,182 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	}
 	for name, text := range map[string]string{"README.md Reviewer Controls": controls, "arch.md Data And Control Flow": flow, "arch.md note": owns} {
 		if m := frameworkWord.FindString(text); m != "" {
+			t.Errorf("%s says %q", name, m)
+		}
+	}
+}
+
+// newRepoEnv is newCmdEnv with a git repository as the current directory,
+// which holds one changed file.
+func newRepoEnv(t *testing.T) cmdEnv {
+	t.Helper()
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	repo := filepath.Join(e.root, "repo")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git %q: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "t.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-q", "-m", "base")
+	if err := os.WriteFile(filepath.Join(repo, "t.txt"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(repo)
+	return e
+}
+
+func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
+	e := newRepoEnv(t)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	const attached = "parle: attached review/changes.diff: the diff of 1 file in the working tree "
+	out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d")
+	if strings.Contains(errOut, "is older than") {
+		t.Skip("the git on the test PATH is too old for ask -d")
+	}
+	if code != 0 || out != "codex answer" || !strings.Contains(errOut, attached) {
+		t.Errorf("stdin form = %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for i, args := range [][]string{
+		{"ask", "-d", e.request},
+		{"ask", "-d", "codex", e.request},
+		{"ask", "--diff", "claude:s1", "codex", e.request},
+	} {
+		answer := filepath.Join(e.out, fmt.Sprintf("answer-%d.md", i))
+		out, errOut, code := runParleIn(t, strings.NewReader(""), append(args, answer)...)
+		if code != 0 || out != "" || readFile(answer) != "codex answer" || !strings.Contains(errOut, attached) ||
+			!strings.Contains(errOut, "parle: answered by codex") {
+			t.Errorf("%q = %d, stdout %q, answer %q, stderr %q", args, code, out, readFile(answer), errOut)
+		}
+	}
+	if got := readFile(filepath.Join(e.log, "order")); got != "codex\ncodex\ncodex\ncodex" {
+		t.Errorf("reviewer calls = %q, want four of codex", got)
+	}
+	// A Codex caller that names its reviewer gets the diff the same way.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "c1")
+	answer := filepath.Join(e.out, "answer-claude.md")
+	_, errOut, code = runParleIn(t, strings.NewReader(""), "ask", "-d", "codex:c1", "claude", e.request, answer)
+	if code != 0 || readFile(answer) != "claude answer" || !strings.Contains(errOut, attached) || !strings.Contains(errOut, "parle: answered by claude") {
+		t.Errorf("a Codex caller's ask -d = %d, answer %q, stderr %q", code, readFile(answer), errOut)
+	}
+}
+
+func TestAskDiffExitStatuses(t *testing.T) {
+	e := newRepoEnv(t)
+	t.Setenv("PARLE_ASKS", "1")
+	_, first, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d", "claude:s1")
+	if strings.Contains(first, "is older than") {
+		t.Skip("the git on the test PATH is too old for ask -d")
+	}
+	if code != 0 {
+		t.Fatalf("the first ask -d = %d, %q", code, first)
+	}
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d", "claude:s1"); code != 3 || !strings.Contains(errOut, "1 of 1 asks used") {
+		t.Errorf("ask -d past the ask count = %d, %q; want exit 3", code, errOut)
+	}
+	// A git call that fails is an error of the ask, with git's own words.
+	if err := os.WriteFile(filepath.Join(".git", "index"), []byte("not an index"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d", "claude:s2")
+	if code != 1 || !strings.HasPrefix(errOut, "parle ask: git diff-index failed in ") || !strings.Contains(errOut, "fatal: ") {
+		t.Errorf("ask -d with a broken index = %d, %q; want exit 1 with git's words", code, errOut)
+	}
+	if got := readFile(filepath.Join(e.log, "order")); got != "codex" {
+		t.Errorf("reviewer calls = %q, want the first ask alone", got)
+	}
+}
+
+func TestAskDiffRefusalsStartNoReviewer(t *testing.T) {
+	e := newRepoEnv(t)
+	plainOut, plainErr, plainCode := runParleIn(t, strings.NewReader(" \n"), "ask", "claude:s1")
+	out, errOut, code := runParleIn(t, strings.NewReader(" \n"), "ask", "-d", "claude:s1")
+	if code != 2 || code != plainCode || errOut != plainErr || out != plainOut || !strings.Contains(errOut, "no request on stdin") {
+		t.Errorf("ask -d with an empty stdin = %d, %q; a plain ask = %d, %q", code, errOut, plainCode, plainErr)
+	}
+	for _, args := range [][]string{
+		{"compare", "-d", "claude:s1", e.request, filepath.Join(e.tmp, "parle.cmp")},
+		{"compare", "--diff", "claude:s1", e.request, filepath.Join(e.tmp, "parle.cmp")},
+		{"ask", "--diff=yes", "claude:s1", e.request, filepath.Join(e.out, "a.md")},
+	} {
+		_, errOut, code := runParleIn(t, strings.NewReader(""), args...)
+		if code != 2 || !strings.HasPrefix(errOut, "parle: ") || !strings.Contains(errOut, "; use parle "+args[0]+" ") {
+			t.Errorf("%q = %d, %q; want exit 2 with the usage line", args, code, errOut)
+		}
+	}
+	if exists(filepath.Join(e.log, "order")) || exists(e.state) {
+		t.Error("a refused command started a reviewer or wrote state")
+	}
+	opts, rest, err := parseOptions([]string{"-d", "-f", "a.md", "--diff", "r"}, map[string]string{"-d": "diff", "--diff": "diff", "-f": "file"}, "diff")
+	if err != nil || len(opts["diff"]) != 2 || !slices.Equal(opts["file"], []string{"a.md"}) || !slices.Equal(rest, []string{"r"}) {
+		t.Errorf("parseOptions with a flag = %v, %q, %v", opts, rest, err)
+	}
+}
+
+func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
+	word := regexp.MustCompile(frameworkWord.String() + `|\bACs?[0-9]*\b`)
+	flatten := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	check := func(name, text string, wants ...string) {
+		t.Helper()
+		flat := flatten(text)
+		for _, want := range wants {
+			if !strings.Contains(flat, want) {
+				t.Errorf("%s lacks %q", name, want)
+			}
+		}
+	}
+	help, _, _ := runParle(t, false, "help")
+	check("help", help,
+		"ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
+		"-d, --diff ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer",
+		"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
+		"holds only copies of the files named with -f and, with ask -d, the diff that parle builds, as review/changes.diff.")
+	guide, _, _ := runParle(t, false, "guide")
+	_, section, ok := strings.Cut(guide, "\nReviewing a change\n")
+	section, _, ok2 := strings.Cut(section, "\nRunning parle\n")
+	if !ok || !ok2 {
+		t.Fatalf("guide lacks the section on reviewing a change:\n%s", guide)
+	}
+	check("the guide's section", section,
+		"Use parle ask -d for a change, and plain parle ask for any other question.",
+		"attaches it, so you pick no changed file; -f adds any other file the reviewer needs.",
+		"The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.",
+		"It leaves out ignored files, submodules, and the entries that stderr names as left out.",
+		"ask -d needs git 2.45 or newer; without it, the review runs with no diff, and the header says why.")
+	check("the guide", guide, "it cannot read your other files, except that a Codex reviewer can read system files and the folders "+
+		"holding the codex binary. With ask -d, parle adds the diff of your change itself.")
+	usage := docSection(t, "README.md", "## Usage")
+	check("README Usage", usage,
+		"parle ask -d [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER",
+		"The reviewer can read no other file, apart from the diff that `ask -d` adds, so name every other file it needs",
+		"`-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it")
+	controls := docSection(t, "README.md", "## Reviewer Controls")
+	check("README Reviewer Controls", controls, "the `review/changes.diff` copy")
+	rules := docSection(t, "README.md", "## Codex Rules")
+	check("README Codex Rules", rules, "The `ask` rule also allows `parle ask -d`, which sends the reviewer each new file that git does not ignore.")
+	check("arch.md Major Components", docSection(t, "arch.md", "## Major Components"), "the diff builder of `ask -d`")
+	check("arch.md Core Files", docSection(t, "arch.md", "## Core Files"), "`internal/consult/review.go`: the diff builder of `ask -d`")
+	flow := docSection(t, "arch.md", "## Data And Control Flow")
+	check("arch.md Data And Control Flow", flow, "With `ask -d`, parle then builds the diff of the working tree itself",
+		"The diff joins the captured files as `review/changes.diff`")
+	_, diffBullet, _ := strings.Cut(usage, "- `-d, --diff` makes")
+	diffBullet, _, _ = strings.Cut(diffBullet, "\n- ANSWER must be")
+	_, flowPart, _ := strings.Cut(flow, "With `ask -d`, parle then builds")
+	flowPart, _, _ = strings.Cut(flowPart, "Exchange records hash")
+	for name, text := range map[string]string{"help": help, "the guide": guide, "the README's -d part": diffBullet, "arch.md's -d part": flowPart} {
+		if m := word.FindString(text); m != "" {
 			t.Errorf("%s says %q", name, m)
 		}
 	}
