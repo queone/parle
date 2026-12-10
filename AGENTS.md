@@ -36,6 +36,7 @@
 - Treat each decision recorded in `history.md` as settled until the Director reopens it.
 - List each path in In Scope with what changes in it; leave how it is built to the code.
 - State each behavior once, as a test.
+- Write each test in the AC in at most three lines: the behavior and its check.
 - Send the AC to a reviewer, under `## Consultation`, before you show it to the Director.
 - Fix each problem that has one right answer.
 - Add a reviewer's finding to the AC only when it changes the scope, a decision, or a test.
