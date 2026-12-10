@@ -8,6 +8,11 @@
 - Start each sentence on a new line in chat.
 - Lead with the answer, the result, or the question.
 - Skip preambles, recaps, and jargon.
+- Use one line for a small result or an acknowledgment.
+- Report a routine check only when it fails.
+- Leave out what the Director already knows and what went as expected.
+- Name a file you wrote or changed; paste its text or diff only when the Director asks.
+- Use a heading or a table only when a reply has several parts that need one.
 - Explain each term from this file the first time you use it.
 - Number each item the Director may act on, and give your recommendation.
 - End a reply that needs decisions with one question that covers them all.
