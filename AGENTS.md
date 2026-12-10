@@ -32,6 +32,8 @@
 - Require an AC for architecture, schema, dependency, security, migration, external-integration, destructive,
   governance, CI, or release decisions.
 - Treat a request for a change that needs an AC as approval to write that AC.
+- Work on one AC at a time: start the next only after the Director has reviewed the result of the current one.
+- When a request needs more than one AC, write the first and name the others for the Director, one line each.
 - Search `history.md` for the paths, commands, and terms the change touches before you write the AC.
 - Treat each decision recorded in `history.md` as settled until the Director reopens it.
 - List each path in In Scope with what changes in it; leave how it is built to the code.
