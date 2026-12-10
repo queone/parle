@@ -28,6 +28,7 @@
 - Stop before you act, and ask, when you find that an instruction would lose data or expose a secret.
 - Surface assumptions and ambiguities before any plan or change that sets direction.
 - Stop and ask when a request lacks authorization, scope, or context.
+- Tell the Director when a rule here conflicts with another, cannot be followed, or made you stop without need.
 
 ## Plan
 
@@ -64,6 +65,8 @@
 - Include tests in the same pass as every code change.
 - Write each test of a fix so that it fails without the fix.
 - Update affected docs in the same pass.
+- Use repository-relative paths in committed files, never a path under a home folder.
+- Give every new CLI flag a one-letter short form and a long form.
 - Run `./build.sh` to validate; treat work as unverified until the final run passes.
 - Run `./build.sh --markdown` in its place when every file changed since the last commit is a Markdown file.
 
@@ -88,6 +91,7 @@
 
 - Require explicit approval to delete, rename, or publish, and for any destructive change.
 - Require explicit approval to change this file, CI configuration, or release configuration.
+- Add repository rules only under `## Project Rules`.
 - Leave commits, pushes, and GitHub writes to the Director; draft the command instead.
 - Run the writes of one release command yourself only under `## Release`.
 - Add no attribution trailer to a drafted commit or release message.
@@ -96,6 +100,7 @@
 
 - Prepare a release when the Director sends `Package` as a command.
 - Follow step 1 of `govna/build-release.md` `## Pre-Release Checklist` to prepare it, then show the printed command.
+- Use a PATCH version for a change users cannot see and a MINOR version for one they can.
 - Treat `rel` or `release`, sent as a command, as approval to prepare the release and to run step 2 once.
 - Append `--yes` to the release command when you run it.
 - Treat a mention or a quote of those words as no command.
