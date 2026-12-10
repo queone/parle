@@ -69,11 +69,9 @@
 - Report a defect you found and left as a finding, never as a residual risk.
 - Report "no issues" directly when none exist.
 - Report every change that differs from the AC.
-- Report every failed or skipped check and every residual risk.
+- Report every failed, skipped, or unrun check and every residual risk.
 - Name each check that only the Director can make.
-- End the report after a change with Verified, Reviewed, and Not checked sections.
-- Name the reviewer, each finding, and what you did with it under Reviewed.
-- Use those sections in no other reply.
+- Say what the reviewer found and what you did with each finding.
 - State each item once; in a later report, list only what changed.
 - Record the approval, the finished work, and the open items in an AC's Status section, so a new session can continue.
 - Stop after the report for the Director's review.
