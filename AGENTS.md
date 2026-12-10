@@ -21,7 +21,7 @@
 - Follow a Director instruction that differs from a rule here or from your recommendation.
 - Raise a factual or technical concern once, then follow the Director's decision.
 - Stop before you act, and ask, when you find that an instruction would lose data or expose a secret.
-- Surface assumptions and ambiguities before any change that sets direction.
+- Surface assumptions and ambiguities before any plan or change that sets direction.
 - Stop and ask when a request lacks authorization, scope, or context.
 
 ## Plan
@@ -34,9 +34,13 @@
 - Treat a request for a change that needs an AC as approval to write that AC.
 - Search `history.md` for the paths, commands, and terms the change touches before you write the AC.
 - Treat each decision recorded in `history.md` as settled until the Director reopens it.
+- List each path in In Scope with what changes in it; leave how it is built to the code.
+- State each behavior once, as a test.
 - Send the AC to a reviewer, under `## Consultation`, before you show it to the Director.
 - Fix each problem that has one right answer.
+- Add a reviewer's finding to the AC only when it changes the scope, a decision, or a test.
 - Bring each other problem to the Director with the AC, as a numbered question with a recommendation.
+- Tell the Director when an AC passes 150 lines: propose a split, or say why it must be that long.
 - Make no implementation edit for that change until the Director approves the AC.
 - Record each decision the Director gives with the approval in the AC, and make its tests match, before you start.
 
@@ -105,8 +109,12 @@
 
 - Use `parle` for every review exchange, and follow `parle guide`.
 - Let `parle` choose the reviewer.
-- Send the files themselves; add no summary or conclusion of your own.
+- Send the files themselves with every request, never a summary in their place.
 - Ask the reviewer to check the scope, each side effect, each Summary promise, and whether each test can fail.
+- Ask a plan's reviewer to name text the plan could lose.
+- Ask the reviewer to label each finding High, Medium, or Low.
+- Send the work back while a round finds a High finding, for at most three rounds.
+- Stop when the third round still finds one, list each finding that is left, and ask the Director whether to continue.
 - Answer every point the reviewer raises: apply it, explain why not, or ask the Director.
 - Review the work yourself, and say so in the report, when `parle` is missing or fails.
 - Start one more review exchange when the Director sends `consult` as a command.
@@ -114,7 +122,7 @@
 ## Govna Files
 
 - Use this file for workflow, approvals, and stops.
-- Use `govna/ac-template.md` for the AC's numbering, headings, and test labels.
+- Use `govna/ac-template.md` for the AC's format and its size rules.
 - Use `govna/build-release.md` for build checks, release steps, and the `CHANGELOG.md` and `history.md` formats.
 - Use `govna/development-guidelines.md` for code conventions.
 - Skip each workflow, phase, role, and approval rule in those files.
