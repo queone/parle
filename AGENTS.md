@@ -81,7 +81,7 @@
 - Name each follow-up idea in the report; write it to `plan.md` only when the Director says so.
 - Say what the reviewer found and what you did with each finding.
 - Record the approval, the finished work, and the open items in an AC's Status section, so a new session can continue.
-- End the report of a finished change by naming `Package` or `rel` as the next step.
+- End the report of a finished change by naming the release batch, then `Package` or `rel` as the next step.
 - Stop after the report for the Director's review.
 
 ## Approvals And Git
@@ -121,19 +121,16 @@
 - Use `parle` for every review exchange, and follow `parle guide`.
 - Let `parle` choose the reviewer.
 - Tell the reviewer that the AC's Out Of Scope list and each risk accepted in `history.md` are settled.
-- For a change, ask the reviewer to check scope, side effects, each Summary promise, and whether each test can fail.
-- Ask the reviewer to label each finding High, Medium, or Low.
-- Ask it to keep High for lost data, an exposed secret, or a broken Summary promise.
+- For a change, ask the reviewer to check scope, side effects, and each Summary promise.
 - Treat a finding that needs a setup or an attacker in Out Of Scope as settled, and name it in the report.
 - Leave a finding on the wording of a plan's test to the code review.
 - Fix the kind of hole a finding shows across the whole change, or ask the Director to put that kind out of scope.
 - Run at most two review rounds on a plan and three on a change, each later round only after a High finding.
 - In a later round, name each fix in the request, and ask only whether it holds and whether a High finding is left.
 - Stop when the last round still finds one, list each finding that is left, and ask the Director whether to continue.
-- Answer every point the reviewer raises: apply it, explain why not, or ask the Director.
 - Open each review request with the Director's own words and the text of each `plan.md` idea they name.
-- Ask the reviewer to name each choice in the plan, and each behavior in the diff, that the request did not name.
-- Put each one in your report as a numbered question with your recommendation, even when one answer seems right.
+- Put each unrequested choice or behavior the reviewer names in your report as a numbered question with your
+  recommendation, even when one answer seems right.
 - Review the work yourself, and say so in the report, when `parle` is missing or fails.
 - When the Director sends `consult` as a command, start one more review exchange on the work the message concerns.
 
