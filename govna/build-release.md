@@ -102,7 +102,7 @@ Note: the operator flow has two steps. Prep stops on a bare AC, AT, or IE identi
 - Write condensed Simplified Technical English.
 - Keep one fact per bullet.
 - Keep each bullet to at most 25 words.
-- Keep each line of a release section to about 120 characters or fewer.
+- Keep each line of a release section to about 110 characters or fewer.
 - Break a longer bullet at a clause boundary within the limit, such as after a comma, semicolon, or colon.
 - Break a longer bullet at the last space within the limit when no clause boundary fits.
 - Keep each path, URL, identifier, command, and exact quoted output unbroken and unchanged.

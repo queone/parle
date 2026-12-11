@@ -36,8 +36,6 @@ This file defines Operator and Director ownership. `AGENTS.md` is authoritative.
 - List under `Not checked` only a check that needs a Director action or a new Director authorization.
 - Name that Director action or authorization in each `Not checked` item.
 - Keep each independently useful self-review item distinct.
-- Place a sole self-review item on its heading line.
-- Use terse flat bullets for multiple self-review items.
 - Omit a self-review section that has no items.
 - Treat implementation without self-review evidence as incomplete.
 
@@ -51,7 +49,6 @@ Note: checks the Operator runs itself include a read-only command, a file inspec
 ### Response style
 
 - Follow `AGENTS.md` `## Review Style` and `## Interaction Mode`.
-- Use one-line acknowledgments for trivial signals.
 - Use structured summaries for substantive completions or Director decisions.
 
 ## What the Operator Must Defer

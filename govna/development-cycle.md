@@ -50,9 +50,12 @@ The lifecycle makes recurring programming checkpoints and their settled context 
 - Place each IE item under `### Deferred` or `### Open` in `## Ideas To Explore`.
 - Place an IE item under `### Deferred` only when the Director defers it.
 - State the Director's reason in each deferred IE item.
-- Keep each `plan.md` line to about 120 characters or fewer.
+- Keep each `plan.md` line to about 110 characters or fewer.
 - Apply the `govna/build-release.md` `## Release History Format` line-limit exception to `plan.md`.
-- Number IE items sequentially.
+- Write one `Highest IE number used: <N>` line in `## Ideas To Explore`, above `### Deferred`.
+- Number each new IE item one above the `Highest IE number used` number.
+- Raise the `Highest IE number used` number to each new IE item's number.
+- Keep the `Highest IE number used` number when an IE item leaves `plan.md`.
 - Write an idea IE as `- IE<N>: <text>`.
 - Hold an idea IE for Director discussion and the AC-ceremony evaluation in `AGENTS.md` `### AC-First Workflow`.
 - Write an AC-pointer IE as `- IE<N>: <text> → govna/ac<N>-<slug>.md`, ending the item with its pointer.
