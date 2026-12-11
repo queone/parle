@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.20.0"
+const programVersion = "0.21.0"
 
 const programName = "parle"
 
@@ -35,7 +35,7 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
+			{Form: "ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
 			{Form: "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
 			{Form: "end [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
@@ -63,6 +63,7 @@ func helpPage() usage.Page {
 			"and writes nothing.",
 		Options: []usage.Row{
 			{Form: "-p, --plan PLAN", Meaning: "ask: attach a plan under the same rules as -f and add plan review questions"},
+			{Form: "-b, --base REV", Meaning: "ask -d: compare directly with this commit instead of the last commit; every diff has a 100 MiB source read limit"},
 			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer; also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder"},
 			{Form: "-k, --keep", Meaning: "end: keep the exchange's registered folders"},
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
@@ -124,6 +125,10 @@ Reviewing a change
   It leaves out ignored files, submodules, and the entries that stderr names as left out.
   The header tells the reviewer what parle built, and says so when the reviewer does not see all of the work.
   ask -d needs git 2.45 or newer; without it, the review runs with no diff, and the header says why.
+  With -b REV or --base REV, compare directly with that commit. A diverged base can show reversed changes.
+  Removed historical lines can reach the reviewer, including on fallback. If the chosen base cannot be compared,
+  the ask stops. Every diff has a 100 MiB source read limit, including unchanged content and repeat reads.
+  On overflow, the ask stops before review or charge. Use a plain ask with selected -f files.
   ask -d stops with no review when git fails, when the diff passes 10 MiB, or when building it takes too long.
   After its answered by line, stderr of ask -d also lists your agent memory files that are new or changed, by name.
   Name each one in your report to your user; the reviewer gets none of that list.
@@ -263,11 +268,21 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 // REVIEWER, REQUEST ANSWER, or REVIEWER REQUEST ANSWER. Without REQUEST and
 // ANSWER the request comes on stdin and the answer goes to stdout.
 func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	const use = "use parle ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
+	const use = "use parle ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
 	opts, rest, err := parseOptions(args, map[string]string{
-		"-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "--diff": "diff",
+		"-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "-b": "base", "--base": "base", "--diff": "diff",
 	}, "diff")
 	if err != nil {
+		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
+		return 2
+	}
+	cfg.Diff = len(opts["diff"]) > 0
+	cfg.Base = last(opts["base"])
+	if len(opts["base"]) > 1 {
+		fmt.Fprintln(stderr, "parle: repeated base option; "+use)
+		return 2
+	}
+	if err := cfg.CheckBase(); err != nil {
 		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
 		return 2
 	}
@@ -298,7 +313,6 @@ func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr i
 		return fail(stderr, "ask", err)
 	}
 	model, shared := last(opts["model"]), opts["file"]
-	cfg.Diff = len(opts["diff"]) > 0
 	cfg.Plan = last(opts["plan"])
 	if files != nil {
 		ctx, stop := signalContext()

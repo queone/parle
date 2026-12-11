@@ -81,10 +81,11 @@ model, tokens, and time.
    no symlink. The copy is git's index file as it is, with tracked file names
    unmasked, and parle removes it with the temp folder. parle switches the file monitor and replacement refs off, and
    passes git no inherited `GIT_` variable, so no program that a repository names runs. The diff
-   joins the captured files as `review/changes.diff`, and the header lists it, with each entry that parle left out,
-   under a line that says the caller did not choose it. The ask goes on without a diff when git cannot serve this
-   folder. It stops when a git call fails, when the diff passes 10 MiB, at the time limit, or when the top folder
-   is replaced while parle reads it.
+   joins the captured files as `review/changes.diff`. The header lists each entry that parle left out and
+   the resolved commit when the caller selects a base with `-b REV` or `--base REV`. Every diff has a 100 MiB
+   source read limit across old blobs, disk copies, and timestamp checks. An unavailable tree stops an explicit-base ask.
+   With the default base the ask can proceed without a diff. It stops when a git call fails, at the source read
+   limit's first overflow, when the diff passes 10 MiB, at the time limit, or when the top folder is replaced.
    With `ask -d`, parle also builds a memory report, for the caller only. Before any reviewer starts, it lists
    the memory folders of the caller's own agent type. For Claude that is `<config>/projects/<project>/memory`,
    where `<config>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<project>` is the main working tree's path,

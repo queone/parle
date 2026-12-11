@@ -45,7 +45,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
 		"may run; default 600", "allows; default 5", "its deadline; default 1800",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
@@ -672,7 +672,7 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	}
 	flat := strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
-		"ask [-d] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
+		"ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
 		"as a copy in its scratch folder, at most 10 MiB; repeat for each file",
 		"A Claude or Codex reviewer's effort",
 		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f or -p " +
@@ -999,6 +999,30 @@ func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
 	}
 }
 
+func TestAskBaseReachesDiffBuilder(t *testing.T) {
+	for _, flag := range []string{"-b", "--base"} {
+		t.Run(flag, func(t *testing.T) {
+			newRepoEnv(t)
+			base, err := exec.Command("git", "rev-parse", "HEAD").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "later")
+			if msg, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, msg)
+			}
+			_, stderr, code := runParleIn(t, strings.NewReader("review"), "ask", "-d", flag, "HEAD~1", "claude:s1")
+			if strings.Contains(stderr, "is older than") {
+				t.Skip("the git on the test PATH is too old for ask -d")
+			}
+			if code != 0 || !strings.Contains(stderr, "attached review/changes.diff") ||
+				!strings.Contains(stderr, "caller's chosen commit "+strings.TrimSpace(string(base))) {
+				t.Fatalf("ask %s: exit %d, %s", flag, code, stderr)
+			}
+		})
+	}
+}
+
 func TestAskDiffExitStatuses(t *testing.T) {
 	e := newRepoEnv(t)
 	t.Setenv("PARLE_ASKS", "1")
@@ -1036,6 +1060,13 @@ func TestAskDiffRefusalsStartNoReviewer(t *testing.T) {
 		{"compare", "-d", "claude:s1", e.request, filepath.Join(e.tmp, "parle.cmp")},
 		{"compare", "--diff", "claude:s1", e.request, filepath.Join(e.tmp, "parle.cmp")},
 		{"ask", "--diff=yes", "claude:s1", e.request, filepath.Join(e.out, "a.md")},
+		{"ask", "-b", "HEAD"},
+		{"ask", "-d", "-b"},
+		{"ask", "-d", "--base="},
+		{"ask", "-d", "-b", ""},
+		{"ask", "-d", "--base=-q"},
+		{"ask", "-d", "-b", "-q"},
+		{"ask", "-d", "-b", "HEAD", "--base", "main"},
 	} {
 		_, errOut, code := runParleIn(t, strings.NewReader(""), args...)
 		if code != 2 || !strings.HasPrefix(errOut, "parle: ") || !strings.Contains(errOut, "; use parle "+args[0]+" ") {
@@ -1065,8 +1096,9 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	}
 	help, _, _ := runParle(t, false, "help")
 	check("help", help,
+		"-b, --base REV", "every diff has a 100 MiB source read limit",
 		"-p, --plan PLAN",
-		"ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
+		"ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
 		"-d, --diff ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer",
 		"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
 		"holds only copies of the files named with -f or -p and, with ask -d, the diff that parle builds, as review/changes.diff.")
@@ -1079,6 +1111,7 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		t.Fatalf("guide lacks the section on reviewing a change:\n%s", guide)
 	}
 	check("the guide's section", section,
+		"With -b REV or --base REV", "A diverged base can show reversed changes.", "100 MiB source read limit",
 		"Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.",
 		"attaches it, so you pick no changed file; -f adds any other file the reviewer needs.",
 		"The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.",
@@ -1088,7 +1121,8 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"holding the codex binary. With ask -d, parle adds the diff of your change itself.")
 	usage := docSection(t, "README.md", "## Usage")
 	check("README Usage", usage,
-		"parle ask -d [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER",
+		"Use `-b REV` or `--base REV`", "100 MiB source read limit",
+		"parle ask -d [-b REV] [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER",
 		"The reviewer can read no other file, apart from the diff that `ask -d` adds, so name every other file it needs",
 		"`-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it")
 	controls := docSection(t, "README.md", "## Reviewer Controls")

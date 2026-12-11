@@ -2,6 +2,17 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.21.0
+
+Added:
+- `ask -d -b REV` and `ask -d --base REV` compare the working tree directly with the chosen commit.
+- The review header names the resolved commit.
+
+Changed:
+- Every diff has a 100 MiB source read limit, including unchanged files and repeat reads.
+- An ask that exceeds the limit stops before review or charge.
+- A file tracked at the base and now untracked and ignored appears only as a deletion.
+
 ## v0.20.0
 
 Added:

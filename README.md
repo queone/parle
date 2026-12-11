@@ -27,7 +27,7 @@ The working agent writes its review request to a file in a private folder, and p
 mktemp -d /tmp/parle.XXXXXXXXXX
 parle ask [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
 parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
-parle ask -d [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
+parle ask -d [-b REV] [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
 parle ask -p plan.md REQUEST ANSWER
 ```
 
@@ -50,8 +50,13 @@ parle ask -p plan.md REQUEST ANSWER
   After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.
 - `-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it, so the
   caller picks no changed file. Use plain `ask` for questions about neither a plan nor a change.
-  - The diff is the net change from the last commit to the files on disk, for the whole working tree, with each
-    new file that git does not ignore. In a repository with no commit, every file is new.
+  - Use `-b REV` or `--base REV` to compare directly with a chosen commit. A diverged base can show reversed changes.
+    Removed historical lines can reach a reviewer, including on fallback. If the base cannot be compared, the ask stops.
+  - Every diff has a 100 MiB source read limit for old blobs and disk files, including unchanged content and repeat reads.
+    Checking timestamps or rereading files in a restored checkout can exhaust the limit even for a small diff.
+    The ask then stops before review or charge. Use a plain ask with selected `-f` files.
+  - The diff is the net change from the base to the files on disk, for the whole working tree, with each
+    new file that git does not ignore. With the default base in a repository with no commit, every file is new.
   - parle masks both sides of each file before git compares them, and masks a secret in a file's name too.
     It runs no filter, hook, or diff program that the repository's or the user's git configuration names.
   - The diff leaves out ignored files, submodules, and files that git is told to skip. It also leaves out, and
@@ -263,8 +268,8 @@ Residual risks:
   not check.
   The caller cannot turn the rules off, and the header says that nothing in the request or the shared files
   relaxes them. parle sends no request without them.
-- With `ask -d`, the header also lists what parle built itself, under a line that says the caller did not
-  choose it: the `review/changes.diff` copy, with the working tree's top folder and the commit it is compared
+- With `ask -d`, the header also lists what parle built itself, including the base the caller chose:
+  the `review/changes.diff` copy, with the working tree's top folder and the commit it is compared
   with, each file whose only change lies inside a masked value, and each entry that parle left out, with the
   reason. When parle knows of work that it did not attach, the header tells the reviewer to say so in its answer.
 - parle copies each file named with `-f` once per ask or compare, into a private folder in the system temp folder

@@ -30,7 +30,7 @@ const reviewDiff = "review/changes.diff"
 // The fixed lines of the header part that ask -d adds. checkHeader looks for
 // headerBuilt and headerPartial, so the builder and the check cannot drift.
 const (
-	headerBuilt   = "Built by parle, not chosen by the caller:"
+	headerBuilt   = "Diff built by parle:"
 	headerNoDiff  = "parle attached no diff: "
 	headerPartial = "parle did not attach all of the work. Say so in your answer, and name what you did not see."
 	notChecked    = "parle did not check submodules or files that git is told to skip"
@@ -39,6 +39,35 @@ const (
 // defaultBuildLimit bounds the whole build of the diff, git calls and file
 // reads alike, so a slow working tree cannot hold the caller's lock for long.
 const defaultBuildLimit = 60 * time.Second
+
+const defaultSourceLimit = 100 << 20
+
+type sourceBudget struct {
+	limit, remaining int64
+}
+
+func (s sourceBudget) exceeded() error {
+	return fmt.Errorf("the diff exceeds its %s source read limit; use a plain ask with selected -f files", sizeLimit(s.limit))
+}
+
+// consume counts actual disk bytes, including reads used only to check timestamps.
+func (s *sourceBudget) consume(r io.Reader, read func(io.Reader) error) error {
+	bounded := &io.LimitedReader{R: r, N: s.remaining + 1}
+	err := read(bounded)
+	s.remaining = bounded.N - 1
+	if s.remaining < 0 {
+		return s.exceeded()
+	}
+	return err
+}
+
+func (b *diffBuilder) consumeDisk(f *os.File, read func(io.Reader) error) error {
+	var r io.Reader = f
+	if b.cfg.diskRead != nil {
+		r = io.TeeReader(f, b.cfg.diskRead)
+	}
+	return b.budget.consume(r, read)
+}
 
 // Git 2.45 is the oldest git that honors GIT_NO_LAZY_FETCH, which keeps a
 // read of the object store from reaching the network.
@@ -326,6 +355,7 @@ type change struct {
 	oldMode, newMode string
 	oldID            string
 	untracked        bool
+	baseOnly         bool
 }
 
 // parseRaw reads the output of git diff-index --raw -z: a line of modes, ids,
@@ -399,7 +429,7 @@ func (b *blobReader) close() error {
 
 // read returns the stored bytes of id. reason is set, with no bytes, when
 // the copy is missing or above limit.
-func (b *blobReader) read(id string, limit int64) (data []byte, reason string, _ error) {
+func (b *blobReader) read(id string, limit int64, budget *sourceBudget) (data []byte, reason string, _ error) {
 	fail := func(err error) ([]byte, string, error) {
 		return nil, "", fmt.Errorf("read a stored file copy from git: %w", err)
 	}
@@ -427,6 +457,9 @@ func (b *blobReader) read(id string, limit int64) (data []byte, reason string, _
 	if size > limit {
 		return nil, tooLarge, nil
 	}
+	if size > budget.remaining {
+		return nil, "", budget.exceeded()
+	}
 	if _, err := header("contents"); err != nil {
 		return fail(err)
 	}
@@ -434,6 +467,7 @@ func (b *blobReader) read(id string, limit int64) (data []byte, reason string, _
 	if _, err := io.ReadFull(b.out, data); err != nil {
 		return fail(err)
 	}
+	budget.remaining -= size
 	return data[:size], "", nil
 }
 
@@ -457,6 +491,9 @@ var placeholder = regexp.MustCompile(`\[REDACTED:([a-z0-9-]+)\]`)
 // caller can remove it when the build is stuck.
 func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *review, err error) {
 	none := func(format string, args ...any) (*review, error) {
+		if cfg.Base != "" {
+			return nil, fmt.Errorf("cannot compare with base %s: %s", showPath(cfg.Base), fmt.Sprintf(format, args...))
+		}
 		return &review{noDiff: fmt.Sprintf(format, args...), partial: true}, nil
 	}
 	dir := cfg.Dir
@@ -545,25 +582,43 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	}
 
 	r := &review{top: showPath(top)}
-	out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
-	base := strings.TrimSpace(string(out))
-	switch {
-	case err == nil:
-		// HEAD names a commit. One that git cannot read stops the ask.
-		if out, _, err = g.run(top, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
-			return fail(err)
+	var base string
+	if cfg.Base != "" {
+		out, _, err = g.run(top, "rev-parse", "--verify", "--end-of-options", cfg.Base)
+		if err == nil {
+			// rev-parse can echo an exclusion such as ^HEAD as a negated ID.
+			id := strings.TrimSpace(string(out))
+			if _, parseErr := hex.DecodeString(id); parseErr != nil || (len(id) != sha1.Size*2 && len(id) != sha256.Size*2) {
+				return nil, fmt.Errorf("cannot resolve base %s to one commit", showPath(cfg.Base))
+			}
+			out, _, err = g.run(top, "rev-parse", "--verify", id+"^{commit}")
+		}
+		if err != nil {
+			return fail(fmt.Errorf("cannot resolve base %s to a commit: %w", showPath(cfg.Base), err))
 		}
 		base = strings.TrimSpace(string(out))
-		r.base = "the last commit " + base
-	case status == 1 && base == "" && ctx.Err() == nil:
-		// No commit yet: every file on disk is new against the empty tree.
-		if out, _, err = g.run(top, "hash-object", "-t", "tree", os.DevNull); err != nil {
+		r.base = "the caller's chosen commit " + base
+	} else {
+		out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
+		base = strings.TrimSpace(string(out))
+		switch {
+		case err == nil:
+			// HEAD names a commit. One that git cannot read stops the ask.
+			if out, _, err = g.run(top, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
+				return fail(err)
+			}
+			base = strings.TrimSpace(string(out))
+			r.base = "the last commit " + base
+		case status == 1 && base == "" && ctx.Err() == nil:
+			// No commit yet: every file on disk is new against the empty tree.
+			if out, _, err = g.run(top, "hash-object", "-t", "tree", os.DevNull); err != nil {
+				return fail(err)
+			}
+			base = strings.TrimSpace(string(out))
+			r.base = "the empty tree, since the repository has no commit"
+		default:
 			return fail(err)
 		}
-		base = strings.TrimSpace(string(out))
-		r.base = "the empty tree, since the repository has no commit"
-	default:
-		return fail(err)
 	}
 	raw, _, err := g.run(top, "diff-index", "--raw", "--no-renames", "-z", "--no-abbrev", "--ignore-submodules=all", base, "--")
 	if err != nil {
@@ -597,13 +652,24 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 			r.left = append(r.left, leftOut{showPath(p), "an unmerged path"})
 		}
 	}
+	untracked := map[string]bool{}
 	for p := range strings.SplitSeq(strings.TrimSuffix(string(others), "\x00"), "\x00") {
+		untracked[p] = true
 		if p != "" && !listed[p] {
 			listed[p] = true
 			changes = append(changes, change{path: p, oldMode: modeNone, untracked: true})
 		}
 	}
+	for i, c := range changes {
+		_, tracked := entries[c.path]
+		changes[i].baseOnly = !tracked && !untracked[c.path]
+	}
 	b := &diffBuilder{cfg: cfg, ctx: ctx, root: root, tmp: tmp, review: r, names: map[string]bool{}, folds: cfg.foldCase || foldsCase(tmp)}
+	limit := cfg.sourceLimit
+	if limit == 0 {
+		limit = defaultSourceLimit
+	}
+	b.budget = sourceBudget{limit: limit, remaining: limit}
 	racy, err := b.racyChanges(entries, stamp, listed)
 	if err != nil {
 		return nil, err
@@ -663,6 +729,7 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 // diffBuilder gathers the masked copies of both sides of each changed file
 // in a temp folder: a/ holds the stored copies, b/ the files on disk.
 type diffBuilder struct {
+	budget sourceBudget
 	cfg    Config
 	ctx    context.Context
 	root   *os.Root
@@ -715,7 +782,7 @@ func (b *diffBuilder) add(g *gitRunner, top string, c change) error {
 			}
 			b.blobs = blobs
 		}
-		data, reason, err := b.blobs.read(c.oldID, maxSharedFile)
+		data, reason, err := b.blobs.read(c.oldID, maxSharedFile, &b.budget)
 		if err != nil {
 			return err
 		}
@@ -724,7 +791,14 @@ func (b *diffBuilder) add(g *gitRunner, top string, c change) error {
 		}
 		before = data
 	}
-	after, executable, hasAfter, reason := b.readDisk(c.path)
+	var executable, hasAfter bool
+	var reason string
+	if !c.baseOnly {
+		after, executable, hasAfter, reason = b.readDisk(c.path)
+		if b.budget.remaining < 0 {
+			return b.budget.exceeded()
+		}
+	}
 	if reason == belowSymlink && !c.untracked && c.newMode == modeNone {
 		// git lists a file below a folder that became a symlink as deleted.
 		reason, hasAfter = "", false
@@ -876,7 +950,11 @@ func (b *diffBuilder) readDisk(rel string) (data []byte, executable, present boo
 	if info.Size() > maxSharedFile {
 		return nil, false, false, tooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxSharedFile+1))
+	err := b.consumeDisk(f, func(r io.Reader) error {
+		var err error
+		data, err = io.ReadAll(io.LimitReader(r, maxSharedFile+1))
+		return err
+	})
 	if err != nil {
 		return nil, false, false, "parle could not read it"
 	}
@@ -918,8 +996,16 @@ func (b *diffBuilder) racyChanges(entries map[string]indexEntry, stamp time.Time
 			continue
 		}
 		if present {
-			id, err := blobID(e.id, info.Size(), f)
+			var id string
+			err := b.consumeDisk(f, func(r io.Reader) error {
+				var err error
+				id, err = blobID(e.id, info.Size(), r)
+				return err
+			})
 			f.Close()
+			if b.budget.remaining < 0 {
+				return nil, err
+			}
 			if err == nil && id == e.id {
 				continue
 			}

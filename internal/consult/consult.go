@@ -175,6 +175,8 @@ type Config struct {
 	// Diff makes an ask build the diff of the working tree that holds Dir and
 	// attach it for the reviewer.
 	Diff bool
+	// Base names the commit for a diff. An empty value uses the default base.
+	Base string
 	// Plan names the shared file that ask's plan questions refer to.
 	Plan   string
 	Stdout io.Writer
@@ -210,7 +212,10 @@ type Config struct {
 	// buildLimit bounds one build of the diff; 0 means defaultBuildLimit.
 	buildLimit time.Duration
 	// diffLimit is the largest diff that an ask sends; 0 means maxSharedFile.
-	diffLimit int64
+	diffLimit   int64
+	sourceLimit int64
+	// diskRead receives disk bytes for independent read counts in tests.
+	diskRead io.Writer
 	// foldCase makes the diff build treat its temp folder as one that folds case.
 	foldCase bool
 	// opened sees each file of the working tree that the diff build opened.
@@ -1000,12 +1005,26 @@ func (cfg Config) answerFile(c Caller) string {
 	return filepath.Join(cfg.StateRoot, c.key()+answerSuffix)
 }
 
+// CheckBase checks the caller's base option before any Git process starts.
+func (cfg Config) CheckBase() error {
+	if cfg.Base != "" && !cfg.Diff {
+		return errors.New("a base revision needs ask -d")
+	}
+	if strings.HasPrefix(cfg.Base, "-") {
+		return errors.New("a base revision cannot start with a dash")
+	}
+	return nil
+}
+
 // ask runs one counted ask under the caller's lock and prints the answer
 // guidance after a successful one. The reviewer writes to the caller's
 // answer file; parle then copies it to out, when out is set, or publishes it
 // to answerPath. When publication fails, the answer file stays for the
 // caller to read, and the caller's next parle call removes it.
 func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer, files []string) error {
+	if err := cfg.CheckBase(); err != nil {
+		return err
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

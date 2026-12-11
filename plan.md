@@ -12,8 +12,6 @@ rules for these items.
 - IE19: Let `parle sweep` remove the `parle-diff-*` and `parle-capture-*` folders that a killed or stuck ask
   leaves in the temp folder. Nothing removes them today.
 
-- IE21: Give `ask -d` a base option, `-b REV`, with a limit on the total bytes that parle reads.
-
 - IE23: Make every parle step run with no approval prompt once the caller's agent is allowed to run parle.
   Audit each command that the guide, the help, `README.md`, and parle's own messages tell an agent to run, and
   each check that a plan asks for. Find every form that a command rule cannot match: an environment assignment

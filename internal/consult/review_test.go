@@ -1,10 +1,12 @@
 package consult
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -23,7 +25,10 @@ import (
 // runs the real git.
 const fakeGit = `#!/bin/sh
 echo "$*" >> "$FAKE_LOG/git-calls"
+[ -n "$FAKE_GIT_TRACE" ] && export GIT_TRACE="$FAKE_GIT_TRACE"
 for a in "$@"; do
+	[ "$a" = --is-inside-work-tree ] && [ "$FAKE_GIT_TOP" = outside ] && { echo false; exit 0; }
+	[ "$a" = --show-toplevel ] && [ "$FAKE_GIT_TOP" = mismatch ] && { echo /; exit 0; }
 	[ -n "$FAKE_GIT_VERSION" ] && [ "$a" = version ] && { echo "git version $FAKE_GIT_VERSION"; exit 0; }
 	[ -n "$FAKE_GIT_SLOW" ] && [ "$a" = "$FAKE_GIT_SLOW" ] && exec sleep 5
 	[ -n "$FAKE_GIT_FAIL" ] && [ "$a" = "$FAKE_GIT_FAIL" ] && { echo "fatal: fake failure" >&2; exit "${FAKE_GIT_STATUS:-128}"; }
@@ -80,6 +85,8 @@ func newGitEnv(t *testing.T) *gitEnv {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("FAKE_GIT_VERSION", "")
+	t.Setenv("FAKE_GIT_TRACE", "")
+	t.Setenv("FAKE_GIT_TOP", "")
 	t.Setenv("FAKE_GIT_SLOW", "")
 	t.Setenv("FAKE_GIT_FAIL", "")
 	t.Setenv("FAKE_GIT_STATUS", "")
@@ -351,12 +358,17 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 		"outside a working tree": {func(g *gitEnv) { g.cfg.Dir = t.TempDir() }, " is not inside a git working tree."},
 		"no git on PATH":         {func(g *gitEnv) { g.hideGit() }, "git is not on PATH."},
 		"an old git":             {func(g *gitEnv) { t.Setenv("FAKE_GIT_VERSION", "2.44.9") }, "git 2.44.9 is older than 2.45"},
+		"outside git's tree":     {func(g *gitEnv) { t.Setenv("FAKE_GIT_TOP", "outside") }, "as part of its working tree."},
+		"mismatched top folder":  {func(g *gitEnv) { t.Setenv("FAKE_GIT_TOP", "mismatch") }, "git names / as the top folder"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			g := newGitEnv(t)
 			g.write("t.txt", "changed\n")
 			tc.setup(g)
+			g.cfg.Base = "HEAD"
+			g.stopped(tc.why)
+			g.cfg.Base = ""
 			a := g.ask().good(t)
 			row := builtRow(a.header)
 			if !strings.HasPrefix(row, "- "+headerNoDiff) || !strings.Contains(row, tc.why) {
@@ -628,6 +640,256 @@ func TestGitFailureStopsTheAsk(t *testing.T) {
 		g.cfg.buildLimit = 5 * time.Second
 		g.stopped("read git's index: " + filepath.Join(realPath(t, g.work), ".git", "index") + " is not a regular file")
 	})
+}
+
+func TestCallerBaseComparesDirectlyWithWorkingTree(t *testing.T) {
+	g := newGitEnv(t)
+	g.git("switch", "-c", "side")
+	g.write("historical", "side only "+dummyToken+"\n")
+	g.commitAll()
+	id := g.git("rev-parse", "HEAD")
+	g.git("tag", "-a", "start", "-m", "annotated")
+	g.git("switch", "main")
+	g.write("committed", "committed\n")
+	g.commitAll()
+	g.write("staged", "staged\n")
+	g.git("add", "staged")
+	g.write("committed", "on disk\n")
+	g.write("loose", "new "+dummyToken2+"\n")
+	for _, base := range []string{"side", "start", id} {
+		g.cfg.Base = base
+		a := g.ask().good(t)
+		if !strings.Contains(a.header, "caller's chosen commit "+id) ||
+			!hasLines(a.diff, "+on disk", "+staged") || !strings.Contains(a.diff, "-side only [REDACTED:") ||
+			!strings.Contains(a.diff, "+new [REDACTED:") || strings.Contains(a.diff, dummyToken) || strings.Contains(a.diff, dummyToken2) {
+			t.Fatalf("base %s: header %s, diff %s", base, a.header, a.diff)
+		}
+	}
+	g.git("symbolic-ref", "HEAD", "refs/heads/unborn")
+	g.cfg.Base = id
+	if !strings.Contains(g.ask().good(t).diff, "-side only") {
+		t.Fatal("lost chosen base on unborn branch")
+	}
+}
+
+func TestBaseRevisionFailuresAndCleanComparison(t *testing.T) {
+	for _, base := range []string{"missing", "HEAD:request.md", "HEAD^{tree}", "^HEAD"} {
+		t.Run(base, func(t *testing.T) {
+			g := newGitEnv(t)
+			if base == "missing" {
+				g.git("symbolic-ref", "HEAD", "refs/heads/unborn")
+			}
+			g.cfg.Base = base
+			g.stopped("cannot resolve base " + base)
+		})
+	}
+	g := newGitEnv(t)
+	g.cfg.Base = "-q"
+	if a := g.ask(); a.err == nil || a.ran || !strings.Contains(a.err.Error(), "dash") {
+		t.Fatalf("invalid base: %+v", a)
+	}
+	log := filepath.Join(g.log, "git-calls")
+	if calls, _ := os.ReadFile(log); len(calls) != 0 {
+		t.Fatalf("Git ran before base validation: %s", calls)
+	}
+	g.cfg.Base = "main"
+	a := g.ask().good(t)
+	if a.diff != "" || !strings.Contains(a.header, "no checked file is new or differs from the caller's chosen commit") {
+		t.Fatal(a.header)
+	}
+	if calls, err := os.ReadFile(log); err != nil || !bytes.Contains(calls, []byte("rev-parse --verify --end-of-options main")) {
+		t.Fatalf("base resolved without --end-of-options: %s, %v", calls, err)
+	}
+}
+
+func TestBaseDeletionAndUntrackedReplacement(t *testing.T) {
+	for _, base := range []string{"", "HEAD"} {
+		g := newGitEnv(t)
+		g.write("old", dummyToken+"\n")
+		g.commitAll()
+		g.git("rm", "--cached", "old")
+		g.write("old", "current disk marker\n")
+		g.write(".git/info/exclude", "old\n")
+		g.cfg.Base = base
+		a := g.ask().good(t)
+		if !strings.Contains(section(a.diff, "a/old"), "deleted file mode") || strings.Contains(a.diff, "current disk marker") || strings.Contains(a.diff, dummyToken) {
+			t.Fatal(a.diff)
+		}
+		g.write(".git/info/exclude", "")
+		if !hasLines(g.ask().good(t).diff, "+current disk marker") {
+			t.Fatal("unignored replacement was lost")
+		}
+	}
+}
+
+func TestBaseCaseOnlyRename(t *testing.T) {
+	g := newGitEnv(t)
+	g.write("Old", "before\n")
+	g.commitAll()
+	g.cfg.Base = g.git("rev-parse", "HEAD")
+	g.git("mv", "Old", "middle")
+	g.git("mv", "middle", "old")
+	g.write("old", "after\n")
+	g.commitAll()
+	a := g.ask().good(t)
+	if !strings.Contains(section(a.diff, "a/Old"), "deleted file mode") ||
+		strings.Contains(section(a.diff, "a/Old"), "+after") ||
+		(!strings.Contains(section(a.diff, "b/old"), "+after") && !strings.Contains(a.header, headerPartial)) {
+		t.Fatal(a.header, a.diff)
+	}
+}
+
+func TestBaseWithMissingPromisedObjects(t *testing.T) {
+	for _, object := range []string{"HEAD:old", "HEAD^{tree}"} {
+		t.Run(object, func(t *testing.T) {
+			g := newGitEnv(t)
+			g.write("old", "stored content\n")
+			g.write("visible", "before "+dummyToken+"\n")
+			g.commitAll()
+			g.cfg.Base = g.git("rev-parse", "HEAD")
+			missing := g.git("rev-parse", object)
+			remote := filepath.Join(t.TempDir(), "origin.git")
+			g.git("clone", "--bare", "--no-local", ".", remote)
+			g.gitIn(remote, "config", "uploadpack.allowFilter", "true")
+			g.git("remote", "add", "origin", remote)
+			g.git("config", "remote.origin.promisor", "true")
+			g.write("old", "different content\n")
+			g.write("visible", "after "+dummyToken2+"\n")
+			g.commitAll()
+			g.write(".git/info/exclude", "private\n")
+			g.write("private", "ignored marker\n")
+			path := filepath.Join(g.work, ".git", "objects", missing[:2], missing[2:])
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			trace := filepath.Join(g.log, "trace")
+			t.Setenv("FAKE_GIT_TRACE", trace)
+			if object == "HEAD^{tree}" {
+				g.stopped("git diff-index failed")
+			} else {
+				a := g.ask().good(t)
+				if !strings.Contains(a.header, "old (git lacks its stored copy)") || !strings.Contains(a.header, headerPartial) ||
+					!strings.Contains(a.diff, "-before [REDACTED:") || !strings.Contains(a.diff, "+after [REDACTED:") ||
+					strings.Contains(a.diff, "ignored marker") || strings.Contains(a.diff, dummyToken) || strings.Contains(a.diff, dummyToken2) {
+					t.Fatal(a.header, a.diff)
+				}
+			}
+			// The remote can supply this object when lazy fetching is enabled.
+			if calls, err := os.ReadFile(trace); err != nil || bytes.Contains(calls, []byte("git fetch")) {
+				t.Fatalf("unexpected fetch or missing trace: %s, %v", calls, err)
+			}
+			if got := g.git("cat-file", "-t", missing); got != "blob" && got != "tree" {
+				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestAggregateSourceLimit(t *testing.T) {
+	if defaultSourceLimit != 104857600 {
+		t.Fatal(defaultSourceLimit)
+	}
+	for _, base := range []string{"", "HEAD"} {
+		g := newGitEnv(t)
+		// The unchanged request is new enough to require timestamp hashing.
+		request := "unchanged\n"
+		path := g.write("request.md", request)
+		future := time.Now().Add(time.Hour)
+		if err := os.Chtimes(path, future, future); err != nil {
+			t.Fatal(err)
+		}
+		g.write("changed", "old\n")
+		g.commitAll()
+		g.write("changed", "now longer\n")
+		g.cfg.Base = base
+		total := int64(len(request) + len("old\n") + len("now longer\n"))
+		g.cfg.sourceLimit = total - 1
+		g.stopped("source read limit; use a plain ask with selected -f files")
+		g.cfg.sourceLimit = total
+		g.ask().good(t)
+	}
+}
+
+func TestSourceBudgetBoundsDiskAndBlobReads(t *testing.T) {
+	reader := strings.NewReader(strings.Repeat("x", 100))
+	budget := sourceBudget{limit: 5, remaining: 5}
+	if err := budget.consume(io.LimitReader(reader, 2), func(r io.Reader) error {
+		_, err := io.Copy(io.Discard, r)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := budget.consume(reader, func(r io.Reader) error {
+		_, err := io.Copy(io.Discard, r)
+		return err
+	})
+	if err == nil || reader.Len() != 94 {
+		t.Fatalf("consumed %d with limit 5: %v", 100-reader.Len(), err)
+	}
+	var cmds strings.Builder
+	b := blobReader{in: nopWriteCloser{&cmds}, out: bufio.NewReader(strings.NewReader("abc blob 7\n"))}
+	budget = sourceBudget{limit: 5, remaining: 5}
+	if _, _, err := b.read("abc", maxSharedFile, &budget); err == nil || cmds.String() != "info abc\n" {
+		t.Fatalf("blob read beyond budget: commands %q, err %v", cmds.String(), err)
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+func TestGrowingFileDuringTimestampCheckStopsAsk(t *testing.T) {
+	g := newGitEnv(t)
+	// Keep the unchanged request out of the timestamp check.
+	if err := os.Chtimes(g.request, indexDate, indexDate); err != nil {
+		t.Fatal(err)
+	}
+	path := g.write("changing", "small")
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	g.commitAll()
+	opens := 0
+	g.cfg.opened = func(rel string, _ fs.FileInfo) {
+		if rel == "changing" {
+			opens++
+			g.write("changing", strings.Repeat("x", 2048))
+		}
+	}
+	g.cfg.sourceLimit = 1024
+	var reads bytes.Buffer
+	g.cfg.diskRead = &reads
+	g.stopped("source read limit")
+	if opens != 1 || reads.Len() != 1025 {
+		t.Fatalf("opened growing file %d times and read %d disk bytes", opens, reads.Len())
+	}
+}
+
+func TestChangedTimestampCandidateChargesBothDiskReads(t *testing.T) {
+	g := newGitEnv(t)
+	if err := os.Chtimes(g.request, indexDate, indexDate); err != nil {
+		t.Fatal(err)
+	}
+	path := g.write("candidate", "first")
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	g.commitAll()
+	g.cfg.opened = func(rel string, _ fs.FileInfo) {
+		if rel == "candidate" {
+			g.write("candidate", "later")
+		}
+	}
+	var reads bytes.Buffer
+	g.cfg.diskRead = &reads
+	// Five bytes each for hashing, the old blob, and the final disk copy.
+	g.cfg.sourceLimit = 14
+	g.stopped("source read limit")
+	if reads.String() != "laterlater" {
+		t.Fatalf("disk reads = %q", reads.String())
+	}
 }
 
 func TestReplacementRefsDoNotChangeTheBase(t *testing.T) {

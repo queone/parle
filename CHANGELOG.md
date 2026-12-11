@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.21.0 | AC22 Choose a diff base and limit source reads to 100 MiB |
 | 0.20.0 | AC21 Add plan reviews to ask and record the sandbox build goal |
 | 0.19.0 | AC19 List changed memory files; revise agent rules; plan prompt-free commands |
 | 0.18.0 | AC18 ask -d attaches the working tree's diff; contract edits; four plan ideas |
