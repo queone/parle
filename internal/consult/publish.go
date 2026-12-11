@@ -635,6 +635,206 @@ func (cfg Config) cleanFolder(path string, expected *folderID, claims map[fileKe
 	return nil
 }
 
+// ownTempName reports whether name is one that privateTemp gives a capture
+// or diff folder: its prefix, then digits only.
+func ownTempName(name string) bool {
+	for _, prefix := range []string{capturePrefix, diffPrefix} {
+		digits, ok := strings.CutPrefix(name, prefix)
+		if ok && digits != "" && strings.Trim(digits, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// deviceOf gives the device that holds a file.
+func (cfg Config) deviceOf(info fs.FileInfo) uint64 {
+	if cfg.device != nil {
+		return cfg.device(info)
+	}
+	return identity(info).Device
+}
+
+// oldTemp is an old capture or diff folder that sweep holds open and locked.
+type oldTemp struct {
+	path   string
+	parent walked
+	root   *os.Root
+	dir    *os.File
+	info   fs.FileInfo
+	device uint64
+}
+
+func (o *oldTemp) close() {
+	if o.dir != nil {
+		o.dir.Close()
+	}
+	if o.root != nil {
+		o.root.Close()
+	}
+	o.parent.root.Close()
+}
+
+// cleanTemp removes path, a capture or diff folder that a call left directly
+// below a temp root, with all that it holds. It checks, locks, and empties
+// one opened folder, and removes the folder's name only while the name still
+// points at that folder. A live call holds the folder's lock, so its folder
+// stays. kept says why a folder stays; an entry that is not yet old, or that
+// holds an entry that is not, stays with no reason.
+//
+// The lock of the state folder is held only while the folder is checked and
+// locked, so no call waits for it while sweep reads and removes a tree.
+func (cfg Config) cleanTemp(path string, cutoff time.Time) (kept, failed error) {
+	var old *oldTemp
+	failed = cfg.withFolderLock(func() error {
+		old, kept = cfg.lockOldTemp(path, cutoff)
+		return nil
+	})
+	if failed != nil || old == nil {
+		return kept, failed
+	}
+	defer old.close()
+	return cfg.removeOldTemp(old, cutoff), nil
+}
+
+// lockOldTemp opens the entry at path, checks it, and locks it. It returns
+// no folder, and no error, for an entry that is not yet old.
+func (cfg Config) lockOldTemp(path string, cutoff time.Time) (old *oldTemp, err error) {
+	parent, err := cfg.walk(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	o := &oldTemp{path: path, parent: parent}
+	defer func() {
+		if old == nil {
+			o.close()
+		}
+	}()
+	base := filepath.Base(path)
+	named, err := parent.root.Lstat(base)
+	if err != nil {
+		return nil, err
+	}
+	// A new folder is never locked here, so the call that just made it can
+	// take its own lock without waiting.
+	if !named.ModTime().Before(cutoff) {
+		return nil, nil
+	}
+	if named.Mode()&fs.ModeSymlink != 0 {
+		return nil, errors.New("it is a symlink, and parle follows none")
+	}
+	if !named.IsDir() {
+		return nil, errors.New("it is not a folder")
+	}
+	if o.root, err = parent.root.OpenRoot(base); err != nil {
+		return nil, err
+	}
+	if o.dir, err = o.root.Open("."); err != nil {
+		return nil, err
+	}
+	if o.info, err = o.dir.Stat(); err != nil {
+		return nil, err
+	}
+	if !os.SameFile(named, o.info) {
+		return nil, errors.New("folder changed while parle opened it")
+	}
+	if owner, ok := cfg.ownerOf(o.info); !ok || owner != cfg.userID() {
+		return nil, errors.New("it is not owned by the user running parle")
+	}
+	if o.info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("it has mode %04o, which lets other users in", o.info.Mode().Perm())
+	}
+	if cfg.reservedOutput(path) {
+		return nil, errors.New("it overlaps session state")
+	}
+	if cfg.isTempRoot(path) {
+		return nil, errors.New("it is or holds a temp folder")
+	}
+	if o.device = cfg.deviceOf(o.info); o.device != cfg.deviceOf(parent.info) {
+		return nil, errors.New("it is on another device than its temp folder")
+	}
+	cfg.hookAt("before-temp-lock", path)
+	if err := unix.Flock(int(o.dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, fmt.Errorf("folder is in use: %w", err)
+	}
+	// A call that died while it removed the folder changed it after the age
+	// was read above, and gave up the lock. The age that counts is the one
+	// that the folder has under sweep's lock.
+	if now, err := o.dir.Stat(); err != nil || !now.ModTime().Before(cutoff) {
+		return nil, err
+	}
+	return o, nil
+}
+
+// removeOldTemp empties a folder that sweep holds locked, and removes it,
+// when each entry below it is old and may go.
+func (cfg Config) removeOldTemp(o *oldTemp, cutoff time.Time) error {
+	if old, err := cfg.oldTree(o.root, ".", o.device, cutoff); err != nil || !old {
+		return err
+	}
+	entries, err := o.dir.ReadDir(-1)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := o.root.RemoveAll(entry.Name()); err != nil {
+			return incomplete("incomplete cleanup at %s: %v", entry.Name(), err)
+		}
+	}
+	parentDir, err := o.parent.root.Open(".")
+	if err != nil {
+		return incomplete("incomplete cleanup: %v", err)
+	}
+	defer parentDir.Close()
+	base := filepath.Base(o.path)
+	cfg.hookAt("before-rmdir", o.path)
+	if now, err := o.parent.root.Lstat(base); err != nil || !os.SameFile(o.info, now) {
+		return incomplete("incomplete cleanup: folder changed during cleanup")
+	}
+	if err := unix.Unlinkat(int(parentDir.Fd()), base, unix.AT_REMOVEDIR); err != nil {
+		return incomplete("incomplete cleanup: %v", err)
+	}
+	cfg.folderLine("removed", o.path)
+	return nil
+}
+
+// oldTree reports whether each entry below rel, at any depth, is older than
+// cutoff. It fails on an entry that is neither a folder nor a regular file,
+// or that sits on another device than the folder, such as a mount. It reads
+// each entry through root, and follows no symlink.
+func (cfg Config) oldTree(root *os.Root, rel string, device uint64, cutoff time.Time) (bool, error) {
+	f, err := root.Open(rel)
+	if err != nil {
+		return false, err
+	}
+	entries, err := f.ReadDir(-1)
+	f.Close()
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := filepath.Join(rel, entry.Name())
+		info, err := root.Lstat(name)
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case !info.ModTime().Before(cutoff):
+			return false, nil
+		case !info.IsDir() && !info.Mode().IsRegular():
+			return false, fmt.Errorf("it holds %s, which is neither a folder nor a regular file", name)
+		case cfg.deviceOf(info) != device:
+			return false, fmt.Errorf("it holds %s, which is on another device", name)
+		}
+		if info.IsDir() {
+			if old, err := cfg.oldTree(root, name, device, cutoff); err != nil || !old {
+				return false, err
+			}
+		}
+	}
+	return true, nil
+}
+
 func (cfg Config) folderLine(action, path string) {
 	if cfg.Stdout != nil {
 		fmt.Fprintf(cfg.Stdout, "parle: %s %s\n", action, path)

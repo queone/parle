@@ -4,15 +4,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func runParle(t *testing.T, color bool, args ...string) (stdout, stderr string, code int) {
@@ -154,7 +158,7 @@ cat > "$FAKE_LOG/request"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
 echo '{"type":"thread.started","thread_id":"thread-7"}'
-if [ "$FAKE_HANG" = 1 ]; then : > "$FAKE_LOG/started"; exec sleep 30; fi
+if [ "$FAKE_HANG" = 1 ]; then echo $$ > "$FAKE_LOG/pid"; : > "$FAKE_LOG/started"; exec sleep 30; fi
 if [ "$FAKE_FAIL" = 1 ]; then echo boom >&2; exit 3; fi
 printf 'codex answer' > "$out"
 `
@@ -758,6 +762,47 @@ func TestAskSignalStopsAndRemovesTheCapture(t *testing.T) {
 	}
 }
 
+func TestSweepRemovesTheCaptureOfAKilledAsk(t *testing.T) {
+	e := newCmdEnv(t)
+	if err := os.WriteFile(filepath.Join(e.root, "a.md"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd, errOut := startAsk(t, e, []string{"FAKE_HANG=1"}, "Review this.\n", "-f", "a.md", "claude:c1", "codex")
+	// The reviewer outlives the killed ask, and holds no lock of its own.
+	reviewer, err := strconv.Atoi(readFile(filepath.Join(e.log, "pid")))
+	if err != nil {
+		t.Fatalf("no reviewer process id: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(reviewer, syscall.SIGKILL) })
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	left, _ := filepath.Glob(filepath.Join(e.tmp, "parle-capture-*"))
+	if len(left) != 1 || !exists(filepath.Join(left[0], "files", "a.md")) {
+		t.Fatalf("the killed ask left %q, want one capture folder with its copy; stderr %q", left, errOut)
+	}
+	if err := syscall.Kill(reviewer, 0); err != nil {
+		t.Fatalf("the reviewer ended with the ask: %v", err)
+	}
+	then := unix.NsecToTimeval(time.Now().Add(-2 * time.Hour).UnixNano())
+	err = filepath.WalkDir(left[0], func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return unix.Lutimes(p, []unix.Timeval{then, then})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	useEnv(t, e)
+	var out, sweepErr strings.Builder
+	code := run([]string{"sweep", "1"}, strings.NewReader(""), &out, &sweepErr, false, e.tmp)
+	if code != 0 || exists(left[0]) || !strings.Contains(out.String(), "parle: removed "+left[0]+"\n") {
+		t.Errorf("sweep 1 = %d, folder left = %v, stdout %q, stderr %q", code, exists(left[0]), out.String(), sweepErr.String())
+	}
+}
+
 func TestInterruptedFirstAskKeepsTheDefaultReviewersSession(t *testing.T) {
 	e := newCmdEnv(t)
 	cmd, errOut := startAsk(t, e, []string{"FAKE_HANG=1"}, "Review this.\n", "claude:c1")
@@ -794,8 +839,8 @@ func TestEndKeepOptionsPreserveRegisteredOutput(t *testing.T) {
 		regexp.MustCompile(`(?m)^  end \[-k\] \[CALLER\] +Retire CALLER's reviewer session, clear its exchange, and remove the parle ` +
 			`folders it registered, including for failed asks; writes parle state and removes those folders$`),
 		regexp.MustCompile(`(?m)^  sweep \[HOURS\] +Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their ` +
-			`parle folders, and remove parle\.\* folders directly below a temp folder unused for HOURS, at least 1; writes ` +
-			`parle state and removes those folders$`),
+			`parle folders, and remove parle\.\* folders, and the parle-capture-\* and parle-diff-\* folders that a killed ` +
+			`call left, directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders$`),
 		regexp.MustCompile(`(?m)^  -k, --keep +end: keep the exchange's registered folders$`),
 	} {
 		if !row.MatchString(help) {

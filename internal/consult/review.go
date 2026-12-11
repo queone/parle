@@ -570,11 +570,13 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	}
 	// git runs in the top folder, so the temp folder's path must not depend
 	// on the caller's folder.
-	tmp, err := privateTemp("parle-diff-")
+	tmp, lock, err := cfg.privateTemp(diffPrefix, "the diff")
 	if err != nil {
-		return nil, fmt.Errorf("create a private folder for the diff: %w; check TMPDIR", err)
+		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	// The lock goes after the folder. When the ask removes the folder of a
+	// stuck build itself, the lock stays until this build or the process ends.
+	defer removeTemp(tmp, lock)
 	made(tmp)
 	stamp, err := g.privateIndex(top, tmp)
 	if err != nil {
@@ -1180,5 +1182,5 @@ func ownTemp(root, path string) bool {
 		return false
 	}
 	first, _, _ := strings.Cut(rel, string(filepath.Separator))
-	return strings.HasPrefix(first, "parle-capture-") || strings.HasPrefix(first, "parle-diff-")
+	return strings.HasPrefix(first, capturePrefix) || strings.HasPrefix(first, diffPrefix)
 }

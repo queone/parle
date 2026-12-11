@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -220,6 +221,10 @@ type Config struct {
 	foldCase bool
 	// opened sees each file of the working tree that the diff build opened.
 	opened func(rel string, info fs.FileInfo)
+	// tempLock replaces the lock of a new capture or diff folder.
+	tempLock func(dir *os.File) error
+	// device replaces the device that holds a file.
+	device func(fs.FileInfo) uint64
 }
 
 // homeDir is the home folder, or "" when unknown.
@@ -609,46 +614,107 @@ type sharedFile struct {
 // capture holds one private copy of every named file, taken once, so every
 // reviewer attempt of an ask or compare sees the same bytes.
 type capture struct {
-	dir   string
+	dir string
+	// lock holds the folder's lock, which keeps sweep away while the call
+	// runs.
+	lock  *os.File
 	files []sharedFile
 }
 
-// remove deletes the capture folder; it is safe on a nil or empty capture.
+// remove deletes the capture folder and then gives up its lock; it is safe
+// on a nil or empty capture.
 func (c *capture) remove() {
 	if c != nil && c.dir != "" {
-		_ = os.RemoveAll(c.dir)
+		removeTemp(c.dir, c.lock)
 	}
 }
 
-// privateTemp makes a folder in the system temp folder and returns its
-// absolute path with every link resolved. A TMPDIR that is relative, or that
-// climbs out of a link, would else name another place once the path is
-// cleaned or used from another folder.
-func privateTemp(pattern string) (string, error) {
-	made, err := os.MkdirTemp("", pattern)
+// leftTemp holds the lock of each capture or diff folder that the process
+// could not remove, so the lock lasts until the process ends.
+var leftTemp struct {
+	sync.Mutex
+	locks []*os.File
+}
+
+// removeTemp removes a capture or diff folder and then gives up its lock. A
+// folder that it cannot remove stays locked until the process ends, so sweep
+// takes what is left of it only after that.
+func removeTemp(dir string, lock *os.File) {
+	if err := os.RemoveAll(dir); err != nil {
+		leftTemp.Lock()
+		leftTemp.locks = append(leftTemp.locks, lock)
+		leftTemp.Unlock()
+		return
+	}
+	lock.Close()
+}
+
+// The names of the folders that privateTemp makes start with these, and end
+// with the digits that os.MkdirTemp adds.
+const (
+	capturePrefix = "parle-capture-"
+	diffPrefix    = "parle-diff-"
+)
+
+// privateTemp makes a folder for what in the system temp folder, and returns
+// its absolute path with every link resolved, and its lock. A TMPDIR that is
+// relative, or that climbs out of a link, would else name another place once
+// the path is cleaned or used from another folder.
+//
+// The call holds the lock until it has removed the folder, or until its
+// process ends, and sweep keeps a locked folder. The folder is made and
+// locked under the lock of the state folder, which sweep holds for each
+// folder it checks, so sweep never finds a live call's folder unlocked. A
+// folder that cannot be locked is removed, and the call stops.
+func (cfg Config) privateTemp(prefix, what string) (dir string, lock *os.File, err error) {
+	err = cfg.withFolderLock(func() error {
+		made, err := os.MkdirTemp("", prefix)
+		if err != nil {
+			return fmt.Errorf("create a private folder for %s: %w; check TMPDIR", what, err)
+		}
+		if dir, err = filepath.EvalSymlinks(made); err == nil {
+			dir, err = filepath.Abs(dir)
+		}
+		if err != nil {
+			os.RemoveAll(made)
+			return fmt.Errorf("create a private folder for %s: %w; check TMPDIR", what, err)
+		}
+		cfg.hookAt("temp-made", dir)
+		if lock, err = os.Open(dir); err == nil {
+			if err = cfg.lockTemp(lock); err != nil {
+				lock.Close()
+			}
+		}
+		if err != nil {
+			os.RemoveAll(dir)
+			return fmt.Errorf("lock the private folder %s for %s: %w; point TMPDIR at another volume", dir, what, err)
+		}
+		return nil
+	})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	dir, err := filepath.EvalSymlinks(made)
-	if err == nil {
-		dir, err = filepath.Abs(dir)
+	return dir, lock, nil
+}
+
+// lockTemp locks an open capture or diff folder without waiting. Sweep tries
+// the lock only on a folder that is old, so it never holds that of a new one.
+func (cfg Config) lockTemp(dir *os.File) error {
+	if cfg.tempLock != nil {
+		return cfg.tempLock(dir)
 	}
-	if err != nil {
-		os.RemoveAll(made)
-		return "", err
-	}
-	return dir, nil
+	return syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }
 
 // add puts a file that parle built into the capture, at its staged path, so
 // every reviewer attempt of the ask gets the same bytes of it.
-func (c *capture) add(staged string, data []byte, counts maskCounts) error {
+func (c *capture) add(cfg Config, staged string, data []byte, counts maskCounts) error {
 	if c.dir == "" {
-		dir, err := privateTemp("parle-capture-")
+		dir, lock, err := cfg.privateTemp(capturePrefix, "the shared files")
 		if err != nil {
-			return fmt.Errorf("create a private folder for the shared files: %w; check TMPDIR", err)
+			return err
 		}
-		c.dir = dir
+		c.dir, c.lock = dir, lock
 	}
 	err := copyExclusive(bytes.NewReader(data), filepath.Join(c.dir, staged), func() error {
 		return fmt.Errorf("staged path %s exists twice", staged)
@@ -660,8 +726,9 @@ func (c *capture) add(staged string, data []byte, counts maskCounts) error {
 	return nil
 }
 
-// captureFiles copies each named file into a private folder in the system
-// temp folder, outside parle's state, so retirement and sweep never touch it.
+// captureFiles copies each named file into a private, locked folder in the
+// system temp folder, outside parle's state, so retirement never touches it,
+// and sweep removes it only after the call ended without doing so.
 // It opens each cleaned path without blocking, checks that the opened file is
 // a regular file, and copies from that open file. A name that is missing, not
 // a regular file, or that reaches the same staged path as an earlier name
@@ -680,11 +747,11 @@ func (cfg Config) captureFiles(names []string) (_ *capture, err error) {
 			return nil, fmt.Errorf("read the current directory: %w", err)
 		}
 	}
-	dir, err := privateTemp("parle-capture-")
+	dir, lock, err := cfg.privateTemp(capturePrefix, "the shared files")
 	if err != nil {
-		return nil, fmt.Errorf("create a private folder for the shared files: %w; check TMPDIR", err)
+		return nil, err
 	}
-	c := &capture{dir: dir}
+	c := &capture{dir: dir, lock: lock}
 	defer func() {
 		if err != nil {
 			c.remove()
@@ -1199,7 +1266,7 @@ func (cfg Config) review(ctx context.Context, shared *capture, untilDeadline tim
 		res = outcome{err: bctx.Err()}
 	}
 	if res.err == nil && res.built.diff != nil {
-		res.err = shared.add(reviewDiff, res.built.diff, res.built.counts)
+		res.err = shared.add(cfg, reviewDiff, res.built.diff, res.built.counts)
 		cfg.hookAt("review-write", filepath.Join(shared.dir, reviewDiff))
 	}
 	switch {
@@ -2158,22 +2225,29 @@ func (cfg Config) sweepFolders(hours int, retained map[fileKey]bool) error {
 			return fmt.Errorf("scan temp root %s: %w", r.given, err)
 		}
 		for _, e := range entries {
-			if !strings.HasPrefix(e.Name(), parlePrefix) {
+			own := ownTempName(e.Name())
+			if !own && !strings.HasPrefix(e.Name(), parlePrefix) {
 				continue
 			}
 			path := filepath.Join(r.given, e.Name())
-			if err := cfg.withFolderLock(func() error {
+			var kept error
+			if own {
+				if kept, err = cfg.cleanTemp(path, cutoff); err != nil {
+					return err
+				}
+			} else if err := cfg.withFolderLock(func() error {
 				claims, err := cfg.otherClaims(retained)
 				if err == nil {
 					err = cfg.cleanFolder(path, nil, claims, &cutoff)
 				}
-				// Only a folder that is verifiably gone gets no line.
-				if err != nil && (!errors.Is(err, fs.ErrNotExist) || !cfg.absent(path)) {
-					cfg.note("parle: kept %s: %v\n", path, err)
-				}
+				kept = err
 				return nil
 			}); err != nil {
 				return err
+			}
+			// Only a folder that is verifiably gone gets no line.
+			if kept != nil && (!errors.Is(kept, fs.ErrNotExist) || !cfg.absent(path)) {
+				cfg.note("parle: kept %s: %v\n", path, kept)
 			}
 		}
 	}

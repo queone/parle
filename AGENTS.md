@@ -35,6 +35,7 @@
 - Treat each decision recorded in `history.md` as settled until the Director reopens it.
 - List each path in In Scope with what changes in it; leave how it is built to the code.
 - State each behavior once, as a test.
+- Name in Out Of Scope each setup and each attacker that the change does not defend against.
 - Write each test in the AC in at most three lines: the behavior and its check.
 - Send the AC to a reviewer, under `## Consultation`, before you show it to the Director.
 - Fix each problem that has one right answer.
@@ -43,6 +44,8 @@
 - Tell the Director when an AC passes 150 lines: propose a split, or say why it must be that long.
 - Make no implementation edit for that change until the Director approves the AC.
 - Record each decision the Director gives with the approval in the AC, and make its tests match, before you start.
+- End each reply with `Awaiting Implement.` while a plan waits for approval.
+- Treat `Implement`, sent as a command, as approval of the plan with each of your recommendations.
 
 ## Changes
 
@@ -117,13 +120,19 @@
 
 - Use `parle` for every review exchange, and follow `parle guide`.
 - Let `parle` choose the reviewer.
-- Ask the reviewer to check the scope, each side effect, each Summary promise, and whether each test can fail.
-- Ask a plan's reviewer to name text the plan could lose.
+- Tell the reviewer that the AC's Out Of Scope list and each risk accepted in `history.md` are settled.
+- For a change, ask the reviewer to check scope, side effects, each Summary promise, and whether each test can fail.
 - Ask the reviewer to label each finding High, Medium, or Low.
-- Send the work back while a round finds a High finding, for at most three rounds.
-- Stop when the third round still finds one, list each finding that is left, and ask the Director whether to continue.
+- Ask it to keep High for lost data, an exposed secret, or a broken Summary promise.
+- Treat a finding that needs a setup or an attacker in Out Of Scope as settled, and name it in the report.
+- Leave a finding on the wording of a plan's test to the code review.
+- Fix the kind of hole a finding shows across the whole change, or ask the Director to put that kind out of scope.
+- Run at most two review rounds on a plan and three on a change, each later round only after a High finding.
+- In a later round, name each fix in the request, and ask only whether it holds and whether a High finding is left.
+- Stop when the last round still finds one, list each finding that is left, and ask the Director whether to continue.
 - Answer every point the reviewer raises: apply it, explain why not, or ask the Director.
-- Bring a finding that adds a behavior the request did not name to the Director as a scope question.
+- Ask the reviewer to name each choice in the plan, and each behavior in the diff, that the request did not name.
+- Put each one in your report as a numbered question with your recommendation, even when one answer seems right.
 - Review the work yourself, and say so in the report, when `parle` is missing or fails.
 - When the Director sends `consult` as a command, start one more review exchange on the work the message concerns.
 

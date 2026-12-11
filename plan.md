@@ -9,9 +9,6 @@ rules for these items.
 
 ### Open
 
-- IE19: Let `parle sweep` remove the `parle-diff-*` and `parle-capture-*` folders that a killed or stuck ask
-  leaves in the temp folder. Nothing removes them today.
-
 - IE23: Make every parle step run with no approval prompt once the caller's agent is allowed to run parle.
   Audit each command that the guide, the help, `README.md`, and parle's own messages tell an agent to run, and
   each check that a plan asks for. Find every form that a command rule cannot match: an environment assignment
@@ -23,3 +20,8 @@ rules for these items.
   Also make `./build.sh` pass inside the Codex sandbox, so that a build needs no rule at all. With the Go build
   cache writable there, one test still fails: `TestOwnerPIDPrefersClaudePID` reads the process start time, and
   the sandbox blocks that.
+
+- IE24: Give the fixed review rules a meaning for High: lost data, an exposed secret, or a broken promise of the
+  plan, in a setup the plan covers. Take "Can each test fail?" out of the questions that `ask -p` adds for a
+  plan, and ask it for a change with `ask -d`. Add a question that makes the reviewer name each choice that the
+  request did not name. The caller's contract carries all three until then.

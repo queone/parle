@@ -173,6 +173,13 @@ parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR
   Discovery requires the folder and every entry to be older than HOURS and at least one hour old.
   Discovery can remove folders that sessions using another state root left, and folders that `end -k` kept,
   once they are old enough.
+  It also removes the `parle-capture-<digits>` and `parle-diff-<digits>` folders that a killed `ask` or `compare`
+  left directly below those roots: the private copies of shared files, and the masked copies of `ask -d`.
+  The same age rule holds, for the folder and for every entry below it at any depth.
+  Each call locks its folders while it runs, so sweep keeps the folders of a running call, stuck or not.
+  A call that cannot lock its folder stops before any reviewer starts, and says to point `TMPDIR` at another volume.
+  Sweep keeps such a folder, and says why, when it is not a private folder of the user, holds anything but
+  folders and regular files, holds an entry on another device, or overlaps a temp root or the state folder.
 - Cleanup checks a recorded folder's device, inode, and birth time, so a new folder that reuses a deleted
   folder's inode is kept. Where the filesystem reports no birth time, cleanup keeps recorded folders and says
   why. Cleanup refuses symlinks and nonregular entries, rechecks each file just before removing it, and

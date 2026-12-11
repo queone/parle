@@ -1985,3 +1985,103 @@ func TestDiffTextNamesNoFramework(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepKeepsTheFoldersOfARunningDiffAsk(t *testing.T) {
+	g := newGitEnv(t)
+	t.Setenv("TMPDIR", g.root)
+	g.write("t.txt", "one\n")
+	g.commitAll()
+	g.write("t.txt", "two\n")
+	signal := filepath.Join(g.root, "resume")
+	t.Setenv("FAKE_WAIT", signal)
+	sweeper := g.cfg
+	// only gives the one folder of a kind that the ask holds now.
+	only := func(prefix string) string {
+		found, _ := filepath.Glob(filepath.Join(g.root, prefix+"*"))
+		if len(found) != 1 {
+			t.Errorf("%s folders during the ask: %q", prefix, found)
+			return ""
+		}
+		return found[0]
+	}
+	// The diff folder is checked while the build writes into it.
+	var sawDiff atomic.Bool
+	g.cfg.hook = func(event, name string) {
+		if event != "review-write" || !strings.Contains(name, string(filepath.Separator)+diffPrefix) || sawDiff.Swap(true) {
+			return
+		}
+		if dir := only(diffPrefix); dir != "" {
+			keptInUse(t, sweeper, dir)
+		}
+	}
+	done := make(chan diffAsk, 1)
+	go func() { done <- g.ask() }()
+	deadline := time.After(20 * time.Second)
+	for !exists(filepath.Join(g.log, "codex-0.started")) {
+		select {
+		case a := <-done:
+			t.Fatalf("the ask ended early: %v\n%s", a.err, a.stderr)
+		case <-deadline:
+			t.Fatal("the reviewer never started")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	// The capture folder holds no shared file, only the diff. It is checked
+	// while the reviewer runs.
+	if dir := only(capturePrefix); dir != "" {
+		keptInUse(t, sweeper, dir)
+	}
+	if err := writeLine(signal, "resume"); err != nil {
+		t.Fatal(err)
+	}
+	a := <-done
+	if a.err != nil || !a.ran || !strings.Contains(a.diff, "+two") {
+		t.Errorf("the ask: ran=%v err=%v, diff:\n%s", a.ran, a.err, a.diff)
+	}
+	if !sawDiff.Load() {
+		t.Error("no sweep ran against the diff folder")
+	}
+	for _, prefix := range []string{diffPrefix, capturePrefix} {
+		if left, _ := filepath.Glob(filepath.Join(g.root, prefix+"*")); len(left) != 0 {
+			t.Errorf("the ask left %q", left)
+		}
+	}
+}
+
+func TestCallStopsWhenItCannotLockItsFolder(t *testing.T) {
+	g := newGitEnv(t)
+	g.write("t.txt", "one\n")
+	g.commitAll()
+	g.write("t.txt", "two\n")
+	shared := filepath.Join(g.root, "notes.md")
+	if err := os.WriteFile(shared, []byte("notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Each case fails the lock of one kind of folder: the capture of a shared
+	// file, the diff folder, and the capture that an ask -d makes for its diff.
+	cases := []struct {
+		name, prefix string
+		diff         bool
+		files        []string
+	}{
+		{"shared file", capturePrefix, false, []string{shared}},
+		{"diff folder", diffPrefix, true, nil},
+		{"capture of the diff", capturePrefix, true, nil},
+	}
+	for _, c := range cases {
+		g.cfg.Diff = c.diff
+		g.cfg.tempLock = func(dir *os.File) error {
+			if strings.HasPrefix(filepath.Base(dir.Name()), c.prefix) {
+				return fmt.Errorf("no locks here")
+			}
+			return syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		}
+		a := g.ask(c.files...)
+		if a.err == nil || a.ran || !strings.Contains(a.err.Error(), "no locks here; point TMPDIR at another volume") {
+			t.Errorf("%s: ran=%v err=%v, want a stop that names TMPDIR", c.name, a.ran, a.err)
+		}
+		if left := g.tempFolders(); len(left) != 0 {
+			t.Errorf("%s: the stopped ask left %q", c.name, left)
+		}
+	}
+}

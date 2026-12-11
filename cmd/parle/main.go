@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.21.0"
+const programVersion = "0.22.0"
 
 const programName = "parle"
 
@@ -38,7 +38,7 @@ func helpPage() usage.Page {
 			{Form: "ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
 			{Form: "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
 			{Form: "end [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
-			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
+			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders, and the parle-capture-* and parle-diff-* folders that a killed call left, directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
 			{Form: "guide", Meaning: "Print how to write a request and handle the answer; changes no files"},
 			{Form: "help", Meaning: "Print this help; changes no files"},
 			{Form: "version", Meaning: "Print the version; changes no files"},

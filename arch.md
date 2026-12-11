@@ -119,7 +119,12 @@ model, tokens, and time.
 6. The working agent addresses each point and reports the exchange to its user, with the final
    answer's time since the first ask in the report's first sentence.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
-   exchange's total time and asks used.
+   exchange's total time and asks used. `parle sweep` also removes the `parle-capture-<digits>` and
+   `parle-diff-<digits>` folders that a killed call left directly below a temp root, once the folder and every
+   entry below it are older than HOURS and at least one hour old. A call makes and locks each such folder under
+   the lock of the state folder, which sweep holds for each folder it checks, and holds the folder's lock until
+   it has removed the folder or its process ends. So sweep never removes the folder of a running call, and a
+   call that cannot lock its folder stops before any reviewer starts.
 
 `parle compare` sends one request's bytes to a fresh reviewer of the caller's own agent type and then to one of
 the other type, each in a state folder of its own, records both under one comparison id, and retires both, so a

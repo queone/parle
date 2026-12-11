@@ -2,6 +2,40 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.22.0
+
+Added:
+- `parle sweep` removes the `parle-capture-<digits>` and `parle-diff-<digits>` folders that a killed `ask` or
+  `compare` left directly below a temp folder.
+- Sweep removes such a folder only when it and every entry below it are unused for HOURS, and for at least one hour.
+- Sweep prints `parle: removed` for each folder it removes, and `parle: kept` with the reason for each old one it keeps.
+
+Changed:
+- A call locks each capture folder and each diff folder that it makes, until it removes the folder or its process ends.
+- A call that cannot lock its folder stops before any review, with an error that names `TMPDIR`.
+- A call makes and locks its folder under the lock of the state folder, so it can wait a short time for a sweep.
+
+Decisions:
+- Sweep keeps a locked folder as in use, so a stuck call that still runs keeps its folders.
+- Only `sweep` removes these folders; `parle end` removes none.
+- Sweep matches only digits after the prefix, the form that parle makes.
+- Sweep keeps a symlink, a folder of another user, a folder that other users can enter, and a folder on another device.
+- Sweep keeps a folder that holds a symlink, a special file, an entry on another device, a temp folder,
+  or session state.
+- Sweep holds the lock of the state folder only while it checks and locks one folder.
+- Sweep reads a folder's age again under the folder's lock.
+- A folder that its call could not remove stays locked until the process ends.
+- Sweep removes a folder's name only while that name still points at the folder it opened.
+
+Risks:
+- Sweep removes what a caller or another program put below an old capture or diff folder, such as an answer folder.
+- Sweep removes an old folder that a user or another program gave one of these names.
+- A diff build that runs past its time limit can make its folder again, with no lock.
+- A sweep with another state folder can see a new folder before its lock; only the age rule protects it then.
+- A call of an older parle version holds no lock, so sweep can remove its folder after one hour.
+- A mount below a folder that shares the folder's device is not found.
+- A failed `compare -f` can leave a new, empty state folder.
+
 ## v0.21.0
 
 Added:

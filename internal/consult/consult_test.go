@@ -15,12 +15,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const fakeClaude = `#!/bin/sh
@@ -4640,5 +4643,429 @@ func TestHeaderQuotesAPathThatHoldsALineBreak(t *testing.T) {
 	}
 	if got := e.sawContent(t, "claude", 0, staged); got != "odd name" {
 		t.Errorf("the copy holds %q, want the file's bytes", got)
+	}
+}
+
+// ageTree dates path, and each entry below it, back to age ago. It follows
+// no symlink, and leaves an entry that is older still as it is.
+func ageTree(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	then := time.Now().Add(-age)
+	tv := unix.NsecToTimeval(then.UnixNano())
+	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if info, err := d.Info(); err != nil || info.ModTime().Before(then) {
+			return err
+		}
+		return unix.Lutimes(p, []unix.Timeval{tv, tv})
+	})
+	if err != nil {
+		t.Errorf("date %s back: %v", path, err)
+	}
+}
+
+// tempTree makes a private folder by name below root, in the shape of a
+// capture or diff folder: a file, and a file in a nested folder.
+func tempTree(t *testing.T, root, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, name)
+	requireOK(t, os.MkdirAll(filepath.Join(dir, "a", "b"), 0o700))
+	requireOK(t, os.WriteFile(filepath.Join(dir, "index"), []byte("index"), 0o600))
+	requireOK(t, os.WriteFile(filepath.Join(dir, "a", "b", "x.md"), []byte("x"), 0o600))
+	return dir
+}
+
+// treeEntries lists each entry below path, by its path and type.
+func treeEntries(t *testing.T, path string) []string {
+	t.Helper()
+	var found []string
+	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err == nil {
+			found = append(found, p+" "+d.Type().String())
+		}
+		return err
+	})
+	if err != nil {
+		t.Errorf("list %s: %v", path, err)
+	}
+	return found
+}
+
+// sweepOutput runs Sweep with the test's own output, and returns it.
+func sweepOutput(t *testing.T, cfg Config, hours int) (stdout, stderr string) {
+	t.Helper()
+	var out, errOut strings.Builder
+	cfg.Stdout, cfg.Stderr = &out, &errOut
+	if err := Sweep(cfg, hours); err != nil {
+		t.Errorf("sweep %d: %v", hours, err)
+	}
+	return out.String(), errOut.String()
+}
+
+// keptInUse dates the whole tree of a running call's folder two hours back
+// and sweeps with 0. It fails unless the tree keeps each entry and stderr
+// names the folder as in use. It may run apart from the test's goroutine.
+func keptInUse(t *testing.T, cfg Config, dir string) {
+	t.Helper()
+	before := treeEntries(t, dir)
+	ageTree(t, dir, 2*time.Hour)
+	cfg.hook = nil
+	stdout, stderr := sweepOutput(t, cfg, 0)
+	if after := treeEntries(t, dir); len(before) < 2 || !slices.Equal(before, after) {
+		t.Errorf("sweep changed the folder of a running call: %q, then %q", before, after)
+	}
+	if !strings.Contains(stderr, "parle: kept "+dir+": folder is in use") || strings.Contains(stdout, dir) {
+		t.Errorf("sweep of a running call's folder %s printed %q and %q", dir, stdout, stderr)
+	}
+}
+
+func TestSweepRemovesLeftCaptureAndDiffFolders(t *testing.T) {
+	e := newFakeEnv(t)
+	var made []string
+	for _, root := range []string{e.root, e.root2} {
+		t.Setenv("TMPDIR", root)
+		for _, prefix := range []string{capturePrefix, diffPrefix} {
+			dir, lock, err := e.cfg.privateTemp(prefix, "a test")
+			requireOK(t, err)
+			if !ownTempName(filepath.Base(dir)) {
+				t.Fatalf("sweep does not know the name of %s, which parle made", dir)
+			}
+			tempTree(t, root, filepath.Base(dir))
+			requireOK(t, lock.Close())
+			ageTree(t, dir, 2*time.Hour)
+			made = append(made, filepath.Join(root, filepath.Base(dir)))
+		}
+	}
+	stdout, stderr := sweepOutput(t, e.cfg, 1)
+	for _, dir := range made {
+		if exists(dir) || strings.Count(stdout, "parle: removed "+dir+"\n") != 1 {
+			t.Errorf("%s: left = %v, stdout %q", dir, exists(dir), stdout)
+		}
+	}
+	if stderr != "" {
+		t.Errorf("sweep printed %q", stderr)
+	}
+}
+
+func TestSweepKeepsYoungCaptureTrees(t *testing.T) {
+	e := newFakeEnv(t)
+	// A young folder gets no line, even one that sweep would keep for its mode.
+	young := tempTree(t, e.root, "parle-capture-1")
+	requireOK(t, os.Chmod(young, 0o755))
+	ageTree(t, young, 30*time.Minute)
+	mixed := tempTree(t, e.root2, "parle-diff-2")
+	ageTree(t, mixed, 2*time.Hour)
+	then := time.Now().Add(-30 * time.Minute)
+	requireOK(t, os.Chtimes(filepath.Join(mixed, "a", "b", "x.md"), then, then))
+	want := [][]string{treeEntries(t, young), treeEntries(t, mixed)}
+	stdout, stderr := sweepOutput(t, e.cfg, 0)
+	if got := [][]string{treeEntries(t, young), treeEntries(t, mixed)}; !slices.EqualFunc(got, want, slices.Equal[[]string]) || stdout+stderr != "" {
+		t.Errorf("sweep 0 left %q and printed %q, %q", got, stdout, stderr)
+	}
+
+	two := tempTree(t, e.root, "parle-capture-3")
+	ageTree(t, two, 2*time.Hour)
+	if stdout, stderr := sweepOutput(t, e.cfg, 3); len(treeEntries(t, two)) != 5 || stdout+stderr != "" {
+		t.Errorf("sweep 3 changed a tree of two hours, and printed %q, %q", stdout, stderr)
+	}
+	// The same tree goes once HOURS is below its age, so the checks above can fail.
+	if stdout, _ := sweepOutput(t, e.cfg, 1); exists(two) || !strings.Contains(stdout, "parle: removed "+two) {
+		t.Errorf("sweep 1 kept a tree of two hours: %q", stdout)
+	}
+}
+
+func TestSweepKeepsTheCaptureOfARunningCall(t *testing.T) {
+	for _, form := range []string{"ask", "compare"} {
+		t.Run(form, func(t *testing.T) {
+			e := newFakeEnv(t)
+			t.Setenv("TMPDIR", e.root)
+			signal := filepath.Join(e.root, "resume")
+			t.Setenv("FAKE_WAIT", signal)
+			shared := filepath.Join(e.work, "data.md")
+			requireOK(t, os.WriteFile(shared, []byte("data"), 0o644))
+			done := make(chan error, 1)
+			go func() {
+				if form == "compare" {
+					_, err := Compare(t.Context(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"), shared)
+					done <- err
+					return
+				}
+				done <- Ask(t.Context(), e.cfg, mustCaller(t, "codex:abc-1"), "claude", "", e.request, e.answer(), shared)
+			}()
+			deadline := time.After(10 * time.Second)
+			for !exists(filepath.Join(e.log, "claude-0.started")) {
+				select {
+				case err := <-done:
+					t.Fatalf("the call ended early: %v", err)
+				case <-deadline:
+					t.Fatal("the reviewer never started")
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			found, _ := filepath.Glob(filepath.Join(e.root, capturePrefix+"*"))
+			if len(found) != 1 {
+				t.Fatalf("capture folders during the call: %q", found)
+			}
+			keptInUse(t, e.cfg, found[0])
+			requireOK(t, writeLine(signal, "resume"))
+			requireOK(t, <-done)
+			if exists(found[0]) {
+				t.Errorf("the call left its capture folder %s", found[0])
+			}
+		})
+	}
+}
+
+func TestSweepWaitsForACallThatMakesItsFolder(t *testing.T) {
+	e := newFakeEnv(t)
+	t.Setenv("TMPDIR", e.root)
+	made, goOn := make(chan string), make(chan struct{})
+	maker := e.cfg
+	maker.hook = func(event, name string) {
+		if event == "temp-made" {
+			ageTree(t, name, 2*time.Hour)
+			made <- name
+			<-goOn
+		}
+	}
+	type folder struct {
+		lock *os.File
+		err  error
+	}
+	locked := make(chan folder, 1)
+	go func() {
+		_, lock, err := maker.privateTemp(capturePrefix, "a test")
+		locked <- folder{lock, err}
+	}()
+	dir := filepath.Join(e.root, filepath.Base(<-made))
+
+	sweeper := e.cfg
+	waiting := make(chan struct{}, 1)
+	sweeper.hook = func(event, _ string) {
+		if event == "waiting-folder-lock" {
+			select {
+			case waiting <- struct{}{}:
+			default:
+			}
+		}
+	}
+	type output struct{ stdout, stderr string }
+	swept := make(chan output, 1)
+	go func() {
+		stdout, stderr := sweepOutput(t, sweeper, 1)
+		swept <- output{stdout, stderr}
+	}()
+	select {
+	case <-waiting:
+	case out := <-swept:
+		t.Fatalf("sweep took no lock of the state folder: %q, %q", out.stdout, out.stderr)
+	}
+	select {
+	case out := <-swept:
+		t.Fatalf("sweep did not wait for the call that made %s: %q, %q", dir, out.stdout, out.stderr)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if !exists(dir) {
+		t.Errorf("sweep removed %s before its call locked it", dir)
+	}
+	close(goOn)
+	got := <-locked
+	requireOK(t, got.err)
+	defer got.lock.Close()
+	out := <-swept
+	if !exists(dir) || out.stdout != "" || !strings.Contains(out.stderr, "parle: kept "+dir+": folder is in use") {
+		t.Errorf("after the call locked %s: left = %v, sweep printed %q, %q", dir, exists(dir), out.stdout, out.stderr)
+	}
+}
+
+func TestFolderThatCannotBeRemovedStaysLocked(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root removes a file from a folder without write permission")
+	}
+	e := newFakeEnv(t)
+	t.Setenv("TMPDIR", e.root)
+	made, lock, err := e.cfg.privateTemp(diffPrefix, "a test")
+	requireOK(t, err)
+	dir := tempTree(t, e.root, filepath.Base(made))
+	sealed := filepath.Join(dir, "a", "b")
+	requireOK(t, os.Chmod(sealed, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(sealed, 0o700) })
+	removeTemp(made, lock)
+	// Only the list of left folders keeps the lock's file from the collector.
+	runtime.GC()
+	runtime.GC()
+	if !exists(filepath.Join(sealed, "x.md")) {
+		t.Fatal("the folder was removed, so the test checks nothing")
+	}
+	ageTree(t, dir, 2*time.Hour)
+	stdout, stderr := sweepOutput(t, e.cfg, 1)
+	if !exists(filepath.Join(sealed, "x.md")) || stdout != "" || !strings.Contains(stderr, "parle: kept "+dir+": folder is in use") {
+		t.Errorf("sweep of a folder that its live call could not remove printed %q and %q", stdout, stderr)
+	}
+}
+
+func TestSweepReadsAFoldersAgeUnderItsLock(t *testing.T) {
+	e := newFakeEnv(t)
+	dir := tempTree(t, e.root, "parle-capture-5")
+	ageTree(t, dir, 2*time.Hour)
+	// A dying call removes one entry just before sweep takes the lock.
+	changed := false
+	e.cfg.hook = func(event, name string) {
+		if event == "before-temp-lock" && name == dir {
+			requireOK(t, os.Remove(filepath.Join(dir, "index")))
+			changed = true
+		}
+	}
+	stdout, stderr := sweepOutput(t, e.cfg, 1)
+	if !changed {
+		t.Fatal("sweep never reached the lock of the old folder")
+	}
+	if !exists(filepath.Join(dir, "a", "b", "x.md")) || stdout+stderr != "" {
+		t.Errorf("sweep took a folder that changed before its lock: left = %v, printed %q, %q", exists(dir), stdout, stderr)
+	}
+}
+
+func TestSweepLeavesOtherNamesAlone(t *testing.T) {
+	e := newFakeEnv(t)
+	var dirs []string
+	for _, name := range []string{"parle-capture-notes", "parle-capture-", "parle-diff-12x", "parle-capture-12.bak"} {
+		dir := tempTree(t, e.root, name)
+		ageTree(t, dir, 2*time.Hour)
+		dirs = append(dirs, dir)
+	}
+	stdout, stderr := sweepOutput(t, e.cfg, 1)
+	for _, dir := range dirs {
+		if len(treeEntries(t, dir)) != 5 {
+			t.Errorf("sweep changed %s, which parle did not name", dir)
+		}
+	}
+	if stdout+stderr != "" {
+		t.Errorf("sweep printed %q, %q", stdout, stderr)
+	}
+}
+
+func TestSweepKeepsWhatItCannotTakeForItsOwn(t *testing.T) {
+	realDevice := func(info fs.FileInfo) uint64 { return uint64(info.Sys().(*syscall.Stat_t).Dev) }
+	// on makes a hook result differ for the one file at path.
+	on := func(t *testing.T, path string) func(fs.FileInfo) bool {
+		want, err := os.Lstat(path)
+		requireOK(t, err)
+		return func(info fs.FileInfo) bool { return os.SameFile(want, info) }
+	}
+	cases := []struct {
+		name, reason string
+		// setup makes the entry at path, and returns what must stay as it is.
+		setup func(t *testing.T, e *fakeEnv, path string) (guarded string)
+	}{
+		{"a symlink to a folder", "it is a symlink", func(t *testing.T, e *fakeEnv, path string) string {
+			target := tempTree(t, t.TempDir(), "target")
+			requireOK(t, os.Symlink(target, path))
+			ageTree(t, target, 2*time.Hour)
+			return target
+		}},
+		{"a regular file", "it is not a folder", func(t *testing.T, e *fakeEnv, path string) string {
+			requireOK(t, os.WriteFile(path, []byte("mine"), 0o600))
+			return path
+		}},
+		{"a folder of mode 0755", "it has mode 0755", func(t *testing.T, e *fakeEnv, path string) string {
+			requireOK(t, os.Chmod(tempTree(t, e.root, filepath.Base(path)), 0o755))
+			return path
+		}},
+		{"a folder of another user", "it is not owned by the user running parle", func(t *testing.T, e *fakeEnv, path string) string {
+			other := on(t, tempTree(t, e.root, filepath.Base(path)))
+			e.cfg.owner = func(info fs.FileInfo) (int, bool) {
+				uid := int(info.Sys().(*syscall.Stat_t).Uid)
+				if other(info) {
+					uid++
+				}
+				return uid, true
+			}
+			return path
+		}},
+		{"a folder that holds a symlink", "it holds a/link, which is neither a folder nor a regular file", func(t *testing.T, e *fakeEnv, path string) string {
+			tempTree(t, e.root, filepath.Base(path))
+			requireOK(t, os.Symlink("b", filepath.Join(path, "a", "link")))
+			return path
+		}},
+		{"a folder that holds a named pipe", "it holds a/pipe, which is neither a folder nor a regular file", func(t *testing.T, e *fakeEnv, path string) string {
+			tempTree(t, e.root, filepath.Base(path))
+			requireOK(t, unix.Mkfifo(filepath.Join(path, "a", "pipe"), 0o600))
+			return path
+		}},
+		{"a folder that holds a temp root", "it is or holds a temp folder", func(t *testing.T, e *fakeEnv, path string) string {
+			tempTree(t, e.root, filepath.Base(path))
+			e.cfg.TempRoots = append(e.cfg.TempRoots, filepath.Join(path, "a"))
+			return path
+		}},
+		{"a folder that holds the state folder", "it overlaps session state", func(t *testing.T, e *fakeEnv, path string) string {
+			tempTree(t, e.root, filepath.Base(path))
+			e.cfg.StateRoot = filepath.Join(path, "a", "b")
+			return path
+		}},
+		{"a folder on another device than its temp root", "it is on another device than its temp folder", func(t *testing.T, e *fakeEnv, path string) string {
+			mounted := on(t, tempTree(t, e.root, filepath.Base(path)))
+			e.cfg.device = func(info fs.FileInfo) uint64 {
+				if mounted(info) {
+					return realDevice(info) + 1
+				}
+				return realDevice(info)
+			}
+			return path
+		}},
+		{"a folder with an entry on another device", "it holds a/b, which is on another device", func(t *testing.T, e *fakeEnv, path string) string {
+			tempTree(t, e.root, filepath.Base(path))
+			mounted := on(t, filepath.Join(path, "a", "b"))
+			e.cfg.device = func(info fs.FileInfo) uint64 {
+				if mounted(info) {
+					return realDevice(info) + 1
+				}
+				return realDevice(info)
+			}
+			return path
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newFakeEnv(t)
+			path := filepath.Join(e.root, "parle-capture-11")
+			guarded := c.setup(t, e, path)
+			ageTree(t, path, 2*time.Hour)
+			want := treeEntries(t, guarded)
+			stdout, stderr := sweepOutput(t, e.cfg, 1)
+			if got := treeEntries(t, guarded); !slices.Equal(got, want) || len(want) == 0 {
+				t.Errorf("sweep changed %s: %q, then %q", guarded, want, got)
+			}
+			if _, err := os.Lstat(path); err != nil {
+				t.Errorf("sweep removed the entry: %v", err)
+			}
+			if line := "parle: kept " + path + ": " + c.reason; strings.Count(stderr, "parle: kept ") != 1 || !strings.Contains(stderr, line) || stdout != "" {
+				t.Errorf("sweep printed %q and %q, want one line %q", stdout, stderr, line)
+			}
+		})
+	}
+}
+
+func TestSweepKeepsAFolderSwappedIntoAnOldName(t *testing.T) {
+	e := newFakeEnv(t)
+	dir := tempTree(t, e.root, "parle-diff-7")
+	ageTree(t, dir, 2*time.Hour)
+	moved := filepath.Join(e.root, "moved")
+	e.cfg.hook = func(event, name string) {
+		if event == "before-rmdir" && name == dir {
+			requireOK(t, os.Rename(dir, moved))
+			requireOK(t, os.Mkdir(dir, 0o700))
+		}
+	}
+	stdout, stderr := sweepOutput(t, e.cfg, 1)
+	if !exists(dir) || !exists(moved) {
+		t.Errorf("sweep removed a folder that took the old name: new folder left = %v, old one left = %v", exists(dir), exists(moved))
+	}
+	if left := treeEntries(t, moved); len(left) != 1 {
+		t.Errorf("sweep did not empty the old folder before the swap: %q", left)
+	}
+	if stdout != "" || !strings.Contains(stderr, "parle: kept "+dir+": incomplete cleanup: folder changed during cleanup") {
+		t.Errorf("sweep printed %q and %q", stdout, stderr)
 	}
 }
