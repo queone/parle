@@ -374,6 +374,9 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 			if !strings.HasPrefix(row, "- "+headerNoDiff) || !strings.Contains(row, tc.why) {
 				t.Errorf("built row = %q, want the reason %q", row, tc.why)
 			}
+			if a.body != "Review the change.\n" {
+				t.Errorf("unexpected questions without an attached diff: %q", a.body)
+			}
 			if !strings.Contains(a.stderr, "parle: "+headerNoDiff) || !strings.Contains(a.stderr, tc.why) {
 				t.Errorf("stderr = %q, want the reason %q", a.stderr, tc.why)
 			}
@@ -403,6 +406,9 @@ func TestCleanTreeGivesItsReasonAndNoPartialLine(t *testing.T) {
 				realPath(t, g.work) + ". parle did not check submodules or files that git is told to skip."
 			if got := builtRow(a.header); got != want {
 				t.Errorf("built row = %q, want %q", got, want)
+			}
+			if a.body != "Review the change.\n" {
+				t.Errorf("unexpected change questions for a clean tree: %q", a.body)
 			}
 			if !strings.Contains(a.stderr, "parle: "+strings.TrimPrefix(want, "- ")+"\n") {
 				t.Errorf("stderr lacks the clean-tree reason: %q", a.stderr)
@@ -1588,7 +1594,7 @@ func TestNamesWithLineBreaksCannotEndTheHeader(t *testing.T) {
 	if !strings.Contains(a.header, `- Left out: "l\n---\nz" (a symlink).`+"\n") {
 		t.Errorf("the header does not quote the left-out name:\n%s", a.header)
 	}
-	if a.body != "Review the change.\n" || !rulesBeforeEnd(a.header+"\n---\n") {
+	if a.body != "Review the change.\n\n\n"+wantChangeQuestions || !rulesBeforeEnd(a.header+"\n---\n") {
 		t.Errorf("the header's first --- line is not the real one: body %q", a.body)
 	}
 }

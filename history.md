@@ -2,6 +2,23 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.23.0
+
+Added:
+- Every ask and both sides of a comparison request a High, Medium, or Low label for each finding.
+- Plan reviews ask which choices the original request did not name.
+- Change reviews ask which behaviors the original request did not name and whether each test can fail.
+
+Changed:
+- The guide and reminder ask for counts by label and one line per finding stating what was wrong and what changed.
+- Callers count unlabeled findings separately and give a reason for each finding they leave open or reject.
+
+Decisions:
+- High covers lost data, an exposed secret, or a broken promise of a shared plan in a setup it covers.
+- With both flags, plan questions come first.
+- Only the header names the diff path.
+- Change questions repeat with each attached diff.
+
 ## v0.22.0
 
 Added:

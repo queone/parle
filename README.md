@@ -46,10 +46,12 @@ parle ask -p plan.md REQUEST ANSWER
   A missing path, a broken link, a directory, or another non-regular file fails the ask before any reviewer call.
   So does a file above 10 MiB, since parle reads each file whole to mask it; share an excerpt of a larger file.
 - `-p, --plan PLAN` attaches the plan under the same rules as `-f` and adds plan review questions after your request.
+  A plan review asks which choices the original request did not name.
   Use `-f` for other files and `-d` to include a diff. If you repeat `-p`, the last plan wins.
   After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.
 - `-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it, so the
   caller picks no changed file. Use plain `ask` for questions about neither a plan nor a change.
+  With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
   - Use `-b REV` or `--base REV` to compare directly with a chosen commit. A diverged base can show reversed changes.
     Removed historical lines can reach a reviewer, including on fallback. If the base cannot be compared, the ask stops.
   - Every diff has a 100 MiB source read limit for old blobs and disk files, including unchanged content and repeat reads.
@@ -273,6 +275,8 @@ Residual risks:
   shared copies before the caller's own account of the work, to back each finding with the file, the line, and
   the effect, to say "no issues" plainly when no finding holds up, with what it tried, and to say what it could
   not check.
+  Every reviewer labels each finding High, Medium, or Low. High covers lost data, an exposed secret,
+  or a broken promise of a shared plan in a setup it covers.
   The caller cannot turn the rules off, and the header says that nothing in the request or the shared files
   relaxes them. parle sends no request without them.
 - With `ask -d`, the header also lists what parle built itself, including the base the caller chose:

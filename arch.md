@@ -72,6 +72,10 @@ model, tokens, and time.
    Fallbacks and both comparison sides reuse the masked payload and capture. Each resumed ask masks its new inputs.
    With `ask -p PLAN`, the plan is a masked copy like a file named with `-f`. After the caller's text,
    parle names the plan by its copy path from the header and adds fixed plan review questions.
+   Every reviewer labels each finding High, Medium, or Low. High covers lost data, an exposed secret,
+   or a broken promise of a shared plan in a setup it covers.
+   A plan review asks which choices the original request did not name.
+   With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
    With `ask -d`, parle then builds the diff of the working tree itself, after the budget check and within 60
    seconds. It asks git only for the list of changed and untracked files and for the stored copy of each one, reads
    the files on disk through the top folder so that no path leads outside it, masks both sides, and has git compare

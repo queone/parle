@@ -131,6 +131,7 @@
 - In a later round, name each fix in the request, and ask only whether it holds and whether a High finding is left.
 - Stop when the last round still finds one, list each finding that is left, and ask the Director whether to continue.
 - Answer every point the reviewer raises: apply it, explain why not, or ask the Director.
+- Open each review request with the Director's own words and the text of each `plan.md` idea they name.
 - Ask the reviewer to name each choice in the plan, and each behavior in the diff, that the request did not name.
 - Put each one in your report as a numbered question with your recommendation, even when one answer seems right.
 - Review the work yourself, and say so in the report, when `parle` is missing or fails.

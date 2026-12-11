@@ -20,8 +20,3 @@ rules for these items.
   Also make `./build.sh` pass inside the Codex sandbox, so that a build needs no rule at all. With the Go build
   cache writable there, one test still fails: `TestOwnerPIDPrefersClaudePID` reads the process start time, and
   the sandbox blocks that.
-
-- IE24: Give the fixed review rules a meaning for High: lost data, an exposed secret, or a broken promise of the
-  plan, in a setup the plan covers. Take "Can each test fail?" out of the questions that `ask -p` adds for a
-  plan, and ask it for a change with `ask -d`. Add a question that makes the reviewer name each choice that the
-  request did not name. The caller's contract carries all three until then.

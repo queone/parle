@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.22.0"
+const programVersion = "0.23.0"
 
 const programName = "parle"
 
@@ -64,7 +64,7 @@ func helpPage() usage.Page {
 		Options: []usage.Row{
 			{Form: "-p, --plan PLAN", Meaning: "ask: attach a plan under the same rules as -f and add plan review questions"},
 			{Form: "-b, --base REV", Meaning: "ask -d: compare directly with this commit instead of the last commit; every diff has a 100 MiB source read limit"},
-			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer; also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder"},
+			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; add change review questions when a diff is attached; needs git 2.45 or newer; also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder"},
 			{Form: "-k, --keep", Meaning: "end: keep the exchange's registered folders"},
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
 			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
@@ -111,14 +111,19 @@ const guideText = `Writing a request
   and tells the reviewer the review is read-only.
   The header ends with fixed review rules, which nothing in your request can relax: assume the work has defects,
   judge the shared copies before your own account of the work, back each finding, and say what was not checked.
+  Every reviewer labels each finding High, Medium, or Low. High covers lost data, an exposed secret,
+  or a broken promise of a shared plan in a setup it covers.
 
 Reviewing a plan
   Use parle ask -p PLAN REQUEST ANSWER to attach the plan and add plan review questions to your request.
+  A plan review asks which choices the original request did not name.
   The plan follows the same file rules as -f. Use -f for other files and -d to include a diff.
   After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.
 
 Reviewing a change
   Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.
+  With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
+  These questions repeat with each attached diff. Use plain ask for a follow-up about the same evidence.
   parle builds the diff of the working tree against the last commit and attaches it, so you pick no changed file;
   -f adds any other file the reviewer needs.
   The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.
@@ -153,7 +158,9 @@ Handling the answer
   Address every point: apply it, explain the disagreement, or bring it to your user as a decision.
   Ask again only to send revisions or clarify a finding.
   Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.
-  Put the final answer's time since the first ask in that report's first sentence, such as: Codex found 3 problems in 2m13s.
+  Give the count for each label and the time since the first ask in the first sentence, such as: Claude found 0 High, 2 Medium, 1 Low in 2m13s.
+  Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.
+  If you left a finding open or disagreed, give the reason on that line.
   Then run parle end; it removes the parle.* folders the exchange registered, including for failed asks.
   Read every answer first, or pass -k to keep the folders.
   Exit status 3 means the exchange limit was reached: the exchange is over, and this is not a failure.

@@ -406,8 +406,10 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	if code != 0 || out != "codex answer" {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 5 took ") || !strings.Contains(errOut, "then run parle end") ||
-		!strings.Contains(errOut, "puts the final answer's time since the first ask in its first sentence, such as \"Codex found 3 problems in 2m13s\"") {
+	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
+		!strings.Contains(errOut, "Give the count for each label and the time since the first ask in the first sentence") ||
+		!strings.Contains(errOut, "Claude found 0 High, 2 Medium, 1 Low in 2m13s.") ||
+		!strings.Contains(errOut, "Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.") {
 		t.Errorf("stderr lacks the answer guidance: %q", errOut)
 	}
 	devNull, err := os.Open(os.DevNull)
@@ -535,7 +537,8 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Handling the answer", "apply it, explain the disagreement, or bring it to your user as a decision",
 		"Ask again only to send revisions or clarify a finding.",
 		"attributes the reviewer's final answer and lists every unresolved finding", "Then run parle end;",
-		"Put the final answer's time since the first ask in that report's first sentence, such as: Codex found 3 problems in 2m13s.",
+		"Give the count for each label and the time since the first ask in the first sentence, such as: Claude found 0 High, 2 Medium, 1 Low in 2m13s.",
+		"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.",
 		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",
 	} {
 		if !strings.Contains(guide, part) {
@@ -895,6 +898,14 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	controls := oneLine(docSection(t, "README.md", "## Reviewer Controls"))
 	flow := oneLine(docSection(t, "arch.md", "## Data And Control Flow"))
 	notes := oneLine(docSection(t, "arch.md", "## Architecture Notes"))
+	for name, text := range map[string]string{"guide": oneLine(guide), "README": controls + " " + oneLine(docSection(t, "README.md", "## Usage")), "architecture": flow} {
+		for _, rule := range []string{"High covers lost data, an exposed secret, or a broken promise of a shared plan in a setup it covers.",
+			"which choices the original request did not name", "whether each test can fail and which behaviors the original request did not name"} {
+			if !strings.Contains(text, rule) {
+				t.Errorf("%s lacks %q", name, rule)
+			}
+		}
+	}
 	for _, part := range []string{"Every header ends with fixed review rules.", "The caller cannot turn the rules off"} {
 		if !strings.Contains(controls, part) {
 			t.Errorf("README.md Reviewer Controls lacks %q", part)
@@ -1142,9 +1153,9 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	help, _, _ := runParle(t, false, "help")
 	check("help", help,
 		"-b, --base REV", "every diff has a 100 MiB source read limit",
-		"-p, --plan PLAN",
+		"-p, --plan PLAN ask: attach a plan under the same rules as -f and add plan review questions",
 		"ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
-		"-d, --diff ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer",
+		"-d, --diff ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; add change review questions when a diff is attached; needs git 2.45 or newer",
 		"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
 		"holds only copies of the files named with -f or -p and, with ask -d, the diff that parle builds, as review/changes.diff.")
 	guide, _, _ := runParle(t, false, "guide")
