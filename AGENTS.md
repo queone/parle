@@ -145,4 +145,5 @@
 
 ## Project Rules
 
-- Keep `build.sh` and the files under `govna/` by hand; run no `govna audit` or `govna apply` here.
+- Copy `build.sh` whole from Govna and never edit it here.
+- Keep the files under `govna/` by hand; run no `govna audit` or `govna apply` here.
