@@ -17,5 +17,11 @@ rules for these items.
 
 - IE21: Give `ask -d` a base option, `-b REV`, with a limit on the total bytes that parle reads.
 
-- IE22: Report the agent memory files that changed during the work, so the reviewer sees them
-  → govna/ac19-memory-report.md
+- IE23: Make every parle step run with no approval prompt once the caller's agent is allowed to run parle.
+  Audit each command that the guide, the help, `README.md`, and parle's own messages tell an agent to run, and
+  each check that a plan asks for. Find every form that a command rule cannot match: an environment assignment
+  such as `PARLE_STATE`, a pipe, a redirect, a substitution, or a second command such as `mktemp`. Give each
+  one a form that starts with `parle` and takes literal arguments, or remove the need for it. Cover Codex
+  command rules and Claude Code permission rules. First case: a fresh state folder, which only `PARLE_STATE`
+  can set. A folder that the caller names with no prompt would widen the risk of a state folder inside a
+  working tree, which the reviews raised.

@@ -154,6 +154,7 @@ out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
 echo '{"type":"thread.started","thread_id":"thread-7"}'
 if [ "$FAKE_HANG" = 1 ]; then : > "$FAKE_LOG/started"; exec sleep 30; fi
+if [ "$FAKE_FAIL" = 1 ]; then echo boom >&2; exit 3; fi
 printf 'codex answer' > "$out"
 `
 
@@ -203,6 +204,10 @@ func newCmdEnv(t *testing.T) cmdEnv {
 		"PARLE_STATE=" + e.state,
 		"PARLE_LIMIT=60",
 		"FAKE_LOG=" + e.log,
+		// The memory report of ask -d looks only at folders of the test's own.
+		"CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude-config"),
+		"CLAUDE_CODE_PROJECT_DIR_NAME=",
+		"CODEX_HOME=" + filepath.Join(root, "codex-home"),
 	}
 	return e
 }
@@ -333,7 +338,7 @@ func useEnv(t *testing.T, e cmdEnv) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
-	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW", "PARLE_EFFORT", "FAKE_HANG"} {
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW", "PARLE_EFFORT", "FAKE_HANG", "FAKE_FAIL"} {
 		t.Setenv(k, "")
 	}
 }
@@ -1039,4 +1044,108 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 			t.Errorf("%s says %q", name, m)
 		}
 	}
+}
+
+func TestAskDiffListsMemoryFilesOnStderr(t *testing.T) {
+	e := newRepoEnv(t)
+	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "proj")
+	dir := filepath.Join(e.root, "claude-config", "projects", "proj", "memory")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "MEMORY.md")
+	if err := os.WriteFile(file, []byte("memory-bytes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(e.state, "memory.json")
+	out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d", "claude:s1")
+	if strings.Contains(errOut, "is older than") {
+		t.Skip("the git on the test PATH is too old for ask -d")
+	}
+	answered := strings.Index(errOut, "parle: answered by codex")
+	count := strings.Index(errOut, "parle: 1 memory file is new or changed in ")
+	name := strings.Index(errOut, "\nparle:   MEMORY.md\n")
+	if code != 0 || out != "codex answer" || answered < 0 || count < answered || name < count ||
+		!strings.Contains(errOut, "/claude-config/projects/proj/memory; name each one in your report to your user\n") {
+		t.Errorf("ask -d = %d, stdout %q, stderr %q; want the memory lines after the reviewer's line", code, out, errOut)
+	}
+	if strings.Contains(out+errOut, "memory-bytes") {
+		t.Errorf("a memory file's content was printed: %q %q", out, errOut)
+	}
+	if info, err := os.Stat(record); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("record = %v, %v; want a file of mode 0600", info, err)
+	}
+	saved := readFile(record)
+	if err := os.WriteFile(file, []byte("memory-bytes, and more\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A refused command line stops before parle looks at a memory file.
+	_, errOut, code = runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d", "--bogus", "claude:s1")
+	if code != 2 || strings.Contains(errOut, "memory") || readFile(record) != saved {
+		t.Errorf("a refused command line = %d, %q; want exit 2, no memory line, and the record as it was", code, errOut)
+	}
+	// A reviewer that fails: the memory lines come before the error line.
+	t.Setenv("FAKE_FAIL", "1")
+	_, errOut, code = runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d", "claude:s1")
+	name, failed := strings.Index(errOut, "\nparle:   MEMORY.md\n"), strings.Index(errOut, "\nparle ask: ")
+	if code != 1 || name < 0 || failed < name || readFile(record) != saved {
+		t.Errorf("a failed ask -d = %d, %q; want the memory lines before the error line, and the record as it was", code, errOut)
+	}
+}
+
+func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
+	flatten := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	check := func(name, text string, wants ...string) {
+		t.Helper()
+		flat := flatten(text)
+		for _, want := range wants {
+			if !strings.Contains(flat, want) {
+				t.Errorf("%s lacks %q", name, want)
+			}
+		}
+	}
+	help, _, _ := runParle(t, false, "help")
+	check("the help's note for -d", help,
+		"also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder")
+	guide, _, _ := runParle(t, false, "guide")
+	_, section, _ := strings.Cut(guide, "\nReviewing a change\n")
+	section, _, _ = strings.Cut(section, "\nRunning parle\n")
+	check("the guide's section on reviewing a change", section,
+		"After its answered by line, stderr of ask -d also lists your agent memory files that are new or changed, by name.",
+		"Name each one in your report to your user; the reviewer gets none of that list.")
+	usage := docSection(t, "README.md", "## Usage")
+	_, part, _ := strings.Cut(usage, "- With `-d`, stderr also lists")
+	part, _, _ = strings.Cut(part, "\n- ANSWER must be")
+	flow := docSection(t, "arch.md", "## Data And Control Flow")
+	_, flowPart, _ := strings.Cut(flow, "With `ask -d`, parle also builds a memory report")
+	flowPart, _, _ = strings.Cut(flowPart, "Exchange records hash")
+	for name, text := range map[string]string{"README.md": part, "arch.md": flowPart} {
+		check(name+"'s memory part", text,
+			// Where parle looks for each agent's memory.
+			"`<config>/projects/<project>/memory`", "`$CLAUDE_CONFIG_DIR`, else `~/.claude`",
+			"`memories` and `memories_v2` below `$CODEX_HOME`, else `~/.codex`",
+			// What new or changed means, and what it can miss.
+			"size", "modified time", "written again with no change", "misses an edit that keeps both",
+			// The report goes to the caller only.
+			"to the caller only",
+			// Where the record lives.
+			"`memory.json` in the state folder", "never replaces a `memory.json` that it cannot read as its own list",
+			// A state folder at the working tree's top folder gets no report.
+			"state folder at a working tree's top folder", "no memory report and keeps no list",
+			// How parle names a Claude project.
+			"no ASCII letter or digit as a hyphen", "outside git", "a valid `$CLAUDE_CODE_PROJECT_DIR_NAME` is `<project>`")
+		if m := frameworkWord.FindString(text); m != "" {
+			t.Errorf("%s's memory part says %q", name, m)
+		}
+	}
+	check("README.md's memory part", part, "The first `ask -d` lists every file.", "caller to name each one in its report to its user",
+		"A file is new or changed when the list that parle saved for its folder holds no entry for it, or holds another size or modified time.",
+		"makes no first list on a file system without hard links")
+	check("arch.md's memory part", flowPart, "`<config>` and the Codex home may be symlinks; no folder below them may be.",
+		"holds no entry for it with the same size and time", "puts a first list in place only when no file took that name")
+	check("arch.md Major Components", docSection(t, "arch.md", "## Major Components"), "the memory report of `ask -d`")
+	check("arch.md Core Files", docSection(t, "arch.md", "## Core Files"), "`internal/consult/memory.go`: the memory report of `ask -d`")
+	check("README.md Reviewer Controls", docSection(t, "README.md", "## Reviewer Controls"), "`memory.json` there holds each memory file that `ask -d` found")
+	check("README.md's memory part", part, "It holds each file that parle found in each memory folder, not only the files of the last report.",
+		"It lists a file whose name is not valid UTF-8 on every ask")
 }

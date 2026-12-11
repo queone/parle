@@ -940,6 +940,8 @@ type askSpec struct {
 	reported *string
 	// shared holds the captured files that each attempt stages afresh.
 	shared *capture
+	// started, when set, learns that a reviewer CLI started.
+	started *bool
 }
 
 func checkAskArgs(reviewer, model string) error {
@@ -1064,6 +1066,12 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 			return err
 		}
 	}
+	// The memory report is listed before any reviewer starts, so a file that
+	// changes during the review is listed by the next ask.
+	var memory *memoryScan
+	if cfg.Diff {
+		memory = cfg.scanMemory(caller)
+	}
 	counted := budget{First: b.First, Asks: b.Asks + 1}
 	spec := askSpec{
 		ctx: ctx, dir: dir, reviewer: reviewer, model: model, shared: shared,
@@ -1079,9 +1087,14 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		},
 	}
 	var usedModel string
-	spec.reported = &usedModel
+	var started bool
+	spec.reported, spec.started = &usedModel, &started
 	used, err := cfg.pick(caller, spec)
 	if err != nil {
+		// An ask that started no reviewer prints its error alone.
+		if started {
+			cfg.reportMemory(memory)
+		}
 		return err
 	}
 	who := used
@@ -1092,6 +1105,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	cfg.note("parle: answered by %s; call %d of %d took %s; %s since the first ask, %s left\n",
 		who, counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), left(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
+	cfg.reportMemory(memory)
 	answer, err := os.ReadFile(staged)
 	if err != nil {
 		return fmt.Errorf("read the answer: %w", err)
@@ -1100,6 +1114,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		if _, err := out.Write(answer); err != nil {
 			return fmt.Errorf("write the answer: %w", err)
 		}
+		cfg.saveMemory(memory)
 		return nil
 	}
 	cfg.hookAt("before-publish", answerPath)
@@ -1107,6 +1122,9 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		keep = true
 		return fmt.Errorf("%w; the answer is kept in %s until your next parle call; read it there", err, staged)
 	}
+	// The record is saved only once the answer is delivered, so an ask that
+	// fails lists the same files again.
+	cfg.saveMemory(memory)
 	return nil
 }
 
@@ -1427,6 +1445,9 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 	touch(dir)
 	if spec.reported != nil {
 		*spec.reported = res.model
+	}
+	if spec.started != nil && res.started {
+		*spec.started = true
 	}
 	sum := spec.sum
 	rec := exchange{

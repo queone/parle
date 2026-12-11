@@ -29,6 +29,7 @@ model, tokens, and time.
   - one adapter per agent type: the local `claude` and `codex` CLIs, each held read-only by its own controls
   - `exchanges.jsonl`: one record per ask of reviewer kind, model, tokens, and time
   - the diff builder of `ask -d`: the working tree's diff, built from masked copies of both sides of each file
+  - the memory report of `ask -d`: the caller's agent memory files that are new or changed, named on stderr
 - `internal/usage`: the shared help renderer
 - the contract layer: one authorized exchange, limited context, read-only review, attribution of the answer, and
   no transfer of the Director's approval; it stays the same for every adapter, and a remote adapter comes later
@@ -43,6 +44,7 @@ model, tokens, and time.
 - `govna/ac-template.md`: acceptance-criteria template for new work
 - `govna/build-release.md`: build, test, and release rules
 - `internal/consult/review.go`: the diff builder of `ask -d`
+- `internal/consult/memory.go`: the memory report of `ask -d`
 
 ## Data And Control Flow
 
@@ -81,6 +83,23 @@ model, tokens, and time.
    under a line that says the caller did not choose it. The ask goes on without a diff when git cannot serve this
    folder. It stops when a git call fails, when the diff passes 10 MiB, at the time limit, or when the top folder
    is replaced while parle reads it.
+   With `ask -d`, parle also builds a memory report, for the caller only. Before any reviewer starts, it lists
+   the memory folders of the caller's own agent type. For Claude that is `<config>/projects/<project>/memory`,
+   where `<config>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<project>` is the main working tree's path,
+   or the current directory's outside git, with each character that is no ASCII letter or digit as a hyphen.
+   With `$CLAUDE_CONFIG_DIR` set, a valid `$CLAUDE_CODE_PROJECT_DIR_NAME` is `<project>`.
+   For Codex it is `memories` and `memories_v2`
+   below `$CODEX_HOME`, else `~/.codex`, which every project of that Codex home shares. `<config>` and the Codex
+   home may be symlinks; no folder below them may be. parle walks each folder
+   through folder handles, follows no symlink, and reads each file's name, size, and modified time, never a
+   memory file's bytes. A file is new or changed when the saved list, `memory.json` in the state folder, holds
+   no entry for it with the same size and time. So parle lists a file that was written again with no change,
+   and misses an edit that keeps both. Once a reviewer has started, stderr names each such file, for the caller
+   to name in its report to its user. The report goes to the caller only: nothing of it enters the request, the
+   scratch folder, or `exchanges.jsonl`. parle saves the list only after it delivers the answer, so a failed ask
+   lists the same files again. It never replaces a `memory.json` that it cannot read as its own list, and it
+   puts a first list in place only when no file took that name. With the state folder at a working tree's top
+   folder, it makes no memory report and keeps no list, since that tree's diff would hold the list.
    Exchange records hash the original request. Paths, answers, prior session context, and outside reads bypass masking.
    Before each reviewer call it removes and recreates the caller's scratch folder and copies the named files into it, so
    the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions.

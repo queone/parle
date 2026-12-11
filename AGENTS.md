@@ -58,14 +58,16 @@
 - Update affected docs in the same pass.
 - Use repository-relative paths in committed files, never a path under a home folder.
 - Give every new CLI flag a one-letter short form and a long form.
-- Run `./build.sh` to validate; treat work as unverified until the final run passes.
-- Run `./build.sh --markdown` in its place when every file changed since the last commit is a Markdown file.
+- Run `./build.sh --markdown` to validate when every file changed since the last commit is a Markdown file.
+- Otherwise, skip the build when the last full build passed and every edit since then is to a Markdown file.
+- Otherwise, run `./build.sh`.
+- Treat an edit as unverified until a build that checks it passes.
 
 ## Review
 
 - Send the AC and the full diff to a reviewer, under `## Consultation`, before you report a change.
 - Skip both reviews for a direct change.
-- Fix each defect inside the approved scope, then run the build again.
+- Fix each defect inside the approved scope, then follow the build rules in `## Changes`.
 - Lead the report with findings ordered by severity.
 - Cite the file, line, and concrete effect for each finding.
 - Report a defect you found and left as a finding, never as a residual risk.
@@ -102,7 +104,7 @@
 - Leave an AC whose work has not started out of the batch and the message; its file rides in the release commit.
 - Treat the command as the Director's acceptance only when it clearly covers the whole batch you reported as ready.
 - Stop when the batch holds work you have not reported, or when the Director asked for a change you have not made.
-- Run the full `./build.sh` when its last passing run is older than the last edit.
+- Just before prep, run the full `./build.sh` unless the last full build passed after the last edit.
 - Stop when a required check fails or a Director decision is open.
 - Write the release's `history.md` section in plain words, with no bare AC number, before `./build.sh prep` runs.
 - Match the release message's AC references to the batch before prep.
@@ -115,7 +117,6 @@
 
 - Use `parle` for every review exchange, and follow `parle guide`.
 - Let `parle` choose the reviewer.
-- Send the files themselves with every request, never a summary in their place.
 - Ask the reviewer to check the scope, each side effect, each Summary promise, and whether each test can fail.
 - Ask a plan's reviewer to name text the plan could lose.
 - Ask the reviewer to label each finding High, Medium, or Low.

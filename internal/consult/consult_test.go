@@ -151,6 +151,9 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	// can see that each one is removed.
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-home"))
+	// The memory report of ask -d looks only at folders of the test's own.
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, "claude-config"))
+	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "")
 	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX", "FAKE_MUTATE", "FAKE_DELAY_CODEX",
 		"FAKE_CHECK", "FAKE_VERSION", "FAKE_VERSION_MODE", "FAKE_WAIT", "FAKE_ARCHIVE_SWAP"} {
 		t.Setenv(v, "")

@@ -58,6 +58,28 @@ parle ask -d [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
   - The ask stops, with no reviewer call, when a git call fails, when the diff passes 10 MiB, when building
     it takes more than 60 seconds, or when the working tree's top folder is replaced meanwhile.
     Commit, stash, or ignore the work that the review does not cover.
+  - With `-d`, stderr also lists the caller's agent memory files that are new or changed, by name, and tells the
+    caller to name each one in its report to its user. The list goes to the caller only: no reviewer gets it.
+    - For a Claude caller, parle looks in `<config>/projects/<project>/memory`. `<config>` is
+      `$CLAUDE_CONFIG_DIR`, else `~/.claude`. `<project>` is the path of the repository's main working tree, or
+      of the current directory outside git, with each character that is no ASCII letter or digit as a hyphen.
+      With `$CLAUDE_CONFIG_DIR` set, a valid `$CLAUDE_CODE_PROJECT_DIR_NAME` is `<project>`.
+    - For a Codex caller, parle looks in `memories` and `memories_v2` below `$CODEX_HOME`, else `~/.codex`.
+      Every project that uses that Codex home shares those stores. parle skips what Codex writes by itself:
+      `raw_memories.md`, `phase2_workspace_diff.md`, and `rollout_summaries`.
+    - A file is new or changed when the list that parle saved for its folder holds no entry for it, or holds
+      another size or modified time. parle saves the list after each delivered `ask -d`, of any caller.
+      The first `ask -d` lists every file. parle reads no memory file's
+      bytes for this, so it lists a file that was written again with no change, and misses an edit that keeps
+      both the size and the time. It lists no removed file. It lists a file whose name is not valid UTF-8
+      on every ask, since the saved list cannot hold that name.
+    - The saved list is `memory.json` in the state folder. It holds each file that parle found in each memory
+      folder, not only the files of the last report. parle never replaces a `memory.json` that it cannot
+      read as its own list; remove that file to reset the list. It makes no first list on a file system
+      without hard links.
+    - With the state folder at a working tree's top folder, parle makes no memory report and keeps no list,
+      since a file there can be the project's own, and that tree's diff would hold the list.
+    - parle skips dot files and symlinks, and does not check a memory folder that is a symlink.
   - `compare` does not take `-d`.
 - ANSWER must be a new file in a parle folder: a folder named `parle.*` below `$TMPDIR` or `/tmp`, owned by the
   user who runs parle, with no group or other permissions, such as one that `mktemp -d /tmp/parle.XXXXXXXXXX` makes.
@@ -284,6 +306,7 @@ Residual risks:
 - Each call has a ten-minute limit; set `PARLE_LIMIT` in seconds to change it.
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
   owner.
+- `memory.json` there holds each memory file that `ask -d` found: its folder, path, size, and modified time.
 - Each ask appends one line to `exchanges.jsonl` there: reviewer kind, tokens, time, whether parle chose the
   reviewer or fell back, the request's `request_sha256` (the caller's bytes, without the header), and a `compare`
   run's `comparison_id`.

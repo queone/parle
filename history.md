@@ -2,6 +2,25 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.19.0
+
+Added:
+- `ask -d` lists new or changed agent memory files on stderr for the caller to name in its report.
+- Claude callers see project memory. Codex callers see the stores shared by their Codex home.
+
+Decisions:
+- The report uses file names, sizes, and modification times without reading memory file contents.
+- Every file in the state folder belongs to parle.
+- A delivered answer saves the list in `memory.json` for the next caller.
+- parle preserves a record it cannot read in its expected format.
+- A state folder at a working tree's top folder gets no memory report.
+
+Risks:
+- If the state folder becomes a working tree's top folder, its old record can enter the diff.
+- A file that replaces the record between its last check and the rename can be overwritten.
+- An unusual Git folder or worktree link can lead parle to the wrong Claude store.
+- Replacing a tracked subfolder with a symlink and restoring it can make unchanged files appear new.
+
 ## v0.18.0
 
 Added:

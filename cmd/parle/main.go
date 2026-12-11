@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.18.0"
+const programVersion = "0.19.0"
 
 const programName = "parle"
 
@@ -62,7 +62,7 @@ func helpPage() usage.Page {
 			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
 			"and writes nothing.",
 		Options: []usage.Row{
-			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer"},
+			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer; also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder"},
 			{Form: "-k, --keep", Meaning: "end: keep the exchange's registered folders"},
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
 			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
@@ -119,6 +119,8 @@ Reviewing a change
   The header tells the reviewer what parle built, and says so when the reviewer does not see all of the work.
   ask -d needs git 2.45 or newer; without it, the review runs with no diff, and the header says why.
   ask -d stops with no review when git fails, when the diff passes 10 MiB, or when building it takes too long.
+  After its answered by line, stderr of ask -d also lists your agent memory files that are new or changed, by name.
+  Name each one in your report to your user; the reviewer gets none of that list.
 
 Running parle
   Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.
