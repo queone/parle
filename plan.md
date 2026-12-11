@@ -10,11 +10,10 @@ Ideas captured for future reference.
 
 ### Deferred
 
-### Open
+- IE23: The build's cache and install writes need sandbox-writable paths. This waits for Govna's shared
+  build script to support those writes in the Codex sandbox without a command rule.
 
-- IE23: Make `./build.sh` pass inside the Codex sandbox, so that a build needs no rule at all. With the Go build
-  cache writable there, one test still fails: `TestOwnerPIDPrefersClaudePID` reads the process start time, and
-  the sandbox blocks that.
+### Open
 
 - IE25: Does Claude Code prompt when it writes a request or reads an answer under `/tmp/parle.*`?
   Check both operations in a live exchange, including the `/private/tmp` spelling on macOS.

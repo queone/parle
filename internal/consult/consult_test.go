@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -791,8 +792,52 @@ func TestOwnerPIDPrefersClaudePID(t *testing.T) {
 	if !Alive(os.Getpid()) {
 		t.Error("the test process is not alive")
 	}
-	if StartTime(os.Getpid()) == "" {
-		t.Error("no start time for the test process")
+}
+
+func TestStartTimeWithFakePS(t *testing.T) {
+	bin := t.TempDir()
+	const script = `#!/bin/sh
+[ "$#" -eq 4 ] && [ "$1" = -o ] && [ "$2" = lstart= ] && [ "$3" = -p ] && [ "$4" = 4242 ] || exit 2
+printf '  Fri Dec 11 09:30:00 2026  \n'
+exit "$PS_STATUS"
+`
+	if err := os.WriteFile(filepath.Join(bin, "ps"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("PS_STATUS", "0")
+	if got := StartTime(4242); got != "Fri Dec 11 09:30:00 2026" {
+		t.Errorf("start time = %q", got)
+	}
+	t.Setenv("PS_STATUS", "1")
+	if got := StartTime(4242); got != "" {
+		t.Errorf("start time after ps failed = %q, want empty", got)
+	}
+}
+
+func TestStartTimeWithSystemPS(t *testing.T) {
+	pid := os.Getpid()
+	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
+	t.Setenv("LC_ALL", "C")
+	out, err := cmd.Output()
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		t.Skipf("system ps is blocked: %v", err)
+	}
+	if err != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			msg := strings.ToLower(string(exitErr.Stderr))
+			if strings.Contains(msg, "operation not permitted") || strings.Contains(msg, "permission denied") {
+				t.Skipf("system ps cannot read the process: %s", exitErr.Stderr)
+			}
+		}
+		t.Fatalf("query process start time: %v", err)
+	}
+	want := strings.TrimSpace(string(out))
+	if want == "" {
+		t.Fatal("system ps returned an empty start time")
+	}
+	if got := StartTime(pid); got != want {
+		t.Errorf("start time = %q, system ps returned %q", got, want)
 	}
 }
 

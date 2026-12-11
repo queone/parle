@@ -2,6 +2,15 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.24.1
+
+Changed:
+- Process start-time tests now check both success and failure when the sandbox blocks the system's `ps` command.
+- A separate test checks the real start time when the system permits the lookup.
+
+Deferred:
+- Sandbox support for the build's cache and install writes waits for Govna's shared build script.
+
 ## v0.24.0
 
 Added:
