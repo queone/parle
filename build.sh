@@ -25,6 +25,7 @@ _prep_vtargets=''
 _prep_ctargets=''
 _build_owned_dir=''
 _build_install_temps=()
+_build_probe_dir=''
 
 # ── color ────────────────────────────────────────────────────────────────────
 # A sequence is emitted only when color is both enabled (NO_COLOR unset, TERM != dumb, stdout a TTY) and 256-color capable (COLORTERM
@@ -199,6 +200,11 @@ _cleanup_build_owned() {
     fi
   done
   _build_install_temps=()
+  if [ -n "${_build_probe_dir:-}" ] && [ -d "$_build_probe_dir" ] && ! rm -rf -- "$_build_probe_dir"; then
+    printf 'build: cleanup failed for owned path %s\n' "$_build_probe_dir" >&2
+    cleanup_failed=1
+  fi
+  _build_probe_dir=''
   if [ -n "${_build_owned_dir:-}" ] && [ -d "$_build_owned_dir" ] && ! rm -rf -- "$_build_owned_dir"; then
     printf 'build: cleanup failed for owned path %s\n' "$_build_owned_dir" >&2
     cleanup_failed=1
@@ -370,10 +376,26 @@ EOF
   trap '_build_signal_exit 130' INT
   trap '_build_signal_exit 143' TERM
 
-  local module_path bin_dir ext
+  # Codex marks its macOS sandbox with CODEX_SANDBOX=seatbelt. A build there
+  # installs into its own temporary folder and leaves the real bin folder alone.
+  local sandboxed=0
+  if [ "${CODEX_SANDBOX:-}" = seatbelt ]; then
+    sandboxed=1
+    _sandbox_build_setup || return 1
+  fi
+
+  local module_path bin_dir ext install_dir
   module_path=$(GOWORK=off go list -m -f '{{.Path}}')
   bin_dir="$(go env GOPATH)/bin"
   ext="$(go env GOEXE)"
+  install_dir="$bin_dir"
+  if [ "$sandboxed" -eq 1 ]; then
+    install_dir="$_build_owned_dir/installed"
+    mkdir -p -- "$install_dir" || {
+      printf 'build: create temporary install folder failed: %s\n' "$install_dir" >&2
+      return 1
+    }
+  fi
 
   local scopes=()
   if [ "${#targets[@]}" -eq 0 ]; then
@@ -409,26 +431,49 @@ EOF
 
   printf '\n%s\n' "$(yel7 '==> Automatically fix code for API/language changes')"
   # go fix rewrites silently, so list the files its -diff mode names first.
-  local fix_diff fix_out fix_files='' fix_line fix_path
+  # That preview exits 1 whenever it shows a change, so its status is ignored.
+  # Each named file is copied first, so that a failed go fix lists only the
+  # files it changed.
+  local fix_diff fix_out fix_rc=0 fix_files='' fix_changed='' fix_line fix_path fix_index=0
+  local fix_copies="$_build_owned_dir/fix-preview"
   fix_diff=$(go fix -diff "${scopes[@]}" 2>/dev/null) || true
   while IFS= read -r fix_line; do
     case "$fix_line" in
     '--- '*' (old)')
       fix_path="${fix_line#--- }"
       fix_path="${fix_path% (old)}"
-      fix_files+="${fix_path#"$PWD"/}"$'\n'
+      fix_path="${fix_path#"$PWD"/}"
+      { mkdir -p "$fix_copies" && cp -- "$fix_path" "$fix_copies/$fix_index"; } 2>/dev/null || {
+        printf 'build: copy %s for the go fix check failed\n' "$fix_path" >&2
+        return 1
+      }
+      fix_index=$((fix_index + 1))
+      fix_files+="$fix_path"$'\n'
       ;;
     esac
   done < <(printf '%s\n' "$fix_diff")
-  fix_out=$(go fix "${scopes[@]}" 2>&1) || true
+  fix_out=$(go fix "${scopes[@]}" 2>&1) || fix_rc=$?
   if ! _is_blank "$fix_out"; then
     printf '%s\n' "$fix_out" | write_indented
+  fi
+  if [ "$fix_rc" -ne 0 ]; then
+    fix_index=0
+    while IFS= read -r fix_path; do
+      [ -n "$fix_path" ] || continue
+      cmp -s -- "$fix_path" "$fix_copies/$fix_index" || fix_changed+="$fix_path"$'\n'
+      fix_index=$((fix_index + 1))
+    done < <(printf '%s' "$fix_files")
+    fix_files="$fix_changed"
   fi
   if _is_blank "$fix_files"; then
     printf '    %s\n' 'No fixes applied.'
   else
     printf '    %s\n' 'Fixed files:'
     printf '%s' "$fix_files" | write_indented
+  fi
+  if [ "$fix_rc" -ne 0 ]; then
+    printf 'go fix failed\n' >&2
+    return 1
   fi
 
   printf '\n%s\n' "$(yel7 '==> Check code for potential issues')"
@@ -459,7 +504,7 @@ EOF
   _print_coverage_summary "$cover_path" "$module_path"
 
   printf '\n%s\n' "$(yel7 '==> Ensure staticcheck is available')"
-  _ensure_staticcheck "$bin_dir" "$ext"
+  _ensure_staticcheck "$bin_dir" "$ext" "$sandboxed" || return 1
 
   printf '\n%s\n' "$(yel7 '==> Analyze Go code for potential issues')"
   local sc_out sc_rc=0
@@ -482,7 +527,7 @@ EOF
 
   local output_path compiled_path index=0
   for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-    output_path="$bin_dir/$target$ext"
+    output_path="$install_dir/$target$ext"
     if [ -L "$output_path" ] || { [ -e "$output_path" ] && [ ! -f "$output_path" ]; }; then
       printf 'utility %s: installed destination must be absent or a regular file: %s\n' "$target" "$output_path" >&2
       return 1
@@ -511,10 +556,21 @@ EOF
   fi
   for target in "${install_targets[@]+"${install_targets[@]}"}"; do
     compiled_path="$_build_owned_dir/$target$ext"
-    output_path="$bin_dir/$target$ext"
+    output_path="$install_dir/$target$ext"
     _install_validated_utility "$compiled_path" "$output_path" "$target" || return 1
-    printf '    installed: %s\n' "$(cya4 "$output_path")"
+    if [ "$sandboxed" -eq 1 ]; then
+      printf '    not updated: %s\n' "$(cya4 "$bin_dir/$target$ext")"
+    else
+      printf '    installed: %s\n' "$(cya4 "$output_path")"
+    fi
   done
+  if [ "$sandboxed" -eq 1 ] && [ "${#install_targets[@]}" -gt 0 ]; then
+    printf '    %s\n' 'Codex sandbox: installed commands were not updated; run ./build.sh outside the sandbox to install.'
+  fi
+
+  if [ "${#targets[@]}" -eq 0 ]; then
+    _validate_root_canon_version || return 1
+  fi
 
   local next_tag
   if next_tag=$(_next_patch_tag) && [ -n "$next_tag" ]; then
@@ -526,6 +582,38 @@ EOF
     return 1
   fi
   trap - EXIT HUP INT TERM
+}
+
+_literal_const_value() { # $1=file $2=name
+  LC_ALL=C awk -v name="$2" '
+    $0 ~ "^[[:space:]]*const[[:space:]]+" name "[[:space:]]*(string[[:space:]]*)?=[[:space:]]*\\\"[^\\\"]*\\\"[[:space:]]*$" {
+      count++; value=$0; sub(/^.*=[[:space:]]*\"/, "", value); sub(/\"[[:space:]]*$/, "", value)
+    }
+    $0 ~ "^[[:space:]]*const[[:space:]]+" name "([^A-Za-z0-9_]|$)" { mentions++ }
+    END { if (count == 1 && mentions == 1 && value != "") print value; else exit 1 }
+  ' "$1"
+}
+
+_validate_root_canon_version() {
+  [ -f internal/canon/canon.go ] || return 0
+  local authority
+  authority=$(_literal_const_value internal/canon/canon.go Version) || { _failure 'build: internal/canon.Version must be exactly one non-empty string literal'; return 1; }
+  local latest prior changed
+  latest=$(git describe --tags --abbrev=0 2>/dev/null || true)
+  if [ -n "$latest" ]; then
+    changed=$(git status --porcelain -- internal/canon/assets 2>/dev/null || true)
+    if [ -n "$changed" ] || ! git diff --quiet "$latest" -- internal/canon/assets; then
+      prior=$(git show "$latest:internal/canon/canon.go" 2>/dev/null | LC_ALL=C awk '
+        $0 ~ /^[[:space:]]*const[[:space:]]+Version[[:space:]]*=[[:space:]]*"[^"]+"[[:space:]]*$/ {
+          sub(/^.*=[[:space:]]*"/, ""); sub(/"[[:space:]]*$/, ""); print; exit
+        }')
+      [ -z "$prior" ] || [ "$authority" != "$prior" ] || {
+        _failure "build: embedded canon assets changed since $latest; increase internal/canon.Version"
+        return 1
+      }
+    fi
+  fi
+  printf '\n%s\n    %s\n' "$(yel7 '==> Validate embedded canon version')" "$authority"
 }
 
 _print_coverage_summary() { # $1=cover_path $2=module_path
@@ -811,16 +899,104 @@ _install_validated_utility() { # $1=compiled $2=destination $3=utility ID
   _build_install_temps[$temp_index]=''
 }
 
-_ensure_staticcheck() { # $1=bin_dir $2=ext -> sets _staticcheck_path; stdout msgs
-  # Parity exception (determinism): always install + invoke the pinned version,
-  # never PATH's staticcheck, never @latest. go run is rejected (it appends an
-  # exit-status line to failure output). Messages go to stdout (not stderr) to
-  # match buildtool's step output; the result path is returned via a global so
-  # this function is not run inside a command substitution.
-  local bin_dir="$1" ext="$2"
-  printf '    installing: %s\n' "$(grn3 "$_staticcheck_pin")"
-  run_streaming grn3 go install "$_staticcheck_pin"
+# _sandbox_cache_writable succeeds when DIR is an absolute path that the build
+# can create and can write a subfolder and a file in. It prints nothing and
+# removes its probe.
+_sandbox_cache_writable() { # $1=dir
+  local dir="$1" rc=0
+  case "$dir" in /*) ;; *) return 1 ;; esac
+  mkdir -p -- "$dir" 2>/dev/null || return 1
+  _build_probe_dir=$(mktemp -d "$dir/.govna-probe.XXXXXX" 2>/dev/null) || { _build_probe_dir=''; return 1; }
+  { : >"$_build_probe_dir/probe"; } 2>/dev/null || rc=1
+  rm -rf -- "$_build_probe_dir" 2>/dev/null || rc=1
+  [ "$rc" -ne 0 ] || _build_probe_dir=''
+  return "$rc"
+}
+
+# _sandbox_build_setup prepares a build inside the Codex macOS sandbox. It
+# keeps each inherited cache that the build can write to and moves each other
+# one into the build's own temporary folder, which a handled exit removes.
+_sandbox_build_setup() {
+  local owned="$_build_owned_dir" go_cache static_cache
+  case "$owned" in /*) ;; *) owned="$PWD/$owned" ;; esac
+  printf '%s\n' "$(yel7 "==> Codex sandbox: command installs use this build's temporary folder")"
+  go_cache=$(go env GOCACHE 2>/dev/null) || go_cache=''
+  if ! _sandbox_cache_writable "$go_cache"; then
+    go_cache="$owned/go-cache"
+    mkdir -p -- "$go_cache" || { printf 'build: create temporary Go build cache failed: %s\n' "$go_cache" >&2; return 1; }
+    export GOCACHE="$go_cache"
+  fi
+  static_cache="${STATICCHECK_CACHE:-}"
+  [ -n "$static_cache" ] || static_cache="${HOME:-}/Library/Caches/staticcheck"
+  if ! _sandbox_cache_writable "$static_cache"; then
+    static_cache="$owned/staticcheck-cache"
+    mkdir -p -- "$static_cache" || { printf 'build: create temporary staticcheck cache failed: %s\n' "$static_cache" >&2; return 1; }
+    export STATICCHECK_CACHE="$static_cache"
+  fi
+  printf '    Go build cache: %s\n' "$go_cache"
+  printf '    staticcheck cache: %s\n\n' "$static_cache"
+}
+
+# _staticcheck_is_pinned succeeds when PATH is the pinned staticcheck: its
+# build information names the pin's package and module version with no
+# replacement, a patch version of the active Go minor version built it, and it
+# starts. A release version reads go<major>.<minor> or go<major>.<minor>.<patch>;
+# when either version is anything else, such as a release candidate, the two
+# must be equal.
+_staticcheck_is_pinned() { # $1=path
+  local path="$1" package="${_staticcheck_pin%@*}" version="${_staticcheck_pin##*@}" info go_version
+  [ -f "$path" ] && [ -x "$path" ] || return 1
+  info=$(go version -m "$path" 2>/dev/null) || return 1
+  go_version=$(go env GOVERSION 2>/dev/null) || return 1
+  [ -n "$go_version" ] || return 1
+  printf '%s\n' "$info" | LC_ALL=C awk -F '\t' -v package="$package" -v module="${package%/cmd/staticcheck}" \
+    -v version="$version" -v go_version="$go_version" '
+    # minor_line returns <major>.<minor> for a release version, or nothing.
+    function minor_line(v,   part) {
+      if (v !~ /^go[0-9]+\.[0-9]+(\.[0-9]+)?$/) return ""
+      split(substr(v, 3), part, ".")
+      return part[1] "." part[2]
+    }
+    NR == 1 {
+      n = split($0, head, ": ")
+      built = (head[n] == go_version || (minor_line(go_version) != "" && minor_line(head[n]) == minor_line(go_version)))
+      next
+    }
+    $2 == "=>" { if (last == "mod") replaced = 1; next }
+    { last = $2 }
+    $2 == "path" { named = ($3 == package) }
+    $2 == "mod" { pinned = ($3 == module && $4 == version) }
+    END { exit !(built && named && pinned && !replaced) }
+  ' || return 1
+  "$path" -version >/dev/null 2>&1 || return 1
+}
+
+_ensure_staticcheck() { # $1=bin_dir $2=ext $3=sandboxed -> sets _staticcheck_path; stdout msgs
+  # Parity exception (determinism): invoke only the pinned version, never
+  # PATH's staticcheck, never @latest. The install needs the network, so it is
+  # skipped when the bin folder already holds the pin. go run is rejected (it
+  # appends an exit-status line to failure output). Messages go to stdout (not
+  # stderr) to match buildtool's step output; the result path is returned via a
+  # global so this function is not run inside a command substitution.
+  local bin_dir="$1" ext="$2" sandboxed="${3:-0}" tools_dir
   _staticcheck_path="$bin_dir/staticcheck$ext"
+  if _staticcheck_is_pinned "$_staticcheck_path"; then
+    printf '    already installed: %s\n' "$(grn3 "$_staticcheck_pin")"
+    return 0
+  fi
+  printf '    installing: %s\n' "$(grn3 "$_staticcheck_pin")"
+  if [ "$sandboxed" -ne 1 ]; then
+    run_streaming grn3 go install "$_staticcheck_pin" || return 1
+    return 0
+  fi
+  # A sandboxed build never writes to the real bin folder.
+  tools_dir="$_build_owned_dir/tools"
+  case "$tools_dir" in /*) ;; *) tools_dir="$PWD/$tools_dir" ;; esac
+  if ! mkdir -p -- "$tools_dir" || ! (export GOBIN="$tools_dir" && run_streaming grn3 go install "$_staticcheck_pin"); then
+    printf 'Codex sandbox: run ./build.sh outside the sandbox once to install staticcheck.\n' >&2
+    return 1
+  fi
+  _staticcheck_path="$tools_dir/staticcheck$ext"
 }
 
 _staticcheck_failure_hint() { # $1=staticcheck output -> stderr: export-data hint, or the plain failure line
@@ -1315,8 +1491,10 @@ _prep_run_inner() {
   _prep_validate_git_state "$root" "$version" || return 1
   _prep_validate_module_major "$root" "$version" || return 1
 
-  # Phase 2b: scan Markdown for bare AC, AT, and IE identifiers.
+  # Phase 2b: scan Markdown for bare AC, AT, and IE identifiers, then check
+  # plan.md, before any write.
   _bare_id_check || return 1
+  _plan_check || return 1
 
   if [ -n "${GOVNA_PREP_VALIDATION_TOKEN:-}" ]; then
     printf 'prep: validation-token environment evidence is unsupported for Go\n' >&2
@@ -2202,19 +2380,34 @@ _bare_id_check() {
 
 # --- plan.md check (one fragment in every build script) ---
 # Checks plan.md against the cycle document's `## Notes`: each line holds at
-# most 120 characters unless it sits in a fenced code block or the text after
+# most 110 characters unless it sits in a fenced code block or the text after
 # its indentation, list marker, and IE label is one word or one AC pointer; no
 # line ends with the pointer arrow; `## Ideas To Explore` holds `### Deferred`,
 # then `### Open`, and every IE item sits under one of them.
 # plan.md also has no `## Product Direction`, which arch.md holds.
 # Characters are the bytes outside 0x80 to 0xBF, so stock awk counts UTF-8.
+# `## Ideas To Explore` also holds one `Highest IE number used: <N>` line above
+# `### Deferred`: no IE item has a number above it, no two items share a
+# number, and adjacent items have exactly one blank line between them. Against
+# the plan.md at HEAD, the line's number never drops, and a new item's number
+# is above the line at HEAD. No line in fenced code is an IE item or the line.
 
 # _plan_scan prints one "plan.md:<line>: <problem>; <recovery>" line per finding
-# and fails only when plan.md cannot be read.
+# and fails only when plan.md cannot be read. It skips the comparison with HEAD
+# when git cannot read plan.md there or that file holds no line.
 _plan_scan() {
   [ -f plan.md ] || return 0
-  LC_ALL=C awk -v direction=1 '
+  local head_plan
+  head_plan=$(GIT_NO_LAZY_FETCH=1 git show HEAD:./plan.md 2>/dev/null) || head_plan=''
+  printf '%s\n' "$head_plan" | LC_ALL=C awk -v direction=1 '
     function problem(line, text) { printf "plan.md:%d: %s\n", line, text }
+    # ienumber reads the number of an IE item line.
+    function ienumber(line,   s) {
+      s = line
+      sub(/^- IE/, "", s)
+      sub(/:.*$/, "", s)
+      return s + 0
+    }
     # fenceline reads a fence line: a run of 3 or more backticks or tildes.
     # Only a bare run of the same mark, as long or longer, closes the block.
     function fenceline(line,   s, n, rest) {
@@ -2233,37 +2426,83 @@ _plan_scan() {
       return 1
     }
     { sub(/\r$/, "") }
+    # The first input is the plan.md at HEAD. Note its line and its item numbers.
+    pass == "head" {
+      if (fenceline($0)) {
+        if (fchar == "") { fchar = fc; fcount = fn }
+        else if (fc == fchar && fn >= fcount && !finfo) fchar = ""
+        next
+      }
+      if (fchar != "") next
+      if ($0 ~ /^## /) hideas = ($0 == "## Ideas To Explore")
+      else if (hideas && ($0 == "### Deferred" || $0 == "### Open")) hbelow = 1
+      else if ($0 ~ /^Highest IE number used: [0-9]+$/ && hideas && !hbelow && !hhave) { hhave = 1; hnum = substr($0, 25) + 0 }
+      else if ($0 ~ /^- IE[0-9]+: /) hitem[ienumber($0)] = 1
+      next
+    }
+    FNR == 1 { fchar = "" }
     fenceline($0) {
       if (fchar == "") { fchar = fc; fcount = fn }
       else if (fc == fchar && fn >= fcount && !finfo) fchar = ""
+      after = 0
+      initem = 0
       next
     }
     fchar != "" { next }
     {
       rest = $0
       chars = length($0) - gsub(/[\200-\277]/, "", rest)
-      if (chars > 120) {
+      if (chars > 110) {
         rest = $0
         sub(/^[ \t]*/, "", rest)
         sub(/^[-*+] /, "", rest)
         sub(/^IE[0-9]+: /, "", rest)
         if (index(rest, " ") && rest !~ /^→ govna\/ac[0-9]+-[^ ]+\.md$/)
-          problem(NR, "line has " chars " characters; wrap it at a space within 120 characters")
+          problem(FNR, "line has " chars " characters; wrap it at a space within 110 characters")
       }
-      if ($0 ~ /→[ \t]*$/) problem(NR, "line ends with →; keep → and its pointer path on one line")
+      if ($0 ~ /→[ \t]*$/) problem(FNR, "line ends with →; keep → and its pointer path on one line")
+    }
+    # Spacing: an item is its first line plus the indented lines that continue
+    # it, and two items are adjacent when only blank lines separate them.
+    {
+      if ($0 ~ /^- IE[0-9]+: /) {
+        if (after && blanks != 1)
+          problem(FNR, "IE item follows the item above with " blanks " blank lines; keep exactly one blank line between adjacent IE items")
+        after = 1
+        initem = 1
+        blanks = 0
+      } else if ($0 == "") {
+        if (after) blanks++
+        initem = 0
+      } else if (!(initem && $0 ~ /^[ \t]/)) {
+        after = 0
+        initem = 0
+      }
+    }
+    /^Highest IE number used: [0-9]+$/ {
+      if (!ideas || deferred || open) {
+        misplaced = 1
+        problem(FNR, "Highest IE number used line sits in the wrong place; move it into ## Ideas To Explore, above ### Deferred")
+      } else if (have)
+        problem(FNR, "second Highest IE number used line; keep one line above ### Deferred")
+      else {
+        have = 1
+        highest = substr($0, 25) + 0
+        highline = FNR
+      }
     }
     /^## / {
       ideas = ($0 == "## Ideas To Explore")
       sub_ = ""
-      if (ideas) { seen = 1; ideasline = NR }
+      if (ideas) { seen = 1; ideasline = FNR }
       if (direction && $0 == "## Product Direction")
-        problem(NR, "## Product Direction belongs in arch.md; move the section body to that section, right before ## Conventions")
+        problem(FNR, "## Product Direction belongs in arch.md; move the section body to that section, right before ## Conventions")
       next
     }
     /^### / && ideas {
       sub_ = ""
       if ($0 == "### Deferred") {
-        if (open) problem(NR, "### Deferred follows ### Open; put ### Deferred first")
+        if (open) problem(FNR, "### Deferred follows ### Open; put ### Deferred first")
         deferred = 1
         sub_ = "deferred"
       } else if ($0 == "### Open") {
@@ -2273,16 +2512,37 @@ _plan_scan() {
       next
     }
     /^- IE[0-9]+: / {
-      if (!ideas || sub_ == "") problem(NR, "IE item sits outside ### Deferred and ### Open; move it under one of them")
+      if (!ideas || sub_ == "") problem(FNR, "IE item sits outside ### Deferred and ### Open; move it under one of them")
+      k = ienumber($0)
+      if (k in used)
+        problem(FNR, "IE" k " repeats the number of an earlier item; number it one above the Highest IE number used line and raise that line")
+      used[k] = 1
+      items++
+      itemnum[items] = k
+      itemline[items] = FNR
     }
     END {
       if (!seen) problem(1, "no ## Ideas To Explore section; add it with ### Deferred and ### Open")
       else {
         if (!deferred) problem(ideasline, "## Ideas To Explore lacks ### Deferred; add it before ### Open")
         if (!open) problem(ideasline, "## Ideas To Explore lacks ### Open; add it after ### Deferred")
+        if (!have && !misplaced)
+          problem(ideasline, "## Ideas To Explore lacks a Highest IE number used line; add \"Highest IE number used: <N>\" above ### Deferred, with the highest IE number ever used")
+      }
+      if (have) {
+        for (i = 1; i <= items; i++)
+          if (itemnum[i] > highest)
+            problem(itemline[i], "IE" itemnum[i] " is above Highest IE number used: " highest "; raise that line to the highest IE number")
+      }
+      if (hhave) {
+        if (have && highest < hnum)
+          problem(highline, "Highest IE number used dropped from " hnum " to " highest "; restore " hnum " or a higher number")
+        for (i = 1; i <= items; i++)
+          if (!(itemnum[i] in hitem) && itemnum[i] <= hnum)
+            problem(itemline[i], "IE" itemnum[i] " is a new item, but the committed Highest IE number used is " hnum "; number it one above the line and raise the line")
       }
     }
-  ' plan.md
+  ' pass=head - pass=cur plan.md
 }
 
 # _plan_check runs the plan.md check as one build or prep step and fails on a

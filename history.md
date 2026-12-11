@@ -2,6 +2,12 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.24.2
+
+Changed:
+- The full Go build runs inside the macOS Codex sandbox without a command rule.
+- It uses temporary folders for command installs and for build caches it cannot write to.
+
 ## v0.24.1
 
 Changed:

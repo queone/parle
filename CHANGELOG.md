@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.2 | AC27 Run the full Go build in the macOS Codex sandbox without a command rule |
 | 0.24.1 | AC26 Test process start times when the sandbox blocks ps |
 | 0.24.0 | AC25 Add folder, answer and caller choice; test plan advice; update idea list |
 | 0.23.0 | AC24 Label findings and focus review questions; quote the original request |

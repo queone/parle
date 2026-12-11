@@ -5,13 +5,10 @@
 Ideas captured for future reference.
 
 - [`govna/development-cycle.md`](govna/development-cycle.md) `## Notes` holds the rules for these items.
-- Number a new idea one above the highest IE number in this file's history: `git log --all -p -- plan.md`.
-- Separate ideas with one blank line.
+
+Highest IE number used: 26
 
 ### Deferred
-
-- IE23: The build's cache and install writes need sandbox-writable paths. This waits for Govna's shared
-  build script to support those writes in the Codex sandbox without a command rule.
 
 ### Open
 
