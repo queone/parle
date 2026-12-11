@@ -144,3 +144,5 @@
 - Skip each workflow, phase, role, and approval rule in those files.
 
 ## Project Rules
+
+- Keep `build.sh` and the files under `govna/` by hand; run no `govna audit` or `govna apply` here.
