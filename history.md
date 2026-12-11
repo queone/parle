@@ -2,6 +2,21 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.24.0
+
+Added:
+- `parle folder` creates a private request folder under `/tmp` and prints its path.
+- `parle answer` reads the caller's saved ask answer without spending another ask.
+- `-c` and `--caller` select the inherited Claude or Codex session by name.
+
+Changed:
+- Agent examples use literal arguments that Codex and Claude Code command rules can match.
+- A failed answer publication prints the recovery command for the caller that made the ask.
+- The guide asks for counts by label and one line per finding after a plan review.
+
+Risks:
+- If an ask stops before it finishes, its saved answer can be incomplete.
+
 ## v0.23.0
 
 Added:

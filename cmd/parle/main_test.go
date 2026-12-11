@@ -49,7 +49,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-c AGENT] [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
 		"may run; default 600", "allows; default 5", "its deadline; default 1800",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
@@ -66,9 +66,73 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 	}
 }
 
-func TestHelpExamplesUseTheAgentsSessionVariables(t *testing.T) {
+func TestFolderAndCallerCommands(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	t.Setenv("CODEX_THREAD_ID", "c1")
+	checked := func(args ...string) string {
+		t.Helper()
+		out, msg, code := runParle(t, false, args...)
+		if code != 0 {
+			t.Fatalf("%q: %d %s", args, code, msg)
+		}
+		return out
+	}
+	var first string
+	for _, tc := range []struct{ flag, agent, key string }{
+		{"-c", "codex", "codex-c1"}, {"--caller", "claude", "claude-s1"},
+	} {
+		out := checked("folder")
+		dir := strings.TrimSuffix(out, "\n")
+		if !strings.HasPrefix(dir, "/tmp/parle.") || filepath.Dir(dir) != "/tmp" || out != dir+"\n" || dir == first {
+			t.Fatalf("folder printed %q", out)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		info, err := os.Stat(dir)
+		if err != nil || info.Mode().Perm() != 0o700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+			t.Fatalf("folder stat: %v, %v", info, err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 0 || (first == "" && exists(e.state)) {
+			t.Fatal("folder created state or returned a nonempty directory")
+		}
+		first = dir
+		checked("ask", tc.flag, tc.agent, "codex", e.request, filepath.Join(dir, "result"))
+		if !exists(filepath.Join(e.state, tc.key)) || readFile(filepath.Join(dir, "result")) != "codex answer" {
+			t.Fatal("wrong caller or reviewer")
+		}
+		saved := "saved bytes for " + tc.key + "\n"
+		if err := os.WriteFile(filepath.Join(e.state, tc.key+".answer"), []byte(saved), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if got := checked("answer", tc.flag, tc.agent); got != saved {
+				t.Fatalf("saved answer %q", got)
+			}
+		}
+		cmp := filepath.Join(e.tmp, "parle.compare-"+tc.agent)
+		checked("compare", tc.flag, tc.agent, e.request, cmp)
+		if got := readFile(filepath.Join(cmp, "own.md")); got != tc.agent+" answer" {
+			t.Fatalf("own: %s", got)
+		}
+		checked("end", tc.flag, tc.agent)
+		if exists(dir) || exists(filepath.Join(e.state, tc.key+".answer")) {
+			t.Fatal("end left caller files")
+		}
+	}
+	t.Setenv("CODEX_THREAD_ID", "")
+	for _, args := range [][]string{{"folder", "extra"}, {"answer"}, {"answer", "-c", "codex"}, {"answer", "codex:other"},
+		{"answer", "-c", "claude", "claude:s1"}, {"answer", "--caller", "claude", "-c", "codex"}} {
+		if out, _, code := runParle(t, false, args...); code == 0 || out != "" {
+			t.Errorf("%q: %d, %q", args, code, out)
+		}
+	}
+}
+
+func TestHelpExamplesSelectTheInheritedCaller(t *testing.T) {
 	help, _, _ := runParle(t, false, "--help")
-	for _, caller := range []string{"claude:$CLAUDE_CODE_SESSION_ID", "codex:$CODEX_THREAD_ID"} {
+	for _, caller := range []string{"parle ask -c claude ", "parle ask --caller codex "} {
 		if !strings.Contains(help, caller) {
 			t.Errorf("help examples do not show %q", caller)
 		}
@@ -419,7 +483,7 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	defer devNull.Close()
 	for name, stdin := range map[string]io.Reader{"whitespace": strings.NewReader(" \n\t\n"), "terminal": devNull} {
 		_, errOut, code := runParleIn(t, stdin, "ask", "claude:s2")
-		if code != 2 || !strings.Contains(errOut, "pipe the request on stdin or pass REQUEST ANSWER") {
+		if code != 2 || !strings.Contains(errOut, "pass REQUEST ANSWER") {
 			t.Errorf("%s stdin = %d, %q", name, code, errOut)
 		}
 	}
@@ -567,7 +631,7 @@ func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"ask", e.request, filepath.Join(e.root, "answer.md")}, "mktemp -d /tmp/parle.XXXXXXXXXX"},
+		{[]string{"ask", e.request, filepath.Join(e.root, "answer.md")}, "parle folder"},
 		{[]string{"ask", "claude:t1", "claude", e.request, filepath.Join(e.out, "a.md")}, "not this session"},
 		{[]string{"ask", "codex:t2", "claude", e.request, filepath.Join(e.out, "a.md")}, "not this session"},
 		{[]string{"compare", "codex:t2", e.request, filepath.Join(e.tmp, "parle.cmp")}, "not this session"},
@@ -616,16 +680,11 @@ func TestCallerIDsContainingCompareChangeNoState(t *testing.T) {
 
 func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	guide, _, _ := runParle(t, false, "guide")
-	for _, text := range []string{"Do not use mktemp -t", "six or more literal X characters"} {
-		if !strings.Contains(guide, text) {
-			t.Errorf("guide lacks the folder-template refusal guidance %q", text)
-		}
-	}
 	fileForm := "Codex callers, and any caller whose command rules allow parle by command prefix, use the file form."
-	stdinForm := "Other callers may instead pipe the request on stdin: parle ask < request.md."
+	stdinForm := "The stdin form is also supported."
 	for _, part := range []string{
 		"Running parle", fileForm, stdinForm,
-		"mktemp -d /tmp/parle.XXXXXXXXXX", "a parle.* folder of mode 0700 inside your own temp folder",
+		"Run parle folder once per exchange",
 		"write the request there first",
 		"Then run parle ask REQUEST ANSWER, and later parle end, each on its own, with literal arguments",
 		"use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments",
@@ -644,8 +703,8 @@ func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	}
 	help, _, _ := runParle(t, false, "help")
 	examples := help[strings.Index(help, "parle ask /tmp/parle."):]
-	if !strings.Contains(examples, "parle ask < request.md") {
-		t.Error("help drops the stdin-form example")
+	if strings.ContainsAny(examples, "<>|$;\x60") || strings.Contains(guide, "mktemp") {
+		t.Error("help or guide contains a shell recipe")
 	}
 	for line := range strings.SplitSeq(examples, "\n") {
 		fields := strings.Fields(line)
@@ -655,6 +714,45 @@ func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 		answer := fields[len(fields)-1]
 		if strings.Contains(line, ">") || !strings.HasPrefix(filepath.Base(filepath.Dir(answer)), "parle.") {
 			t.Errorf("help example %q does not put ANSWER in a parle.* folder", line)
+		}
+	}
+}
+
+func TestCallerInstructionsUseLiteralCommands(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	t.Setenv("CODEX_THREAD_ID", "c1")
+	usage := docSection(t, "README.md", "## Usage")
+	commands := append([]string{}, helpPage().Examples...)
+	for _, block := range regexp.MustCompile("(?s)```bash\n(.*?)\n```").FindAllStringSubmatch(usage, -1) {
+		commands = append(commands, strings.Split(block[1], "\n")...)
+	}
+	for _, match := range regexp.MustCompile("`(parle [^`\n]+)`").FindAllStringSubmatch(usage, -1) {
+		commands = append(commands, match[1])
+	}
+	rules := docSection(t, "README.md", "## Codex Rules") + "\n" + docSection(t, "README.md", "## Claude Code Rules")
+	for _, match := range regexp.MustCompile(`"(?:Bash\()?(parle [^")]+)`).FindAllStringSubmatch(rules, -1) {
+		commands = append(commands, match[1])
+	}
+	bad := regexp.MustCompile(`[<>|$` + "\x60" + `]|&&|\bmktemp\b|(?:^|\s)[A-Za-z_][A-Za-z_0-9]*=`)
+	for _, cmd := range commands {
+		if !strings.HasPrefix(cmd, "parle ") || bad.MatchString(cmd) || strings.Contains(cmd, ";") {
+			t.Errorf("command needs shell setup: %q", cmd)
+		}
+	}
+	// Guide and error prose can name settings. Inspect each line that gives a command.
+	lines := strings.Split(guideText, "\n")
+	for _, args := range [][]string{{"ask"}, {"ask", e.request, filepath.Join(e.root, "bad-answer")}, {"compare", e.request, e.root}} {
+		_, msg, code := runParle(t, false, args...)
+		if code == 0 {
+			t.Fatalf("expected a usage or path refusal for %q", args)
+		}
+		lines = append(lines, msg)
+	}
+	command := regexp.MustCompile(`\bparle (ask|end|folder|answer|compare|sweep|guide)\b`)
+	for _, line := range lines {
+		if strings.Contains(line, "mktemp") || (command.MatchString(line) && bad.MatchString(line)) {
+			t.Errorf("command guidance needs shell setup: %q", line)
 		}
 	}
 }
@@ -679,7 +777,7 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	}
 	flat := strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
-		"ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
+		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
 		"as a copy in its scratch folder, at most 10 MiB; repeat for each file",
 		"A Claude or Codex reviewer's effort",
 		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f or -p " +
@@ -839,7 +937,7 @@ func TestEndKeepOptionsPreserveRegisteredOutput(t *testing.T) {
 	help, _, _ := runParle(t, false, "help")
 	guide, _, _ := runParle(t, false, "guide")
 	for _, row := range []*regexp.Regexp{
-		regexp.MustCompile(`(?m)^  end \[-k\] \[CALLER\] +Retire CALLER's reviewer session, clear its exchange, and remove the parle ` +
+		regexp.MustCompile(`(?m)^  end \[-c AGENT\] \[-k\] \[CALLER\] +Retire CALLER's reviewer session, clear its exchange, and remove the parle ` +
 			`folders it registered, including for failed asks; writes parle state and removes those folders$`),
 		regexp.MustCompile(`(?m)^  sweep \[HOURS\] +Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their ` +
 			`parle folders, and remove parle\.\* folders, and the parle-capture-\* and parle-diff-\* folders that a killed ` +
@@ -1154,14 +1252,14 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	check("help", help,
 		"-b, --base REV", "every diff has a 100 MiB source read limit",
 		"-p, --plan PLAN ask: attach a plan under the same rules as -f and add plan review questions",
-		"ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
+		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
 		"-d, --diff ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; add change review questions when a diff is attached; needs git 2.45 or newer",
 		"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
 		"holds only copies of the files named with -f or -p and, with ask -d, the diff that parle builds, as review/changes.diff.")
 	guide, _, _ := runParle(t, false, "guide")
 	_, section, ok := strings.Cut(guide, "\nReviewing a change\n")
 	check("plan guide", guide, "parle ask -p PLAN REQUEST ANSWER",
-		"After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.")
+		"After a plan review, give the count for each label and one line per finding. Say what was wrong, what you did, and what still needs a decision.")
 	section, _, ok2 := strings.Cut(section, "\nRunning parle\n")
 	if !ok || !ok2 {
 		t.Fatalf("guide lacks the section on reviewing a change:\n%s", guide)
@@ -1178,7 +1276,8 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	usage := docSection(t, "README.md", "## Usage")
 	check("README Usage", usage,
 		"Use `-b REV` or `--base REV`", "100 MiB source read limit",
-		"parle ask -d [-b REV] [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER",
+		"parle ask -c codex -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/change.md",
+		"After a plan review, give the count for each label and one line per finding. Say what was wrong, what you did, and what still needs a decision.",
 		"The reviewer can read no other file, apart from the diff that `ask -d` adds, so name every other file it needs",
 		"`-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it")
 	controls := docSection(t, "README.md", "## Reviewer Controls")

@@ -18,7 +18,12 @@ import (
 const parlePrefix = "parle."
 
 // folderHint tells a caller how to make a folder that parle writes into.
-const folderHint = "create a new private parle.* folder below a temp folder with mktemp -d /tmp/parle.XXXXXXXXXX (without -t)"
+const folderHint = "create a private folder with parle folder"
+
+// NewFolder makes an independent request folder without opening caller state.
+func NewFolder() (string, error) {
+	return os.MkdirTemp("/tmp", parlePrefix)
+}
 
 // parleFolderNameProblem explains why a destination name is refused.
 func parleFolderNameProblem(name string) string {

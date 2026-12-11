@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.23.0"
+const programVersion = "0.24.0"
 
 const programName = "parle"
 
@@ -35,10 +35,12 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
-			{Form: "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
-			{Form: "end [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
+			{Form: "ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
+			{Form: "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
+			{Form: "end [-c AGENT] [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders, and the parle-capture-* and parle-diff-* folders that a killed call left, directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
+			{Form: "folder", Meaning: "Create a private request folder under /tmp and print its path"},
+			{Form: "answer [-c AGENT] [CALLER]", Meaning: "Print the caller's saved ask answer"},
 			{Form: "guide", Meaning: "Print how to write a request and handle the answer; changes no files"},
 			{Form: "help", Meaning: "Print this help; changes no files"},
 			{Form: "version", Meaning: "Print the version; changes no files"},
@@ -48,9 +50,8 @@ func helpPage() usage.Page {
 			"Without CALLER, parle uses claude:$CLAUDE_CODE_SESSION_ID, else codex:$CODEX_THREAD_ID, in that order.\n" +
 			"A CALLER given must be one of those sessions when either variable is set.\n" +
 			"Without REQUEST and ANSWER, ask reads the request on stdin and writes only the answer to stdout.\n" +
-			"ANSWER must be a new file in a private parle.* folder below $TMPDIR or /tmp, made with\n" +
-			"mktemp -d /tmp/parle.XXXXXXXXXX; parle writes it only after a successful ask, and never over a file.\n" +
-			"Folder names may not contain a dot followed by six or more literal X characters; do not use mktemp -t.\n" +
+			"Use parle folder to make a private folder. ANSWER must be a new file in a private parle.* folder below /tmp or $TMPDIR.\n" +
+			"Parle writes ANSWER only after a successful ask and never overwrites an existing file.\n" +
 			"compare's OUTDIR is an empty or new parle.* folder there. MODEL may not start with -.\n" +
 			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
 			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
@@ -62,6 +63,7 @@ func helpPage() usage.Page {
 			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
 			"and writes nothing.",
 		Options: []usage.Row{
+			{Form: "-c, --caller AGENT", Meaning: "ask, compare, answer, end: select the inherited claude or codex session"},
 			{Form: "-p, --plan PLAN", Meaning: "ask: attach a plan under the same rules as -f and add plan review questions"},
 			{Form: "-b, --base REV", Meaning: "ask -d: compare directly with this commit instead of the last commit; every diff has a 100 MiB source read limit"},
 			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; add change review questions when a diff is attached; needs git 2.45 or newer; also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder"},
@@ -83,12 +85,12 @@ func helpPage() usage.Page {
 		},
 		Examples: []string{
 			"parle ask /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-1.md",
-			"parle ask claude:$CLAUDE_CODE_SESSION_ID /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-2.md",
-			"parle ask codex:$CODEX_THREAD_ID /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-3.md",
+			"parle ask -c claude /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-2.md",
+			"parle ask --caller codex /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-3.md",
 			"parle ask -m sonnet claude /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-4.md",
 			"parle ask -f plan.md -f internal/app.go /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-5.md",
 			"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
-			"parle ask < request.md",
+			"parle answer",
 			"parle compare -o opus -t gpt-5.5 /tmp/parle.a1b2/request.md /tmp/parle.a1b2/parle.compare-1",
 			"parle end",
 		},
@@ -118,7 +120,7 @@ Reviewing a plan
   Use parle ask -p PLAN REQUEST ANSWER to attach the plan and add plan review questions to your request.
   A plan review asks which choices the original request did not name.
   The plan follows the same file rules as -f. Use -f for other files and -d to include a diff.
-  After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.
+  After a plan review, give the count for each label and one line per finding. Say what was wrong, what you did, and what still needs a decision.
 
 Reviewing a change
   Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.
@@ -140,16 +142,14 @@ Reviewing a change
 
 Running parle
   Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.
-  Make one private folder per exchange with mktemp -d /tmp/parle.XXXXXXXXXX,
-  or a parle.* folder of mode 0700 inside your own temp folder, and write the request there first.
-  Do not use mktemp -t; parle refuses folder names containing a dot followed by six or more literal X characters.
+  Run parle folder once per exchange and write the request there first.
   Then run parle ask REQUEST ANSWER, and later parle end, each on its own, with literal arguments:
   use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments,
   since a command rule cannot match them.
   Use a new ANSWER name in that folder for each ask, and read ANSWER only after parle exits 0.
-  Other callers may instead pipe the request on stdin: parle ask < request.md.
+  The stdin form is also supported.
   Without CALLER, parle uses $CLAUDE_CODE_SESSION_ID, then $CODEX_THREAD_ID;
-  when both are set and you are not the first, pass your own session as CALLER.
+  when both are set and you are not the first, select your session with -c codex or -c claude.
 
 Handling the answer
   The answer goes to stdout, or to ANSWER; parle's own lines go to stderr.
@@ -193,7 +193,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 		}
 		fmt.Fprint(stdout, guideText)
 		return 0
-	case "ask", "compare", "end", "sweep":
+	case "folder":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "parle: use parle folder")
+			return 2
+		}
+		dir, err := consult.NewFolder()
+		if err == nil {
+			_, err = fmt.Fprintln(stdout, dir)
+		}
+		return fail(stderr, "folder", err)
+	case "ask", "compare", "end", "answer", "sweep":
 	default:
 		fmt.Fprintf(stderr, "parle: unknown command %q; run parle --help for usage\n", args[0])
 		return 2
@@ -209,9 +219,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 	case "ask":
 		return runAsk(cfg, args[1:], stdin, stdout, stderr)
 	case "compare":
-		const use = "use parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR"
+		const use = "use parle compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR"
 		opts, rest, err := parseOptions(args[1:], map[string]string{
-			"-o": "own", "--own-model": "own", "-t": "other", "--other-model": "other", "-f": "file", "--file": "file",
+			"-c": "caller", "--caller": "caller", "-o": "own", "--own-model": "own", "-t": "other", "--other-model": "other", "-f": "file", "--file": "file",
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
@@ -226,7 +236,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 			fmt.Fprintln(stderr, "parle: "+use)
 			return 2
 		}
-		caller, err := resolveCaller(rest, explicit)
+		caller, err := resolveCaller(rest, explicit, opts["caller"])
 		if err != nil {
 			return fail(stderr, "compare", err)
 		}
@@ -238,21 +248,31 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 			fmt.Fprintf(stdout, "comparison %s\nown: %s\nother: %s\n", cmp.ID, cmp.OwnPath, cmp.OtherPath)
 		}
 		return fail(stderr, "compare", err)
-	case "end":
-		keep := false
-		if len(args) > 1 && (args[1] == "-k" || args[1] == "--keep") {
-			keep = true
-			args = args[1:]
+	case "end", "answer":
+		op := args[0]
+		use := "use parle answer [-c AGENT] [CALLER]"
+		forms := map[string]string{"-c": "caller", "--caller": "caller"}
+		if op == "end" {
+			use = "use parle end [-c AGENT] [-k] [CALLER]"
+			forms["-k"], forms["--keep"] = "keep", "keep"
 		}
-		if len(args) > 2 || (len(args) == 2 && strings.HasPrefix(args[1], "-")) {
-			fmt.Fprintln(stderr, "parle: use parle end [-k] [CALLER]")
+		opts, rest, err := parseOptions(args[1:], forms, "keep")
+		if err != nil {
+			fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
 			return 2
 		}
-		caller, err := resolveCaller(args[1:], len(args) == 2)
-		if err != nil {
-			return fail(stderr, "end", err)
+		if len(rest) > 1 {
+			fmt.Fprintln(stderr, "parle: "+use)
+			return 2
 		}
-		return fail(stderr, "end", consult.End(cfg, caller, keep))
+		caller, err := resolveCaller(rest, len(rest) == 1, opts["caller"])
+		if err != nil {
+			return fail(stderr, op, err)
+		}
+		if op == "answer" {
+			return fail(stderr, op, consult.Answer(cfg, caller, stdout))
+		}
+		return fail(stderr, op, consult.End(cfg, caller, len(opts["keep"]) > 0))
 	default:
 		hours := 24
 		if len(args) > 2 {
@@ -275,9 +295,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 // REVIEWER, REQUEST ANSWER, or REVIEWER REQUEST ANSWER. Without REQUEST and
 // ANSWER the request comes on stdin and the answer goes to stdout.
 func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	const use = "use parle ask [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
+	const use = "use parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
 	opts, rest, err := parseOptions(args, map[string]string{
-		"-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "-b": "base", "--base": "base", "--diff": "diff",
+		"-c": "caller", "--caller": "caller", "-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "-b": "base", "--base": "base", "--diff": "diff",
 	}, "diff")
 	if err != nil {
 		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
@@ -315,7 +335,7 @@ func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr i
 		fmt.Fprintln(stderr, "parle: REVIEWER is empty; name claude or codex, or leave it out")
 		return 2
 	}
-	caller, err := resolveCaller(callerArgs, explicit)
+	caller, err := resolveCaller(callerArgs, explicit, opts["caller"])
 	if err != nil {
 		return fail(stderr, "ask", err)
 	}
@@ -332,7 +352,7 @@ func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr i
 	}
 	request, ok := readStdin(stdin)
 	if !ok {
-		fmt.Fprintln(stderr, "parle: no request on stdin; pipe the request on stdin or pass REQUEST ANSWER")
+		fmt.Fprintln(stderr, "parle: no request on stdin; pass REQUEST ANSWER")
 		return 2
 	}
 	// The signal context starts after stdin is read, so a signal still stops
@@ -365,7 +385,13 @@ func readStdin(stdin io.Reader) ([]byte, bool) {
 
 // resolveCaller takes CALLER from args[0] when explicit, refusing one that is
 // not a session the environment names, else from the agent's session variable.
-func resolveCaller(args []string, explicit bool) (consult.Caller, error) {
+func resolveCaller(args []string, explicit bool, selected []string) (consult.Caller, error) {
+	if len(selected) != 0 {
+		if explicit || len(selected) != 1 {
+			return consult.Caller{}, errors.New("choose one caller with -c or CALLER")
+		}
+		return consult.SelectCaller(selected[0], os.Getenv)
+	}
 	if explicit {
 		c, err := consult.ParseCaller(args[0])
 		if err != nil {
@@ -443,7 +469,7 @@ func fail(stderr io.Writer, op string, err error) int {
 func config(stdout, stderr io.Writer) (consult.Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return consult.Config{}, fmt.Errorf("find the home folder: %w; set PARLE_STATE", err)
+		return consult.Config{}, fmt.Errorf("find the home folder: %w; configure a home folder before starting the agent", err)
 	}
 	limit, err := consult.LimitFrom(os.Getenv)
 	if err != nil {

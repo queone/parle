@@ -41,6 +41,7 @@
 - Fix each problem that has one right answer.
 - Add a reviewer's finding to the AC only when it changes the scope, a decision, or a test.
 - Bring each other problem to the Director with the AC, as a numbered question with a recommendation.
+- Back each recommendation with a test in the AC, so `Implement` approves a known behavior.
 - Tell the Director when an AC passes 150 lines: propose a split, or say why it must be that long.
 - Make no implementation edit for that change until the Director approves the AC.
 - Record each decision the Director gives with the approval in the AC, and make its tests match, before you start.

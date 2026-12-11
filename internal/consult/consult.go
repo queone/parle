@@ -100,13 +100,28 @@ func HasCallerPrefix(s string) bool {
 	return strings.HasPrefix(s, "claude:") || strings.HasPrefix(s, "codex:")
 }
 
+var callerSessions = [...]struct{ name, typ string }{
+	{"CLAUDE_CODE_SESSION_ID", "claude"},
+	{"CODEX_THREAD_ID", "codex"},
+}
+
+// SelectCaller reads only the session named by the caller flag.
+func SelectCaller(agent string, getenv func(string) string) (Caller, error) {
+	for _, v := range callerSessions {
+		if agent == v.typ {
+			if id := getenv(v.name); id != "" {
+				return ParseCaller(agent + ":" + id)
+			}
+			return Caller{}, fmt.Errorf("no %s session in %s", agent, v.name)
+		}
+	}
+	return Caller{}, fmt.Errorf("unknown caller %q; choose claude or codex", agent)
+}
+
 // CallerFromEnv finds the caller from the agent's own session variable:
 // $CLAUDE_CODE_SESSION_ID, else $CODEX_THREAD_ID.
 func CallerFromEnv(getenv func(string) string) (Caller, error) {
-	for _, v := range []struct{ name, typ string }{
-		{"CLAUDE_CODE_SESSION_ID", "claude"},
-		{"CODEX_THREAD_ID", "codex"},
-	} {
+	for _, v := range callerSessions {
 		id := getenv(v.name)
 		if id == "" {
 			continue
@@ -126,10 +141,7 @@ func CallerFromEnv(getenv func(string) string) (Caller, error) {
 // prove which agent runs.
 func CheckCaller(c Caller, getenv func(string) string) error {
 	var named []string
-	for _, v := range []struct{ name, typ string }{
-		{"CLAUDE_CODE_SESSION_ID", "claude"},
-		{"CODEX_THREAD_ID", "codex"},
-	} {
+	for _, v := range callerSessions {
 		if id := getenv(v.name); id != "" {
 			if c.Type == v.typ && c.ID == id {
 				return nil
@@ -689,7 +701,7 @@ func (cfg Config) privateTemp(prefix, what string) (dir string, lock *os.File, e
 		}
 		if err != nil {
 			os.RemoveAll(dir)
-			return fmt.Errorf("lock the private folder %s for %s: %w; point TMPDIR at another volume", dir, what, err)
+			return fmt.Errorf("lock the private folder %s for %s: %w; point TMPDIR at another volume in the operator setup before starting the agent", dir, what, err)
 		}
 		return nil
 	})
@@ -741,7 +753,7 @@ func (cfg Config) captureFiles(names []string) (_ *capture, err error) {
 	}
 	if contains(cfg.StateRoot, os.TempDir()) {
 		return nil, fmt.Errorf("the temp folder %s is inside parle's state folder %s, where retirement could remove shared files; "+
-			"point TMPDIR or PARLE_STATE elsewhere", os.TempDir(), cfg.StateRoot)
+			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", os.TempDir(), cfg.StateRoot)
 	}
 	base := cfg.Dir
 	if base == "" {
@@ -1064,7 +1076,7 @@ func AskStream(ctx context.Context, cfg Config, caller Caller, reviewer, model s
 		return err
 	}
 	if len(bytes.TrimSpace(request)) == 0 {
-		return errors.New("the request is empty; pipe the request on stdin or pass REQUEST ANSWER")
+		return errors.New("the request is empty; pass REQUEST ANSWER")
 	}
 	return cfg.ask(ctx, caller, reviewer, model, request, "", out, files)
 }
@@ -1074,6 +1086,35 @@ func AskStream(ctx context.Context, cfg Config, caller Caller, reviewer, model s
 // file found while holding the lock is one that an earlier ask left behind.
 func (cfg Config) answerFile(c Caller) string {
 	return filepath.Join(cfg.StateRoot, c.key()+answerSuffix)
+}
+
+// Answer copies the saved ask answer while holding the same lock as ask and end.
+func Answer(cfg Config, caller Caller, out io.Writer) error {
+	if _, err := os.Lstat(cfg.answerFile(caller)); errors.Is(err, fs.ErrNotExist) {
+		return errors.New("no saved ask answer for this caller")
+	}
+	release, err := cfg.lock(caller)
+	if err != nil {
+		return err
+	}
+	defer release()
+	f, err := os.OpenFile(cfg.answerFile(caller), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return errors.New("no saved ask answer for this caller")
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("saved ask answer is not a regular file")
+	}
+	_, err = io.Copy(out, f)
+	return err
 }
 
 // CheckBase checks the caller's base option before any Git process starts.
@@ -1091,7 +1132,7 @@ func (cfg Config) CheckBase() error {
 // guidance after a successful one. The reviewer writes to the caller's
 // answer file; parle then copies it to out, when out is set, or publishes it
 // to answerPath. When publication fails, the answer file stays for the
-// caller to read, and the caller's next parle call removes it.
+// caller to read with parle answer before ask, end, or sweep clears it.
 func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer, files []string) error {
 	if err := cfg.CheckBase(); err != nil {
 		return err
@@ -1224,7 +1265,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	cfg.hookAt("before-publish", answerPath)
 	if err := cfg.publish(answerPath, answer, claim.ID); err != nil {
 		keep = true
-		return fmt.Errorf("%w; the answer is kept in %s until your next parle call; read it there", err, staged)
+		return fmt.Errorf("%w; the answer is kept in %s; run parle answer %s:%s before the next ask, end, or retiring sweep", err, staged, caller.Type, caller.ID)
 	}
 	// The record is saved only once the answer is delivered, so an ask that
 	// fails lists the same files again.

@@ -277,7 +277,7 @@ func (g *gitRunner) privateIndex(top, tmp string) (stamp time.Time, _ error) {
 	// A volume can keep another date than the one it was given, with no
 	// error. git reads the seconds as 32 bits, so that is what must be zero.
 	if kept, err := os.Stat(private); err != nil || uint32(kept.ModTime().Unix()) != 0 {
-		return stamp, fmt.Errorf("the temp folder %s cannot keep the date that parle gives its copy of git's index; point TMPDIR at another volume", tmp)
+		return stamp, fmt.Errorf("the temp folder %s cannot keep the date that parle gives its copy of git's index; point TMPDIR at another volume in the operator setup before starting the agent", tmp)
 	}
 	return info.ModTime(), nil
 }
@@ -566,7 +566,7 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	}
 	if contains(cfg.StateRoot, os.TempDir()) {
 		return nil, fmt.Errorf("the temp folder %s is inside parle's state folder %s, where retirement could remove the diff; "+
-			"point TMPDIR or PARLE_STATE elsewhere", os.TempDir(), cfg.StateRoot)
+			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", os.TempDir(), cfg.StateRoot)
 	}
 	// git runs in the top folder, so the temp folder's path must not depend
 	// on the caller's folder.

@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.0 | AC25 Add folder, answer and caller choice; test plan advice; update idea list |
 | 0.23.0 | AC24 Label findings and focus review questions; quote the original request |
 | 0.22.0 | AC23 sweep removes folders a killed ask left; review rule edits; one plan idea |
 | 0.21.0 | AC22 Choose a diff base and limit source reads to 100 MiB |

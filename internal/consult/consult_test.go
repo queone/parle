@@ -1996,7 +1996,7 @@ func TestFileFormAskRefusesAnAnswerOutsideAParleFolder(t *testing.T) {
 		"in the current folder":         filepath.Join(e.work, "answer.md"),
 	} {
 		err := Ask(context.Background(), e.cfg, caller, "claude", "", e.request, path)
-		if err == nil || !strings.Contains(err.Error(), "mktemp -d /tmp/parle.XXXXXXXXXX") {
+		if err == nil || !strings.Contains(err.Error(), "parle folder") {
 			t.Errorf("answer %s: %v, want a refusal with recovery guidance", name, err)
 		}
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
@@ -2039,7 +2039,7 @@ func TestFileFormAskRefusesUnexpandedFolderTemplatesBeforeReview(t *testing.T) {
 			caller := mustCaller(t, "codex:t1")
 			err := Ask(context.Background(), e.cfg, caller, "claude", "", e.request, filepath.Join(folder, "answer.md"))
 			if err == nil || !strings.Contains(err.Error(), "unexpanded mktemp template") ||
-				!strings.Contains(err.Error(), "mktemp -d /tmp/parle.XXXXXXXXXX (without -t)") {
+				!strings.Contains(err.Error(), "parle folder") {
 				t.Fatalf("ask = %v; want template refusal and recovery command", err)
 			}
 			if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
@@ -2065,7 +2065,7 @@ func TestCompareRefusesUnexpandedFolderTemplatesBeforeCreatingAnything(t *testin
 			}
 			_, err := Compare(context.Background(), e.cfg, mustCaller(t, "codex:t1"), "", "", e.request, folder)
 			if err == nil || !strings.Contains(err.Error(), "unexpanded mktemp template") ||
-				!strings.Contains(err.Error(), "mktemp -d /tmp/parle.XXXXXXXXXX (without -t)") {
+				!strings.Contains(err.Error(), "parle folder") {
 				t.Fatalf("compare = %v; want template refusal and recovery command", err)
 			}
 			if existing {
@@ -2315,6 +2315,96 @@ func TestFailedAskCreatesNoAnswer(t *testing.T) {
 	}
 	if got := readTrim(next); got != "claude answer" {
 		t.Errorf("next answer = %q", got)
+	}
+}
+
+func TestSavedAnswerLifetime(t *testing.T) {
+	for _, op := range []string{"stdin ask", "file ask", "end", "end -k", "sweep"} {
+		t.Run(op, func(t *testing.T) {
+			e := newFakeEnv(t)
+			c := mustCaller(t, "codex:a")
+			e.cfg.Asks = 1
+			e.cfg.write = func(*os.File, []byte) error { return errors.New("disk full") }
+			if err := Ask(t.Context(), e.cfg, c, "claude", "", e.request, e.answer()); err == nil ||
+				!strings.Contains(err.Error(), "parle answer codex:a") {
+				t.Fatalf("publish: %v", err)
+			}
+			read := func() {
+				t.Helper()
+				var out strings.Builder
+				if err := Answer(e.cfg, c, &out); err != nil || out.String() != "claude answer" {
+					t.Fatalf("answer: %q, %v", out.String(), err)
+				}
+			}
+			read()
+			read()
+			b, err := loadBudget(e.cfg.callerDir(c))
+			if err != nil || b.Asks != 1 || e.calls("claude") != 1 {
+				t.Fatal("reading changed exchange")
+			}
+			if err := AskStream(t.Context(), e.cfg, c, "", "", nil, io.Discard); err == nil {
+				t.Fatal("accepted empty stdin")
+			}
+			read()
+			if err := Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer(), e.request+".missing"); err == nil {
+				t.Fatal("accepted missing attachment")
+			}
+			read()
+			requireOK(t, End(e.cfg, mustCaller(t, "codex:b"), false))
+			read()
+			release, err := e.cfg.lock(c)
+			requireOK(t, err)
+			err = Sweep(e.cfg, 0)
+			release()
+			requireOK(t, err)
+			read()
+			requireOK(t, Sweep(e.cfg, 24))
+			read()
+			switch op {
+			case "end", "end -k":
+				requireOK(t, End(e.cfg, c, op == "end -k"))
+			case "sweep":
+				requireOK(t, Sweep(e.cfg, 0))
+			default:
+				if op == "stdin ask" {
+					err = AskStream(t.Context(), e.cfg, c, "", "", []byte("review"), io.Discard)
+				} else {
+					err = Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer())
+				}
+				if _, ok := errors.AsType[*LimitError](err); !ok {
+					t.Fatalf("ask: %v", err)
+				}
+			}
+			var out strings.Builder
+			if err := Answer(e.cfg, c, &out); err == nil || out.Len() != 0 {
+				t.Fatalf("after %s: %q, %v", op, out.String(), err)
+			}
+		})
+	}
+}
+
+func TestFreshStateRootsKeepSeparateExchanges(t *testing.T) {
+	e := newFakeEnv(t)
+	c := mustCaller(t, "codex:c")
+	first := e.cfg.StateRoot
+	var before map[string]string
+	for _, root := range []string{first, filepath.Join(e.root, "second-state")} {
+		e.cfg.StateRoot = root
+		if exists(root) {
+			t.Fatal("state already exists")
+		}
+		requireOK(t, Ask(t.Context(), e.cfg, c, "claude", "", e.request, e.answer()))
+		b, err := loadBudget(e.cfg.callerDir(c))
+		if err != nil || b.Asks != 1 {
+			t.Fatalf("new budget: %+v %v", b, err)
+		}
+		if root == first {
+			before = snapshot(t, first)
+		}
+	}
+	requireOK(t, End(e.cfg, c, true))
+	if !maps.Equal(before, snapshot(t, first)) {
+		t.Fatal("second exchange changed the first state folder")
 	}
 }
 

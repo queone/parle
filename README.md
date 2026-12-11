@@ -21,15 +21,17 @@ parle calls the `claude` and `codex` CLIs already signed in on the machine.
 
 ## Usage
 
-The working agent writes its review request to a file in a private folder, and parle writes the answer beside it:
+The working agent writes its review request to a file in a private folder, and parle writes the answer beside it.
+Use the path printed by `parle folder` in place of `/tmp/parle.a1b2` in these examples.
 
 ```bash
-mktemp -d /tmp/parle.XXXXXXXXXX
-parle ask [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
-parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
-parle ask -d [-b REV] [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
-parle ask -p plan.md REQUEST ANSWER
+parle folder
+parle ask /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer.md
+parle ask -c codex -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/change.md
+parle ask -p plan.md /tmp/parle.a1b2/request.md /tmp/parle.a1b2/plan.md
 ```
+
+The ask syntax is `parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]`.
 
 - For each `ask` or `compare`, parle masks recognized AWS keys and named AWS secret access keys, GitHub and Slack
   tokens, Anthropic, OpenAI, and Google API keys, Stripe live keys, and PEM private-key bodies in the new request,
@@ -48,7 +50,7 @@ parle ask -p plan.md REQUEST ANSWER
 - `-p, --plan PLAN` attaches the plan under the same rules as `-f` and adds plan review questions after your request.
   A plan review asks which choices the original request did not name.
   Use `-f` for other files and `-d` to include a diff. If you repeat `-p`, the last plan wins.
-  After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.
+  After a plan review, give the count for each label and one line per finding. Say what was wrong, what you did, and what still needs a decision.
 - `-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it, so the
   caller picks no changed file. Use plain `ask` for questions about neither a plan nor a change.
   With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
@@ -93,21 +95,22 @@ parle ask -p plan.md REQUEST ANSWER
     - parle skips dot files and symlinks, and does not check a memory folder that is a symlink.
   - `compare` does not take `-d`.
 - ANSWER must be a new file in a parle folder: a folder named `parle.*` below `$TMPDIR` or `/tmp`, owned by the
-  user who runs parle, with no group or other permissions, such as one that `mktemp -d /tmp/parle.XXXXXXXXXX` makes.
+  user who runs parle, with no group or other permissions, as created by `parle folder`.
   - parle refuses any symlink on the path below the temp folder, refuses a temp folder that is the home folder or
     a parent of it, and accepts a temp folder by its given or its resolved path, such as `/tmp` or `/private/tmp`.
   - parle checks ANSWER before the ask uses the exchange, and writes it only after a successful ask, as a new file
     of mode `0600`; it never writes over a file.
   - When ANSWER appears during the ask or cannot be written, parle keeps the answer in the caller's `.answer` file in
-    the state folder, names that file, and removes it at the caller's next parle call.
+    the state folder. The error gives the literal `parle answer` command for that caller.
   - Use a new ANSWER name for each ask.
   - Folder names containing a dot followed by six or more literal `X` characters are refused for ANSWER and OUTDIR.
-    Create the folder with `mktemp -d /tmp/parle.XXXXXXXXXX`, without `-t`; macOS keeps the template literally with `-t`.
 - The stdin form stays supported: without REQUEST and ANSWER, parle reads the request on stdin and writes only the
   answer bytes to stdout; it refuses a terminal or an empty stdin.
 - CALLER is the working agent's own session: `claude:<session-id>` or `codex:<session-id>`.
   parle refuses a session id that contains `-compare-`, which names comparison sessions.
-- Without CALLER, parle uses `claude:$CLAUDE_CODE_SESSION_ID`, else `codex:$CODEX_THREAD_ID`, in that order, and
+- On `ask`, `answer`, `compare`, and `end`, `-c codex` or `--caller claude` selects that agent's inherited session.
+  Use either flag spelling with either agent. A positional CALLER and the flag cannot be combined.
+- Without CALLER or the flag, parle uses `claude:$CLAUDE_CODE_SESSION_ID`, else `codex:$CODEX_THREAD_ID`, in that order, and
   fails with an error naming both variables when neither is set.
   An argument that starts with `claude:` or `codex:` is always CALLER.
 - When either variable is set, a CALLER given must be one of the sessions they name; `ask`, `compare`, and `end`
@@ -141,12 +144,15 @@ An exchange runs from a caller's first ask until `parle end`:
 - One caller runs one `ask` or `end` at a time: a second call fails at once while the first holds the caller's lock
   file in the state folder, and `sweep` skips that caller.
 - Every ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout or ANSWER.
-  The next ask, `end`, or `sweep` removes one that a killed ask or a failed publication left behind.
+  A file or stdin ask clears the saved answer after input checks and file capture, even if it then hits its limit.
+  Both `end` and `end -k` clear the caller's saved answer. Sweep clears it when retiring that caller.
+  Reading with `parle answer` preserves the answer and spends no ask. If an ask was killed before it finished,
+  the saved bytes may be incomplete. Use them as a review only after parle reported a publication failure.
 
 To compare an author's own review with an independent one:
 
 ```bash
-parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR
+parle compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR
 ```
 
 - parle reads and masks the request once and sends the same payload to a fresh reviewer of the caller's own agent
@@ -166,7 +172,7 @@ parle compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR
 - `compare` is a separate comparison operation, so it neither uses nor is limited by the caller's exchange.
 - parle writes the reviewer's answer to a new ANSWER file, or to stdout without one.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
-- `parle end [-k, --keep] [CALLER]` retires the caller's reviewer session, clears its exchange, and prints the exchange's
+- `parle end [-c AGENT] [-k, --keep] [CALLER]` retires the caller's reviewer session, clears its exchange, and prints the exchange's
   total time since its first ask and the asks it used. It removes registered file-form ask folders, including
   folders registered for failed asks. Pass `-k` or `--keep` to keep them at retirement.
 - `parle sweep [HOURS]` retires the sessions whose caller ended, or that went unused for HOURS, 24 by default.
@@ -219,10 +225,10 @@ Save them as a `.rules` file in `$CODEX_HOME/rules/`, `~/.codex/rules/` by defau
 ```python
 # parle: let Codex run consultations outside its sandbox.
 prefix_rule(
-    pattern = ["parle", ["ask", "end"]],
+    pattern = ["parle", ["ask", "answer", "end"]],
     decision = "allow",
-    justification = "parle ask and end run one read-only consultation and write only parle state and new answers",
-    match = ["parle ask /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-1.md", "parle end"],
+    justification = "ask, answer, and end run a consultation, read its saved answer, or retire it",
+    match = ["parle ask /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-1.md", "parle answer -c codex", "parle end"],
     not_match = ["parle compare request.md out", "parle sweep"],
 )
 
@@ -264,6 +270,27 @@ Residual risks:
   storage, such as one inside the home folder, makes `parle.*` folders there valid destinations.
 - A process that moves a parle folder after parle opens it moves the answer with it, so a sandboxed caller can place
   an answer only where its sandbox could already move that folder.
+
+Run `parle folder` inside the Codex workspace sandbox with writable `/tmp`.
+
+## Claude Code Rules
+
+Add these entries to the corresponding permission lists in Claude Code settings.
+File access uses the caller's existing file permissions.
+See [Claude Code permission rules](https://code.claude.com/docs/en/permissions).
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(parle folder)", "Bash(parle guide)", "Bash(parle help)", "Bash(parle --help)",
+      "Bash(parle -h)", "Bash(parle version)", "Bash(parle --version)",
+      "Bash(parle ask *)", "Bash(parle answer *)", "Bash(parle end *)"
+    ],
+    "ask": ["Bash(parle compare *)", "Bash(parle sweep *)"]
+  }
+}
+```
 
 ## Reviewer Controls
 
