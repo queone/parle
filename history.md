@@ -2,6 +2,13 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.20.0
+
+Added:
+- `ask -p PLAN`, or `ask --plan PLAN`, shares a masked copy of a plan with the reviewer.
+- The request includes questions about scope, side effects, summary promises, tests, and text the plan could cut.
+- The guide tells callers to report each finding, how they handled it, and which decisions remain open.
+
 ## v0.19.0
 
 Added:

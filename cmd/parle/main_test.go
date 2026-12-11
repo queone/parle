@@ -45,7 +45,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
 		"may run; default 600", "allows; default 5", "its deadline; default 1800",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
@@ -92,6 +92,7 @@ func TestCommandLineRefusesBadUsage(t *testing.T) {
 		{"ask", "claude:s1", "r"},
 		{"ask", "claude:s1", "", "r", "a"},
 		{"ask", "claude:s1", "codex", "r", "a", "x"},
+		{"ask", "-p", "", "claude:s1", "r", "a"},
 		{"end", "claude:s1", "x"},
 		{"sweep", "1", "2"},
 		{"sweep", "soon"},
@@ -149,7 +150,7 @@ if [ "$1" = archive ]; then echo "$2" >> "$FAKE_LOG/archived"; exit 0; fi
 echo codex >> "$FAKE_LOG/order"
 printf '%s\n' "$*" >> "$FAKE_LOG/codex-args"
 ls "$TMPDIR" > "$FAKE_LOG/tmp-during"
-cat > /dev/null
+cat > "$FAKE_LOG/request"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
 echo '{"type":"thread.started","thread_id":"thread-7"}'
@@ -671,10 +672,10 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	}
 	flat := strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
-		"ask [-d] [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
+		"ask [-d] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
 		"as a copy in its scratch folder, at most 10 MiB; repeat for each file",
 		"A Claude or Codex reviewer's effort",
-		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f " +
+		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f or -p " +
 			"and, with ask -d, the diff that parle builds, as review/changes.diff. " +
 			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer, " +
 			"and writes nothing.",
@@ -901,6 +902,67 @@ func newRepoEnv(t *testing.T) cmdEnv {
 	return e
 }
 
+func TestPlanOptionInBothRequestForms(t *testing.T) {
+	for _, flag := range []string{"-p", "--plan"} {
+		for _, form := range []string{"file", "stdin"} {
+			t.Run(flag+"/"+form, func(t *testing.T) {
+				e := newCmdEnv(t)
+				useEnv(t, e)
+				t.Chdir(e.root)
+				token := "ghp_" + strings.Repeat("A", 36)
+				plan := "plan.md"
+				if form == "stdin" {
+					plan = "-"
+				}
+				if err := os.WriteFile(plan, []byte(token), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// Return the plan bytes from the reviewer's scratch folder.
+				fake := strings.Replace(cmdFakeCodex, "printf 'codex answer' >", "cat files/"+plan+" >", 1)
+				if err := os.WriteFile(filepath.Join(e.root, "bin", "codex"), []byte(fake), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				args := []string{"ask", flag, "missing", flag, plan, "claude:plan"}
+				answer := filepath.Join(e.out, "answer")
+				if form == "file" {
+					args = append(args, e.request, answer)
+				}
+				out, stderr, code := runParleIn(t, strings.NewReader("Review this."), args...)
+				if form == "file" {
+					out = readFile(answer)
+				}
+				if code != 0 || out != "[REDACTED:github-token]" {
+					t.Fatalf("code %d, answer %q, stderr %s", code, out, stderr)
+				}
+				request := readFile(filepath.Join(e.log, "request"))
+				if !strings.Contains(request, "Review the plan in files/"+plan+".\nIs the scope right?") {
+					t.Fatalf("reviewer did not receive the plan questions: %q", request)
+				}
+			})
+		}
+	}
+}
+
+func TestEmptyRequestsWithPlan(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	if err := os.WriteFile(e.request, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, flags := range [][]string{nil, {"-p", e.request}} {
+		args := append([]string{"ask"}, flags...)
+		args = append(args, "claude:empty")
+		before := readFile(filepath.Join(e.log, "order"))
+		if _, _, code := runParleIn(t, strings.NewReader(""), args...); code != 2 || readFile(filepath.Join(e.log, "order")) != before {
+			t.Fatalf("empty stdin with %v: code %d or reviewer started", flags, code)
+		}
+		args = append(args, e.request, filepath.Join(e.out, fmt.Sprintf("answer-%d", i)))
+		if _, stderr, code := runParleIn(t, strings.NewReader(""), args...); code != 0 || readFile(filepath.Join(e.log, "order")) != strings.TrimSpace(before+"\ncodex") {
+			t.Fatalf("empty file with %v: code %d, stderr %s", flags, code, stderr)
+		}
+	}
+}
+
 func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
 	e := newRepoEnv(t)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
@@ -1003,18 +1065,21 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	}
 	help, _, _ := runParle(t, false, "help")
 	check("help", help,
-		"ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
+		"-p, --plan PLAN",
+		"ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
 		"-d, --diff ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer",
 		"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
-		"holds only copies of the files named with -f and, with ask -d, the diff that parle builds, as review/changes.diff.")
+		"holds only copies of the files named with -f or -p and, with ask -d, the diff that parle builds, as review/changes.diff.")
 	guide, _, _ := runParle(t, false, "guide")
 	_, section, ok := strings.Cut(guide, "\nReviewing a change\n")
+	check("plan guide", guide, "parle ask -p PLAN REQUEST ANSWER",
+		"After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.")
 	section, _, ok2 := strings.Cut(section, "\nRunning parle\n")
 	if !ok || !ok2 {
 		t.Fatalf("guide lacks the section on reviewing a change:\n%s", guide)
 	}
 	check("the guide's section", section,
-		"Use parle ask -d for a change, and plain parle ask for any other question.",
+		"Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.",
 		"attaches it, so you pick no changed file; -f adds any other file the reviewer needs.",
 		"The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.",
 		"It leaves out ignored files, submodules, and the entries that stderr names as left out.",

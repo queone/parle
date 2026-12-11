@@ -28,11 +28,12 @@ mktemp -d /tmp/parle.XXXXXXXXXX
 parle ask [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
 parle ask [-f PATH]... [CALLER] [REVIEWER] < request.md
 parle ask -d [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
+parle ask -p plan.md REQUEST ANSWER
 ```
 
 - For each `ask` or `compare`, parle masks recognized AWS keys and named AWS secret access keys, GitHub and Slack
   tokens, Anthropic, OpenAI, and Google API keys, Stripe live keys, and PEM private-key bodies in the new request,
-  in every `-f` copy, and in the diff that `ask -d` builds.
+  in every `-f` and `-p` copy, and in the diff that `ask -d` builds.
   The reviewer header and stderr list counts by source and kind when masking occurs.
   Source files stay unchanged. Masking can make a binary copy unreadable.
   Other formats and generic passwords can pass through. File paths, answers, earlier session context, and files
@@ -41,11 +42,14 @@ parle ask -d [-f PATH]... [CALLER] [REVIEWER] REQUEST ANSWER
   first ask.
 - `-f, --file PATH` names a file the reviewer may read; repeat it for each file. A relative PATH resolves against
   the current directory. The reviewer can read no other file, apart from the diff that `ask -d` adds, so name
-  every other file it needs, inside or outside the current directory.
+  every other file it needs, inside or outside the current directory, with `-f` or `-p`.
   A missing path, a broken link, a directory, or another non-regular file fails the ask before any reviewer call.
   So does a file above 10 MiB, since parle reads each file whole to mask it; share an excerpt of a larger file.
+- `-p, --plan PLAN` attaches the plan under the same rules as `-f` and adds plan review questions after your request.
+  Use `-f` for other files and `-d` to include a diff. If you repeat `-p`, the last plan wins.
+  After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.
 - `-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it, so the
-  caller picks no changed file. Use it to review a change, and plain `ask` for any other question.
+  caller picks no changed file. Use plain `ask` for questions about neither a plan nor a change.
   - The diff is the net change from the last commit to the files on disk, for the whole working tree, with each
     new file that git does not ignore. In a repository with no commit, every file is new.
   - parle masks both sides of each file before git compares them, and masks a secret in a file's name too.

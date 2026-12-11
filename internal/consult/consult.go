@@ -174,7 +174,9 @@ type Config struct {
 	Dir string
 	// Diff makes an ask build the diff of the working tree that holds Dir and
 	// attach it for the reviewer.
-	Diff   bool
+	Diff bool
+	// Plan names the shared file that ask's plan questions refer to.
+	Plan   string
 	Stdout io.Writer
 	Stderr io.Writer
 	Now    func() time.Time
@@ -1028,6 +1030,9 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		}
 	}
 
+	if cfg.Plan != "" {
+		files = append([]string{cfg.Plan}, files...)
+	}
 	shared, err := cfg.captureFiles(files)
 	if err != nil {
 		return err
@@ -1073,9 +1078,15 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		memory = cfg.scanMemory(caller)
 	}
 	counted := budget{First: b.First, Asks: b.Asks + 1}
+	request := cfg.withReview(caller, shared.files, built, raw)
+	if cfg.Plan != "" {
+		request = fmt.Appendf(request, "\n\nReview the plan in %s.\n", headerPath(shared.files[0].staged))
+		request = append(request, "Is the scope right? What are the side effects? Does the plan cover each promise in its summary?\n"+
+			"Can each test fail? What text could be cut from the plan? Label each finding High, Medium, or Low."...)
+	}
 	spec := askSpec{
 		ctx: ctx, dir: dir, reviewer: reviewer, model: model, shared: shared,
-		request: cfg.withReview(caller, shared.files, built, raw), sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
+		request: request, sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
 		deadline: deadline, windowReason: windowReason,
 		// A fallback's second reviewer finds the count already saved, so the
 		// record is never rewritten once it holds this ask.

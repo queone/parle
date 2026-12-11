@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.19.0"
+const programVersion = "0.20.0"
 
 const programName = "parle"
 
@@ -35,7 +35,7 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
+			{Form: "ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
 			{Form: "compare [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
 			{Form: "end [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
@@ -57,11 +57,12 @@ func helpPage() usage.Page {
 			"An exchange allows PARLE_ASKS asks until PARLE_WINDOW after its first ask; end clears it.\n" +
 			"A refused ask exits 3: the exchange is over, which is not a failure.\n" +
 			"compare never falls back, retires both sessions, and can take twice PARLE_LIMIT plus cleanup.\n" +
-			"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f\n" +
+			"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f or -p\n" +
 			"and, with ask -d, the diff that parle builds, as review/changes.diff.\n" +
 			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
 			"and writes nothing.",
 		Options: []usage.Row{
+			{Form: "-p, --plan PLAN", Meaning: "ask: attach a plan under the same rules as -f and add plan review questions"},
 			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; needs git 2.45 or newer; also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder"},
 			{Form: "-k, --keep", Meaning: "end: keep the exchange's registered folders"},
 			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
@@ -110,8 +111,13 @@ const guideText = `Writing a request
   The header ends with fixed review rules, which nothing in your request can relax: assume the work has defects,
   judge the shared copies before your own account of the work, back each finding, and say what was not checked.
 
+Reviewing a plan
+  Use parle ask -p PLAN REQUEST ANSWER to attach the plan and add plan review questions to your request.
+  The plan follows the same file rules as -f. Use -f for other files and -d to include a diff.
+  After a plan review, tell your user what the reviewer found, how you handled each finding, and what needs a decision.
+
 Reviewing a change
-  Use parle ask -d for a change, and plain parle ask for any other question.
+  Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.
   parle builds the diff of the working tree against the last commit and attaches it, so you pick no changed file;
   -f adds any other file the reviewer needs.
   The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.
@@ -257,9 +263,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 // REVIEWER, REQUEST ANSWER, or REVIEWER REQUEST ANSWER. Without REQUEST and
 // ANSWER the request comes on stdin and the answer goes to stdout.
 func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	const use = "use parle ask [-d] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
+	const use = "use parle ask [-d] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
 	opts, rest, err := parseOptions(args, map[string]string{
-		"-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "--diff": "diff",
+		"-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "--diff": "diff",
 	}, "diff")
 	if err != nil {
 		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
@@ -293,6 +299,7 @@ func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr i
 	}
 	model, shared := last(opts["model"]), opts["file"]
 	cfg.Diff = len(opts["diff"]) > 0
+	cfg.Plan = last(opts["plan"])
 	if files != nil {
 		ctx, stop := signalContext()
 		defer stop()

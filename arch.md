@@ -70,6 +70,8 @@ model, tokens, and time.
    It reads each file whole, and refuses a source file above 10 MiB before any reviewer starts, which limits what
    parle reads from each file; a masked copy can be larger than its source. The request header and stderr report counts by source and kind once per invocation.
    Fallbacks and both comparison sides reuse the masked payload and capture. Each resumed ask masks its new inputs.
+   With `ask -p PLAN`, the plan is a masked copy like a file named with `-f`. After the caller's text,
+   parle names the plan by its copy path from the header and adds fixed plan review questions.
    With `ask -d`, parle then builds the diff of the working tree itself, after the budget check and within 60
    seconds. It asks git only for the list of changed and untracked files and for the stored copy of each one, reads
    the files on disk through the top folder so that no path leads outside it, masks both sides, and has git compare

@@ -4181,6 +4181,88 @@ func TestBinaryCaptureMasksOnlyTheMatchedBytes(t *testing.T) {
 	}
 }
 
+const wantPlanQuestions = "Is the scope right? What are the side effects? Does the plan cover each promise in its summary?\n" +
+	"Can each test fail? What text could be cut from the plan? Label each finding High, Medium, or Low."
+
+func TestPlanRequestBody(t *testing.T) {
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:plan")
+	plan := "plan\nnotes"
+	writeFiles(t, e.work, map[string]string{plan: "Plan."})
+	for i, ending := range []string{"", "\n", ""} {
+		want := "Check [REDACTED:github-token]" + ending
+		if i < 2 {
+			e.cfg.Plan = plan
+			want += "\n\nReview the plan in \"files/plan\\nnotes\".\n" + wantPlanQuestions
+		} else {
+			e.cfg.Plan = ""
+		}
+		err := AskStream(context.Background(), e.cfg, caller, "codex", "", []byte("Check "+dummyToken+ending), io.Discard)
+		requireOK(t, err)
+		data, err := os.ReadFile(filepath.Join(e.log, fmt.Sprintf("codex-%d.stdin", i)))
+		requireOK(t, err)
+		header, body, ok := strings.Cut(string(data), "\n---\n")
+		if !ok || body != want || (i < 2 && !strings.Contains(header, " -> \"files/plan\\nnotes\"\n")) {
+			t.Fatalf("unexpected request: %q", data)
+		}
+	}
+}
+
+func TestPlanWithDiffAndExtraFile(t *testing.T) {
+	g := newGitEnv(t)
+	g.cfg.Plan = "plan.md"
+	g.write("plan.md", "Check the notes.")
+	g.write("notes", "New notes.")
+	a := g.ask("notes").good(t)
+	if g.sawContent(t, "codex", 0, "files/plan.md") != "Check the notes." || g.sawContent(t, "codex", 0, "files/notes") != "New notes." {
+		t.Fatal("the reviewer got different plan or notes bytes")
+	}
+	if !slices.Equal(a.files, []string{"files/notes", "files/plan.md", reviewDiff}) ||
+		!strings.Contains(a.diff, "+New notes.") || !strings.HasSuffix(a.header+"\n", wantRules) ||
+		a.body != "Review the change.\n\n\nReview the plan in files/plan.md.\n"+wantPlanQuestions {
+		t.Fatalf("unexpected plan review: %+v", a)
+	}
+}
+
+func TestPlanUsesSharedFileRules(t *testing.T) {
+	e := newFakeEnv(t)
+	writeFiles(t, e.work, map[string]string{"empty": "", "-": "literal", "dir/child": "x"})
+	sparseFile(t, filepath.Join(e.work, "oversize"), maxSharedFile+1)
+	for _, path := range []string{"empty", "-", "missing", "dir", "oversize", "duplicate"} {
+		t.Run(path, func(t *testing.T) {
+			caller := mustCaller(t, "claude:paths")
+			var extra []string
+			name := path
+			if path == "duplicate" {
+				name, extra = "empty", []string{"empty"}
+			}
+			var fileErr error
+			for _, plan := range []bool{false, true} {
+				cfg, files := e.cfg, extra
+				if plan {
+					cfg.Plan = name
+				} else {
+					files = append([]string{name}, extra...)
+				}
+				before := e.calls("codex")
+				err := AskStream(context.Background(), cfg, caller, "codex", "", []byte("Check."), io.Discard, files...)
+				if path == "empty" || path == "-" {
+					requireOK(t, err)
+					if got := e.sawContent(t, "codex", before, "files/"+name); got != map[string]string{"empty": "", "-": "literal"}[name] {
+						t.Fatalf("wrong copy %q", got)
+					}
+				} else if err == nil || e.calls("codex") != before {
+					t.Fatalf("invalid path reached review: %v", err)
+				}
+				if plan && fmt.Sprint(err) != fmt.Sprint(fileErr) {
+					t.Fatalf("plan error %v, file error %v", err, fileErr)
+				}
+				fileErr = err
+			}
+		})
+	}
+}
+
 func TestEveryReviewerReceivesMaskedInputs(t *testing.T) {
 	for _, mode := range []string{"ask", "stream", "compare", "fallback"} {
 		t.Run(mode, func(t *testing.T) {
