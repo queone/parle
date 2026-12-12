@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.8 | Flag bad idea starts in plan.md; shorten the history rule |
 | 0.24.7 | Name allowed identifier places in the scan; shorten the build rule |
 | 0.24.6 | Cut unused build.sh checks and modes; copy from gavel |
 | 0.24.5 | Cut Govna-only and dead code from build.sh; copy it from gavel |

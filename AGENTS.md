@@ -95,8 +95,8 @@
 - Stop when the batch holds work you have not reported, or when the Director asked for a change you have not made.
 - Just before prep, run the full build unless the last full build passed after the last edit.
 - Stop when a required check fails, a before-release test has not passed, or a Director decision is open.
-- Before `./build.sh prep` runs, write the release's `history.md` section in plain words, with no bare AC
-  number and each after-release test under Risks, and report each after-release test.
+- Before `./build.sh prep` runs, write the release's `history.md` section in plain words, with each
+  after-release test under Risks, and report each after-release test.
 - Before prep, match the message's AC references to the batch, with no `AC` and digits inside another word;
   in Rust, Swift, and DOC, then run `./build.sh fit "<message>"`.
 - Remove an idea from `plan.md` in the release that ships it.

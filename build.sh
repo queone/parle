@@ -2207,6 +2207,10 @@ _plan_scan() {
       }
       next
     }
+    # Under ### Deferred and ### Open, an unindented line starts an IE item.
+    ideas && sub_ != "" && $0 !~ /^(- IE[0-9]+: |[ \t]|$|Highest IE number used: )/ {
+      problem(FNR, "line under ### " (sub_ == "open" ? "Open" : "Deferred") " does not start an IE item; start it with \"- IE<N>: \" or indent it to continue the item above")
+    }
     /^- IE[0-9]+: / {
       if (!ideas || sub_ == "") problem(FNR, "IE item sits outside ### Deferred and ### Open; move it under one of them")
       k = ienumber($0)
