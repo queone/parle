@@ -131,5 +131,5 @@
 
 ## Project Rules
 
-- Copy `build.sh` whole from Govna and never edit it here.
+- Copy `build.sh` whole from `gavel`'s `canon/stacks/go/build.sh` and never edit it here.
 - Keep the files under `govna/` by hand; run no `govna audit` or `govna apply` here.

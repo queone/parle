@@ -55,9 +55,7 @@ _wrap() { # $1=sgr-code $2=text
 }
 
 yel7() { _wrap '38;5;227' "$1"; }
-yel5() { _wrap '38;5;220' "$1"; }
 grn3() { _wrap '38;5;34' "$1"; }
-grn5() { _wrap '38;5;46' "$1"; }
 gra5() { _wrap '38;5;245' "$1"; }
 cya4() { _wrap '38;5;44' "$1"; }
 red3() { _wrap '38;5;124' "$1"; }
@@ -100,19 +98,6 @@ run_streaming() {
   local colorfn="$1"
   shift
   printf '    %s\n' "$("$colorfn" "$*")"
-  local cmd_str="$*" rc=0
-  "$@" || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf '%s failed: exit status %d\n' "$cmd_str" "$rc" >&2
-    return 1
-  fi
-}
-
-# run_streaming_in_dir DIR COLORFN cmd... — like run_streaming with "(in DIR)".
-run_streaming_in_dir() {
-  local dir="$1" colorfn="$2"
-  shift 2
-  printf '    %s (in %s)\n' "$("$colorfn" "$*")" "$dir"
   local cmd_str="$*" rc=0
   "$@" || rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -568,10 +553,6 @@ EOF
     printf '    %s\n' 'Codex sandbox: installed commands were not updated; run ./build.sh outside the sandbox to install.'
   fi
 
-  if [ "${#targets[@]}" -eq 0 ]; then
-    _validate_root_canon_version || return 1
-  fi
-
   local next_tag
   if next_tag=$(_next_patch_tag) && [ -n "$next_tag" ]; then
     printf '\n%s\n\n    ./build.sh %s %s\n' \
@@ -582,38 +563,6 @@ EOF
     return 1
   fi
   trap - EXIT HUP INT TERM
-}
-
-_literal_const_value() { # $1=file $2=name
-  LC_ALL=C awk -v name="$2" '
-    $0 ~ "^[[:space:]]*const[[:space:]]+" name "[[:space:]]*(string[[:space:]]*)?=[[:space:]]*\\\"[^\\\"]*\\\"[[:space:]]*$" {
-      count++; value=$0; sub(/^.*=[[:space:]]*\"/, "", value); sub(/\"[[:space:]]*$/, "", value)
-    }
-    $0 ~ "^[[:space:]]*const[[:space:]]+" name "([^A-Za-z0-9_]|$)" { mentions++ }
-    END { if (count == 1 && mentions == 1 && value != "") print value; else exit 1 }
-  ' "$1"
-}
-
-_validate_root_canon_version() {
-  [ -f internal/canon/canon.go ] || return 0
-  local authority
-  authority=$(_literal_const_value internal/canon/canon.go Version) || { _failure 'build: internal/canon.Version must be exactly one non-empty string literal'; return 1; }
-  local latest prior changed
-  latest=$(git describe --tags --abbrev=0 2>/dev/null || true)
-  if [ -n "$latest" ]; then
-    changed=$(git status --porcelain -- internal/canon/assets 2>/dev/null || true)
-    if [ -n "$changed" ] || ! git diff --quiet "$latest" -- internal/canon/assets; then
-      prior=$(git show "$latest:internal/canon/canon.go" 2>/dev/null | LC_ALL=C awk '
-        $0 ~ /^[[:space:]]*const[[:space:]]+Version[[:space:]]*=[[:space:]]*"[^"]+"[[:space:]]*$/ {
-          sub(/^.*=[[:space:]]*"/, ""); sub(/"[[:space:]]*$/, ""); print; exit
-        }')
-      [ -z "$prior" ] || [ "$authority" != "$prior" ] || {
-        _failure "build: embedded canon assets changed since $latest; increase internal/canon.Version"
-        return 1
-      }
-    fi
-  fi
-  printf '\n%s\n    %s\n' "$(yel7 '==> Validate embedded canon version')" "$authority"
 }
 
 _print_coverage_summary() { # $1=cover_path $2=module_path
@@ -667,17 +616,6 @@ _extract_program_version() { # $1=main.go path -> version or empty
     }
     ingroup && /\)/ { ingroup=0 }' "$1")
   printf '%s' "$v"
-}
-
-_extract_template_version() { # $1=version.go path -> version or empty
-  [ -f "$1" ] || { printf ''; return 0; }
-  LC_ALL=C awk '
-    $0 ~ "^[[:space:]]*const[[:space:]]+TemplateVersion[[:space:]]*=[[:space:]]*\"[^\"]*\"[[:space:]]*$" {
-      count++; value=$0; sub(/^.*=[[:space:]]*"/, "", value); sub(/"[[:space:]]*$/, "", value)
-    }
-    $0 ~ "^[[:space:]]*const[[:space:]]+TemplateVersion([^A-Za-z0-9_]|$)" { mentions++ }
-    END { if (count == 1 && mentions == 1 && value != "") print value }
-  ' "$1"
 }
 
 _readme_usage_line() { # $1=README path -> first line of the first text fence after the first "### Usage" heading, or empty
@@ -1273,7 +1211,6 @@ _release_validate_prepared() { # $1=tag $2=message
     [ -n "$path" ] || continue
     case "$kind" in
     programVersion) actual=$(_extract_program_version "$path") ;;
-    TemplateVersion) actual=$(_extract_template_version "$path") ;;
     readmeUsage) actual=$(_readme_usage_version "$path" "$(basename "$(dirname "$path")")") ;;
     *) actual='' ;;
     esac
@@ -1496,11 +1433,6 @@ _prep_run_inner() {
   _bare_id_check || return 1
   _plan_check || return 1
 
-  if [ -n "${GOVNA_PREP_VALIDATION_TOKEN:-}" ]; then
-    printf 'prep: validation-token environment evidence is unsupported for Go\n' >&2
-    return 1
-  fi
-
   # Phase 3: detect version targets (+ warning). Called directly (not in a
   # command substitution) so the _prep_warning/_prep_vtargets globals propagate.
   _prep_detect_version_targets "$root"
@@ -1677,7 +1609,7 @@ _prep_validate_module_major() { # $1=root $2=version (vMAJOR.MINOR.PATCH)
 }
 
 # _prep_detect_version_targets ROOT — prints "path<TAB>kind" lines; sets
-# _prep_warning. Reproduces the primary-cmd convention + TemplateVersion target.
+# _prep_warning. Reproduces the primary-cmd convention.
 _prep_detect_version_targets() {
   local root="$1"
   _prep_warning=''
@@ -1739,13 +1671,6 @@ _prep_detect_version_targets() {
     fi
   done
   targets+=(${readme_targets[@]+"${readme_targets[@]}"})
-
-  if [ -d "$root/internal/templates/base" ]; then
-    local tvgo="$root/internal/templates/version.go"
-    if [ -f "$tvgo" ] && grep -Eq 'const[[:space:]]+TemplateVersion[[:space:]]*=[[:space:]]*"[^"]+"' "$tvgo"; then
-      targets+=("$tvgo${tab}TemplateVersion")
-    fi
-  fi
 
   if [ "${#targets[@]}" -gt 0 ]; then
     _prep_vtargets=$(printf '%s\n' "${targets[@]}" | LC_ALL=C sort)
@@ -1826,7 +1751,6 @@ _prep_validate_version_plan() { # $1=targets $2=requested version
       fi
       current=$(_extract_program_version "$path")
       ;;
-    TemplateVersion) current=$(_extract_template_version "$path") ;;
     readmeUsage) current=$(_readme_usage_version "$path" "$(basename "$(dirname "$path")")") ;;
     *)
       printf 'prep: unknown version target kind: %s\n' "$kind" >&2
@@ -1855,32 +1779,21 @@ _join_comma_space() {
 }
 
 _prep_detect_changelog_targets() { # $1=root $2=version -> sets _prep_ctargets/_prep_cl_err
-  local root="$1" vstripped="${2#v}" p out
+  local root="$1" vstripped="${2#v}"
   _prep_cl_err=''
   _prep_ctargets=''
   _changelog_prep_check "$root/CHANGELOG.md" "$vstripped" || return 1
-  out="$root/CHANGELOG.md"
-  p="$root/internal/templates/CHANGELOG.md"
-  if [ -f "$p" ]; then
-    _changelog_prep_check "$p" "$vstripped" || return 1
-    out="$out
-$p"
-  fi
-  _prep_ctargets="$out"
+  _prep_ctargets="$root/CHANGELOG.md"
 }
 
 _validate_prepared_changelogs() { # $1=root $2=version $3=message
-  local root="$1" version="$2" message="$3" path found=0
-  for path in "$root/CHANGELOG.md" "$root/internal/templates/CHANGELOG.md"; do
-    [ -f "$path" ] || continue
-    found=1
-    _validate_changelog_release_row "$path" "$version" "$message" || {
-      printf 'release: %s\n' "$_prep_cl_err" >&2
-      return 1
-    }
-  done
-  [ "$found" -eq 1 ] || {
+  local path="$1/CHANGELOG.md"
+  [ -f "$path" ] || {
     _failure 'release: no canonical CHANGELOG.md target was found'
+    return 1
+  }
+  _validate_changelog_release_row "$path" "$2" "$3" || {
+    printf 'release: %s\n' "$_prep_cl_err" >&2
     return 1
   }
 }
@@ -1895,7 +1808,6 @@ _prep_verify_version_targets() { # vtargets version
     [ -n "$path" ] || continue
     case "$kind" in
     programVersion) actual=$(_extract_program_version "$path") ;;
-    TemplateVersion) actual=$(_extract_template_version "$path") ;;
     readmeUsage) actual=$(_readme_usage_version "$path" "$(basename "$(dirname "$path")")") ;;
     *) actual='' ;;
     esac
@@ -1943,7 +1855,6 @@ _prep_apply_version_bump() { # $1=path $2=kind $3=vstripped
   local pat
   case "$kind" in
   programVersion) pat='(programVersion[[:space:]]*(string[[:space:]]*)?=[[:space:]]*)"[^"]*"' ;;
-  TemplateVersion) pat='(const[[:space:]]+TemplateVersion[[:space:]]*=[[:space:]]*)"[^"]*"' ;;
   *)
     _prep_bump_err="unknown version target kind: $kind"
     return 1
@@ -2187,11 +2098,11 @@ _build_children() { # $1=scoped $2...=tooling paths
   [ "${#entries[@]}" -gt 0 ] || return 0
   for entry in "${entries[@]}"; do
     if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
-      _children_fail "child $entry is missing; clone the child repository at $entry, run a scoped build, which skips children, or remove it with govna rm --child"
+      _children_fail "child $entry is missing; clone the child repository at $entry, run a scoped build, which skips children, or remove its line from $registry"
       return 1
     fi
     child=$(cd "$entry" 2>/dev/null && pwd -P) || {
-      _children_fail "child $entry is not a directory; restore the child repository or remove it with govna rm --child"
+      _children_fail "child $entry is not a directory; restore the child repository or remove its line from $registry"
       return 1
     }
     case "$child/" in "$parent/"*)
@@ -2206,7 +2117,7 @@ _build_children() { # $1=scoped $2...=tooling paths
     esac
     for file in "$@"; do
       cmp -s "$file" "$child/$file" || {
-        _children_fail "child $entry: $file differs from this repository's copy; run govna audit here and apply its child updates"
+        _children_fail "child $entry: $file differs from this repository's copy; copy this repository's $file into the child"
         return 1
       }
     done
@@ -3077,38 +2988,6 @@ _release_temp_root() { # $1=operation for failure context
   return 1
 }
 
-# _release_core_main runs _release_core_run with an invocation-owned
-# directory for its candidate index, removed on every handled exit.
-_release_core_main() { # $1=tag $2=message
-  local rc=0 temp_root
-  temp_root=$(_release_temp_root release) || return 1
-  _release_core_dir=$(mktemp -d "$temp_root/govna-release.XXXXXX") || {
-    _failure 'release: create invocation-owned temporary directory failed'
-    return 1
-  }
-  local TMPDIR="$temp_root"
-  export TMPDIR
-  trap '_release_core_cleanup' EXIT
-  trap '_release_core_signal_exit 129' HUP
-  trap '_release_core_signal_exit 130' INT
-  trap '_release_core_signal_exit 143' TERM
-  _release_core_run "$1" "$2" || rc=$?
-  _release_core_cleanup
-  trap - EXIT HUP INT TERM
-  return "$rc"
-}
-
-_release_core_cleanup() {
-  [ -z "$_release_core_dir" ] || [ ! -d "$_release_core_dir" ] || rm -rf -- "$_release_core_dir"
-  _release_core_dir=''
-}
-
-_release_core_signal_exit() { # $1=conventional signal exit status
-  trap - EXIT HUP INT TERM
-  _release_core_cleanup
-  exit "$1"
-}
-
 _cleanup_prep_owned() {
   local path="$_prep_owned_dir"
   _prep_owned_dir=''
@@ -3120,27 +2999,6 @@ _prep_signal_exit() { # $1=conventional signal exit status
   trap - EXIT HUP INT TERM
   if ! _cleanup_prep_owned; then :; fi
   exit "$status"
-}
-
-# _prep_owned_open creates the invocation-owned prep directory and removes it
-# on every handled exit; _prep_owned_close removes it and clears the traps.
-_prep_owned_open() {
-  local temp_root
-  temp_root=$(_release_temp_root prep) || return 1
-  _prep_owned_dir=$(mktemp -d "$temp_root/govna-prep.XXXXXX") || {
-    printf 'prep: create invocation-owned temporary directory failed\n' >&2
-    return 1
-  }
-  export TMPDIR="$temp_root"
-  trap '_cleanup_prep_owned' EXIT
-  trap '_prep_signal_exit 129' HUP
-  trap '_prep_signal_exit 130' INT
-  trap '_prep_signal_exit 143' TERM
-}
-
-_prep_owned_close() {
-  _cleanup_prep_owned
-  trap - EXIT HUP INT TERM
 }
 
 _prep_trim_line() { # $1=line -> the line without leading and trailing space
@@ -3567,10 +3425,6 @@ prep_main() {
       return 2
     ;;
     --dry-run | -n) dry=1 ;;
-    -t | --validation-token)
-      printf 'prep: validation-token options are unsupported for Go\n' >&2
-      return 2
-      ;;
     -*)
       printf 'unsupported prep option %s\n' "$(_go_quote "$arg")" >&2
       return 2
