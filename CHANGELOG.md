@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.4 | Remove four obsolete governance guides and their references |
 | 0.24.3 | Adopt the slimmer gavel contract, guides, and plan header and add IE27 |
 | 0.24.2 | AC27 Run the full Go build in the macOS Codex sandbox without a command rule |
 | 0.24.1 | AC26 Test process start times when the sandbox blocks ps |

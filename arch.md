@@ -40,7 +40,6 @@ model, tokens, and time.
 - `plan.md`: prioritized roadmap and approved direction
 - `history.md`: per-release record of product changes, decisions, and risks, written during Package
 - `build.sh`: self-contained build / release-prep / release script (Bash 5.0+, no external tools)
-- `govna/development-cycle.md`: workflow from roadmap through release
 - `govna/ac-template.md`: acceptance-criteria template for new work
 - `govna/build-release.md`: build, test, and release rules
 - `internal/consult/review.go`: the diff builder of `ask -d`

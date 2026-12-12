@@ -123,13 +123,11 @@
 
 ## Govna Files
 
-- Use this file for workflow, approvals, and stops.
 - Use `govna/ac-template.md` for the AC's format and its size rules.
 - Use `govna/build-release.md` for build checks, release steps, and the `CHANGELOG.md` and `history.md` formats.
 - Use `govna/development-guidelines.md` for code conventions.
 - Read `govna/children.md` while `govna/children.txt` names a child; for a first child, read `gavel`'s
   `canon/govna/children.md`.
-- Skip each workflow, phase, role, and approval rule in those files, except in `children.md`.
 
 ## Project Rules
 
