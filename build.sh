@@ -1328,6 +1328,7 @@ _prep_validate_git_state() { # $1=root $2=version
     printf 'prep: not inside a git work tree\n' >&2
     return 1
   }
+  (cd "$root" && _require_release_branch prep) || return 1
   if (cd "$root" && git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1); then
     printf 'prep: tag %s already exists\n' "$version" >&2
     return 1
@@ -2525,6 +2526,19 @@ _rel_refuse_detached_head() {
   return 1
 }
 
+# _require_release_branch refuses a branch other than the release branch:
+# origin's default branch when Git records one, else main. A detached HEAD
+# passes here; release refuses it on its own.
+_require_release_branch() { # $1=prefix
+  local branch want
+  branch=$(git symbolic-ref -q --short HEAD 2>/dev/null) || return 0
+  want=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || want=origin/main
+  want=${want#origin/}
+  [ "$branch" = "$want" ] && return 0
+  _failure "$1: branch $branch is not the release branch $want; check out $want and rerun"
+  return 1
+}
+
 _head_is_unborn() {
   local ref
   ref=$(git symbolic-ref -q HEAD 2>/dev/null) || return 1
@@ -2582,6 +2596,7 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
 
   _release_stack_validate "$tag" "$message" || return 1
   _rel_refuse_detached_head || return 1
+  _require_release_branch release || return 1
   _rel_choose_branch_push
   _release_validate_prepared "$tag" "$message" || return 1
   candidate_tree=$(_capture_worktree_tree "$_release_core_dir/candidate.index") || return 1
