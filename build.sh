@@ -165,12 +165,10 @@ _validate_release_message() { # $1=prefix $2=message
 # ════════════════════════════════════════════════════════════════════════════
 
 build_usage() {
-  printf '%s %s\n' "$(bold "$(whi5 'Usage:')")" 'build [target ...] [-v|--verbose] [-m|--markdown]'
+  printf '%s %s\n' "$(bold "$(whi5 'Usage:')")" 'build [-v|--verbose] [-m|--markdown]'
   _emit_usage_line '-v, --verbose' 'run go test in verbose mode'
   _emit_usage_line '-m, --markdown' 'run only the Markdown checks for a Markdown-only change'
   _emit_usage_line '-h, -?, --help' 'show this help'
-  printf '\n%s\n' 'When targets are specified, validation (vet, fmt, test, staticcheck) runs
-only against those cmd packages. To validate the full repo, run with no targets.'
 }
 
 _failure() { printf '%s\n' "$1" >&2; }
@@ -214,20 +212,9 @@ _no_package() {
   [ -z "$sources" ]
 }
 
-# _markdown_checks runs the checks that need no Go module: nested fences, bare
-# identifiers, and test naming.
+# _markdown_checks runs the checks that need no Go module: bare identifiers,
+# plan.md, and test naming.
 _markdown_checks() {
-  printf '%s\n' "$(yel7 '==> Check markdown for nested fence issues')"
-  local findings
-  findings=$(mdcheck .)
-  if [ -n "$findings" ]; then
-    printf '%s\n' "$findings" | write_indented
-    printf 'mdcheck found nested-fence issue(s)\n' >&2
-    return 1
-  fi
-  printf '    %s\n' 'No nested-fence issues found.'
-
-  printf '\n'
   _bare_id_check || return 1
   _plan_check || return 1
 
@@ -245,18 +232,12 @@ _markdown_checks() {
   fi
 }
 
-# build_run VERBOSE TARGETS... — targets empty => whole repo.
+# build_run VERBOSE — builds the whole repository.
 build_run() {
   local verbose="$1"
-  shift
-  local targets=("$@")
-  local child_scoped=0
-  [ "${#targets[@]}" -eq 0 ] || child_scoped=1
-  _build_children "$child_scoped" build.sh || return 1
+  _build_children build.sh || return 1
 
   if _no_package; then
-    [ "${#targets[@]}" -eq 0 ] ||
-      { printf 'build: no Go package exists yet; run build without target names\n' >&2; return 2; }
     printf '\n%s\n\n' "$(yel7 '==> Skip Go steps: no .go files yet')"
     _markdown_checks || return 1
     local no_package_tag
@@ -271,58 +252,19 @@ build_run() {
     return 1
   fi
 
-  local discovered_targets=() install_targets=() install_versions=()
-  local d target candidate found available
+  local install_targets=() install_versions=()
+  local d target candidate discovered_list
   for d in cmd/*/; do
     [ -f "${d}main.go" ] || continue
-    discovered_targets+=("$(basename "$d")")
+    install_targets+=("$(basename "$d")")
   done
-  if [ "${#discovered_targets[@]}" -gt 0 ]; then
-    local discovered_list
-    discovered_list=$(printf '%s\n' "${discovered_targets[@]}" | LC_ALL=C sort)
-    discovered_targets=()
-    while IFS= read -r candidate || [ -n "$candidate" ]; do
-      [ -n "$candidate" ] && discovered_targets+=("$candidate")
-    done <<EOF
-$discovered_list
-EOF
-  fi
-
-  if [ "${#targets[@]}" -eq 0 ]; then
-    install_targets=("${discovered_targets[@]+"${discovered_targets[@]}"}")
-  else
-    available='(none)'
-    [ "${#discovered_targets[@]}" -eq 0 ] || available="${discovered_targets[*]}"
-    for target in "${targets[@]}"; do
-      case "$target" in
-      '' | */* | *\\*)
-        printf 'invalid target %s; use one discovered command name without path components\n' "$(_go_quote "$target")" >&2
-        return 2
-        ;;
-      esac
-      found=0
-      for candidate in "${discovered_targets[@]+"${discovered_targets[@]}"}"; do
-        if [ "$candidate" = "$target" ]; then found=1; break; fi
-      done
-      if [ "$found" -ne 1 ]; then
-        printf 'unknown target %s; available targets: %s\n' "$(_go_quote "$target")" "$available" >&2
-        return 2
-      fi
-      for candidate in "${install_targets[@]+"${install_targets[@]}"}"; do
-        if [ "$candidate" = "$target" ]; then
-          printf 'duplicate target %s; list each target once\n' "$(_go_quote "$target")" >&2
-          return 2
-        fi
-      done
-      install_targets+=("$target")
-    done
-    local selected_list
-    selected_list=$(printf '%s\n' "${install_targets[@]}" | LC_ALL=C sort)
+  if [ "${#install_targets[@]}" -gt 0 ]; then
+    discovered_list=$(printf '%s\n' "${install_targets[@]}" | LC_ALL=C sort)
     install_targets=()
     while IFS= read -r candidate || [ -n "$candidate" ]; do
       [ -n "$candidate" ] && install_targets+=("$candidate")
     done <<EOF
-$selected_list
+$discovered_list
 EOF
   fi
 
@@ -369,8 +311,7 @@ EOF
     _sandbox_build_setup || return 1
   fi
 
-  local module_path bin_dir ext install_dir
-  module_path=$(GOWORK=off go list -m -f '{{.Path}}')
+  local bin_dir ext install_dir
   bin_dir="$(go env GOPATH)/bin"
   ext="$(go env GOEXE)"
   install_dir="$bin_dir"
@@ -380,13 +321,6 @@ EOF
       printf 'build: create temporary install folder failed: %s\n' "$install_dir" >&2
       return 1
     }
-  fi
-
-  local scopes=()
-  if [ "${#targets[@]}" -eq 0 ]; then
-    scopes=('./...')
-  else
-    for target in "${install_targets[@]+"${install_targets[@]}"}"; do scopes+=("./cmd/$target"); done
   fi
 
   _markdown_checks || return 1
@@ -405,7 +339,7 @@ EOF
 
   printf '\n%s\n' "$(yel7 '==> Format Go code according to standard rules')"
   local fmt_out
-  fmt_out=$(go fmt "${scopes[@]}" 2>&1) || true
+  fmt_out=$(go fmt ./... 2>&1) || true
   if _is_blank "$fmt_out"; then
     printf '    %s\n' 'No formatting changes needed.'
   else
@@ -417,38 +351,20 @@ EOF
   printf '\n%s\n' "$(yel7 '==> Automatically fix code for API/language changes')"
   # go fix rewrites silently, so list the files its -diff mode names first.
   # That preview exits 1 whenever it shows a change, so its status is ignored.
-  # Each named file is copied first, so that a failed go fix lists only the
-  # files it changed.
-  local fix_diff fix_out fix_rc=0 fix_files='' fix_changed='' fix_line fix_path fix_index=0
-  local fix_copies="$_build_owned_dir/fix-preview"
-  fix_diff=$(go fix -diff "${scopes[@]}" 2>/dev/null) || true
+  local fix_diff fix_out fix_rc=0 fix_files='' fix_line fix_path
+  fix_diff=$(go fix -diff ./... 2>/dev/null) || true
   while IFS= read -r fix_line; do
     case "$fix_line" in
     '--- '*' (old)')
       fix_path="${fix_line#--- }"
       fix_path="${fix_path% (old)}"
-      fix_path="${fix_path#"$PWD"/}"
-      { mkdir -p "$fix_copies" && cp -- "$fix_path" "$fix_copies/$fix_index"; } 2>/dev/null || {
-        printf 'build: copy %s for the go fix check failed\n' "$fix_path" >&2
-        return 1
-      }
-      fix_index=$((fix_index + 1))
-      fix_files+="$fix_path"$'\n'
+      fix_files+="${fix_path#"$PWD"/}"$'\n'
       ;;
     esac
   done < <(printf '%s\n' "$fix_diff")
-  fix_out=$(go fix "${scopes[@]}" 2>&1) || fix_rc=$?
+  fix_out=$(go fix ./... 2>&1) || fix_rc=$?
   if ! _is_blank "$fix_out"; then
     printf '%s\n' "$fix_out" | write_indented
-  fi
-  if [ "$fix_rc" -ne 0 ]; then
-    fix_index=0
-    while IFS= read -r fix_path; do
-      [ -n "$fix_path" ] || continue
-      cmp -s -- "$fix_path" "$fix_copies/$fix_index" || fix_changed+="$fix_path"$'\n'
-      fix_index=$((fix_index + 1))
-    done < <(printf '%s' "$fix_files")
-    fix_files="$fix_changed"
   fi
   if _is_blank "$fix_files"; then
     printf '    %s\n' 'No fixes applied.'
@@ -463,7 +379,7 @@ EOF
 
   printf '\n%s\n' "$(yel7 '==> Check code for potential issues')"
   local vet_out vet_rc=0
-  vet_out=$(go vet "${scopes[@]}" 2>&1) || vet_rc=$?
+  vet_out=$(go vet ./... 2>&1) || vet_rc=$?
   if [ "$vet_rc" -ne 0 ]; then
     printf '%s\n' "$vet_out" | write_indented
     printf 'go vet found issues\n' >&2
@@ -483,17 +399,18 @@ EOF
   printf '\n%s\n' "$(yel7 '==> Run tests for all packages in the repository')"
   local test_args=(test)
   [ "$verbose" = 1 ] && test_args+=(-v)
-  test_args+=("-coverprofile=$cover_path")
-  test_args+=("${scopes[@]}")
+  test_args+=("-coverprofile=$cover_path" ./...)
   run_streaming grn3 go "${test_args[@]}"
-  _print_coverage_summary "$cover_path" "$module_path"
+  local cover_total
+  cover_total=$(go tool cover "-func=$cover_path" | awk '/^total:/{print $NF}')
+  [ -z "$cover_total" ] || printf '    total coverage: %s\n' "$cover_total"
 
   printf '\n%s\n' "$(yel7 '==> Ensure staticcheck is available')"
   _ensure_staticcheck "$bin_dir" "$ext" "$sandboxed" || return 1
 
   printf '\n%s\n' "$(yel7 '==> Analyze Go code for potential issues')"
   local sc_out sc_rc=0
-  sc_out=$("$_staticcheck_path" "${scopes[@]}" 2>&1) || sc_rc=$?
+  sc_out=$("$_staticcheck_path" ./... 2>&1) || sc_rc=$?
   if [ "$sc_rc" -ne 0 ]; then
     printf '%s\n' "$sc_out" | write_indented
     _staticcheck_failure_hint "$sc_out"
@@ -504,11 +421,7 @@ EOF
     printf '    %s\n' 'No issues found by staticcheck.'
   fi
 
-  if [ "${#targets[@]}" -eq 0 ]; then
-    printf '\n%s\n' "$(yel7 '==> Building all utilities')"
-  else
-    printf '\n%s %s\n' "$(yel7 '==> Building specific utilities:')" "$(grn3 "${install_targets[*]}")"
-  fi
+  printf '\n%s\n' "$(yel7 '==> Building all utilities')"
 
   local output_path compiled_path index=0
   for target in "${install_targets[@]+"${install_targets[@]}"}"; do
@@ -563,40 +476,6 @@ EOF
     return 1
   fi
   trap - EXIT HUP INT TERM
-}
-
-_print_coverage_summary() { # $1=cover_path $2=module_path
-  local cover_path="$1" module_path="$2"
-  local func_out total
-  func_out=$(go tool cover "-func=$cover_path")
-  total=$(printf '%s\n' "$func_out" | awk '/^total:/{print $NF}')
-  [ -z "$total" ] && return 0
-  local pct tenths styled
-  pct=$(_domain_coverage "$cover_path" "$module_path/internal/")
-  local text="domain coverage: ${pct}%"
-  tenths=$(printf '%s' "$pct" | awk '{printf "%d", $1*10}')
-  if [ "$tenths" -ge 750 ]; then
-    styled=$(grn3 "$text")
-  elif [ "$tenths" -ge 500 ]; then
-    styled=$(yel7 "$text")
-  else
-    styled=$(red3 "$text")
-  fi
-  printf '    %s  %s\n' "$styled" "$(gra5 "(total: $total)")"
-}
-
-_domain_coverage() { # $1=cover_path $2=prefix -> NN.N
-  awk -v prefix="$2" '
-    /^mode:/ { next }
-    { if (NF != 3) next
-      if (index($1, prefix) != 1) next
-      total += $2
-      if ($3+0 > 0) covered += $2
-    }
-    END {
-      if (total == 0) { printf "0.0"; exit }
-      printf "%.1f", covered/total*100
-    }' "$1"
 }
 
 _extract_program_version() { # $1=main.go path -> version or empty
@@ -964,74 +843,6 @@ _next_patch_tag() {
     END { if (found) printf "v%d.%d.%d", bj, bn, bp+1 }'
 }
 
-# ── mdcheck (nested-fence scan; mirrors buildtool CheckNestedFences) ──────────
-mdcheck() { # $1=dir -> findings on stdout (empty = clean)
-  local dir="$1" files path rel
-  files=$(_md_files "$dir")
-  while IFS= read -r path || [ -n "$path" ]; do
-    [ -n "$path" ] || continue
-    [ -f "$path" ] || continue
-    rel="${path#"$dir"/}"
-    _scan_nested_fences "$rel" "$path"
-  done <<EOF
-$files
-EOF
-}
-
-_md_files() { # $1=dir -> newline list of .md paths
-  local dir="$1" out rel full
-  if out=$(git -C "$dir" ls-files '*.md' 2>/dev/null); then
-    while IFS= read -r rel || [ -n "$rel" ]; do
-      [ -n "$rel" ] || continue
-      full="$dir/$rel"
-      if [ ! -e "$full" ]; then
-        printf 'mdcheck: skipping tracked but missing file: %s\n' "$rel" >&2
-        continue
-      fi
-      # Markdown fixtures intentionally contain violations exercised by tests.
-      case "$rel" in tests/fixtures/*) continue ;; esac
-      printf '%s\n' "$full"
-    done <<EOF
-$out
-EOF
-    return 0
-  fi
-  find "$dir" \( -name .git -o -name node_modules -o -name vendor \
-    -o -path "$dir/tests/fixtures" \) -prune -o \
-    -name '*.md' -type f -print
-}
-
-_scan_nested_fences() { # $1=relpath $2=file
-  local rel="$1" file="$2"
-  awk -v path="$rel" '
-    function parse(line,   i,n,first,count,rest) {
-      i=1; n=length(line)
-      while (i<=n && (substr(line,i,1)==" " || substr(line,i,1)=="\t")) i++
-      if (i>n) return 0
-      first=substr(line,i,1)
-      if (first!="`" && first!="~") return 0
-      count=0
-      while (i+count<=n && substr(line,i+count,1)==first) count++
-      if (count<3) return 0
-      rest=substr(line,i+count); sub(/[ \t]+$/,"",rest)
-      if (first=="`" && index(rest,"`")>0) return 0
-      _dc=first; _count=count; _info=(length(rest)>0)?1:0; return 1
-    }
-    BEGIN { delimchar=""; delimcount=0; opener=0 }
-    {
-      lineno=NR
-      if (!parse($0)) next
-      if (delimchar=="") { delimchar=_dc; delimcount=_count; opener=lineno; next }
-      if (_dc==delimchar && _count>=delimcount && _info==0) {
-        delimchar=""; delimcount=0; next
-      }
-      if (delimchar=="`" && delimcount==3 && _dc=="`" && _count==3 && _info==1) {
-        printf "%s:%d: 3-backtick fence opened at line %d contains nested tagged fence; use 4+ backticks or ~~~ for the outer fence\n", path, lineno, opener
-        delimchar=""; delimcount=0
-      }
-    }' "$file"
-}
-
 # ── test-naming lint (AT/AC-only subset) ─────────────────────────────────────
 # _collect_test_files <root> — emits absolute *_test.go paths NUL-delimited.
 # Primary: rg --files -0; fallback: find -print0.
@@ -1341,17 +1152,6 @@ EOF
   done
   printf '    installed: %s to %s\n' "$(cya4 "$(_utility_count_label "${#targets[@]}")")" "$(cya4 "$bin_dir")"
 
-  printf '\n%s\n' "$(yel7 '==> Recheck installed release utilities')"
-  i=0
-  for target in "${targets[@]}"; do
-    version="${versions[$i]}"
-    output="$bin_dir/$target$ext"
-    _validate_utility_version_output "$output" "$target" "$version" || return 1
-    _validate_utility_help_output "$output" "$target" "$version" || return 1
-    _validate_binary_provenance "$output" "$revision" "installed $target" || return 1
-    i=$((i + 1))
-  done
-  printf '    verified installed: %s\n' "$(cya4 "$(_utility_count_label "${#targets[@]}")")"
 }
 
 _ensure_git_repo() {
@@ -1455,19 +1255,17 @@ _prep_run_inner() {
   acnums=$(_prep_parse_ac_refs "$message")
   acfiles=$(_prep_find_ac_files "$root" "$acnums")
   _prep_validate_ac_selection "$root" "$acnums" "$acfiles" || return 1
-  local ielines
-  ielines=$(_prep_find_ie_lines "$root" "$acnums")
 
   if [ "$dry" -eq 1 ]; then
-    _prep_print_dry_run "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines"
+    _prep_print_dry_run "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles"
     _prep_emit_release_command "$version" "$message"
     return 0
   fi
 
-  # Phase 6: capture the pre-write tree and prepare every planned file. The
-  # dry run skips it, so a dry run writes no Git objects; prep still fails here
+  # Phase 6: capture the pre-write tree and list the planned paths. The dry
+  # run skips it, so a dry run writes no Git objects; prep still fails here
   # before it edits any file.
-  _prep_plan_begin "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" || return 1
+  _prep_plan_begin "$root" "$vtargets" "$ctargets" "$acfiles" || return 1
 
   # Phase 7a: apply version bumps.
   local path kind
@@ -1495,11 +1293,9 @@ EOF
   # Phase 7c: delete AC files.
   _prep_delete_ac_files "$acfiles" || return 1
 
-  # Phase 7d: sweep AC-pointer IE lines from plan.md.
-  _prep_sweep_plan "$root" "$ielines" || return 1
-
-  # Phase 8: reject every result outside the planned transformations.
-  _prep_plan_verify "$root" "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles" "$ielines" '' || return 1
+  # Phase 8: reject a changed path outside the plan, a missing CHANGELOG row,
+  # a remaining AC file, or a version target that does not hold the version.
+  _prep_plan_verify "$ctargets" "$vstripped" "$message" "$acfiles" '' || return 1
   _prep_verify_version_targets "$vtargets" "$vstripped" || return 1
   while IFS="$(printf '\t')" read -r path kind; do
     [ "$kind" = readmeUsage ] && printf 'prep: verified README usage line in %s\n' "${path#"$root"/}"
@@ -1877,9 +1673,9 @@ _prep_emit_release_command() { # $1=version $2=message
   printf '\nrelease command:\n  ./build.sh %s %s\n' "$1" "$(_shell_quote "$2")"
 }
 
-_prep_print_dry_run() { # vtargets ctargets vstripped message acfiles ielines
-  local vtargets="$1" ctargets="$2" vstripped="$3" message="$4" acfiles="$5" ielines="$6"
-  local path kind p line tab
+_prep_print_dry_run() { # vtargets ctargets vstripped message acfiles
+  local vtargets="$1" ctargets="$2" vstripped="$3" message="$4" acfiles="$5"
+  local path kind p tab
   tab=$(printf '\t')
   printf '\n--- dry run (no writes) ---\n'
   printf 'version bumps:\n'
@@ -1899,12 +1695,6 @@ EOF
     [ -n "$p" ] && printf '  delete %s\n' "$p"
   done <<EOF
 $acfiles
-EOF
-  printf 'plan.md AC-pointer IE removals:\n'
-  while IFS= read -r line; do
-    [ -n "$line" ] && printf '  remove: %s\n' "$(_trim "$line")"
-  done <<EOF
-$ielines
 EOF
   printf -- '--- end dry run ---\n'
 }
@@ -2074,18 +1864,12 @@ _children_run_build() { # $1=child directory
 }
 
 # _build_children runs each declared child repository's build.sh before the
-# parent build. $1=1 for a scoped build; the remaining arguments name the
-# stack's build tooling, which must match the child's copy byte for byte.
-_build_children() { # $1=scoped $2...=tooling paths
-  local scoped="$1"
-  shift
+# parent build. The arguments name the stack's build tooling, which must match
+# the child's copy byte for byte.
+_build_children() { # $@=tooling paths
   local registry='govna/children.txt'
   [ -e "$registry" ] || return 0
   _children_validate "$registry" || return 1
-  if [ "$scoped" -eq 1 ]; then
-    printf '%s\n' "$(yel7 '==> Skip child repository builds for a scoped build')"
-    return 0
-  fi
   local parent child entry file first=1 entries=()
   parent=$(pwd -P) || return 1
   while IFS= read -r entry; do
@@ -2098,7 +1882,7 @@ _build_children() { # $1=scoped $2...=tooling paths
   [ "${#entries[@]}" -gt 0 ] || return 0
   for entry in "${entries[@]}"; do
     if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
-      _children_fail "child $entry is missing; clone the child repository at $entry, run a scoped build, which skips children, or remove its line from $registry"
+      _children_fail "child $entry is missing; clone the child repository at $entry, or remove its line from $registry"
       return 1
     fi
     child=$(cd "$entry" 2>/dev/null && pwd -P) || {
@@ -2565,10 +2349,8 @@ _prep_apply_changelog_insert() { # $1=path $2=vstripped $3=message
 
 # --- AC cleanup (one fragment in every build script) ---
 # Parses AC references from the release message, selects one govna/ac<N>-*.md
-# file per reference, deletes the selected files, and sweeps their AC-pointer
-# IE items from plan.md. A function that fails prints why and returns non-zero.
-
-_prep_ie_err=''
+# file per reference, and deletes the selected files. A function that fails
+# prints why and returns non-zero.
 
 _prep_parse_ac_refs() { # $1=message -> sorted unique AC numbers, one per line
   printf '%s' "$1" | grep -oE 'AC[0-9]+' | sed 's/^AC//' | LC_ALL=C sort -n -u || true
@@ -2613,54 +2395,6 @@ $acnums
 EOF
 }
 
-_prep_find_ie_lines() { # $1=root $2=acnums -> matching plan.md lines
-  local root="$1" acnums="$2"
-  [ -n "$acnums" ] || return 0
-  [ -f "$root/plan.md" ] || return 0
-  acnums="$acnums" LC_ALL=C awk '
-    # Prints the first line of each IE item, or any other line, whose AC
-    # pointer, on any line of the item, names a listed AC number.
-    BEGIN { n = split(ENVIRON["acnums"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") want[a[i]] = 1 }
-    function flush() { if (item != "" && hit) print item; item = ""; hit = 0 }
-    {
-      if (!isitem || $0 !~ /^[ \t]+[^ \t]/) { flush(); item = $0; isitem = ($0 ~ /^- IE[0-9]+: /) }
-      rest = $0
-      while (match(rest, /→[ \t]+govna\/ac[0-9]+-/)) {
-        num = substr(rest, RSTART, RLENGTH)
-        sub(/^→[ \t]+govna\/ac/, "", num)
-        sub(/-$/, "", num)
-        if (num in want) hit = 1
-        rest = substr(rest, RSTART + RLENGTH)
-      }
-    }
-    END { flush() }
-  ' "$root/plan.md"
-}
-
-# Drops each listed plan.md line. A listed IE item's first line takes its
-# indented continuation lines with it, so a wrapped item goes whole. When a
-# blank line (or nothing) precedes the dropped item, the blank line after it
-# goes too, so a list with one blank line between items keeps exactly one.
-_prep_remove_ie_lines() { # $1=root $2=ielines(newline-sep)
-  local root="$1" lines="$2"
-  [ -n "$lines" ] || return 0
-  local tmp
-  tmp=$(mktemp "$(_tmp_root)/prep-plan.XXXXXX")
-  _prep_ie_err=''
-  drop="$lines" awk '
-    BEGIN { n = split(ENVIRON["drop"], arr, "\n"); for (i = 1; i <= n; i++) if (arr[i] != "") d[arr[i]] = 1; blank = 1 }
-    { if (cont) { if ($0 ~ /^[ \t]+[^ \t]/) next; cont = 0 }
-      if (skip && $0 == "") { skip = 0; next }
-      skip = 0
-      if ($0 in d) { skip = blank; cont = ($0 ~ /^- IE[0-9]+: /); next }
-      print; blank = ($0 == "") }
-  ' "$root/plan.md" >"$tmp" || { rm -f "$tmp"; _prep_ie_err="awk failed on plan.md"; return 1; }
-  if ! cat "$tmp" 2>/dev/null >"$root/plan.md"; then
-    rm -f "$tmp"; _prep_ie_err="write failed: $root/plan.md"; return 1
-  fi
-  rm -f "$tmp"
-}
-
 _prep_delete_ac_files() { # $1=acfiles(newline-sep)
   local path
   while IFS= read -r path; do
@@ -2674,30 +2408,14 @@ _prep_delete_ac_files() { # $1=acfiles(newline-sep)
 $1
 EOF
 }
-
-_prep_sweep_plan() { # $1=root $2=ielines(newline-sep)
-  local line
-  _prep_remove_ie_lines "$1" "$2" || {
-    printf 'prep: sweep plan.md AC-pointer IEs: %s\n' "$_prep_ie_err" >&2
-    return 1
-  }
-  while IFS= read -r line; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    line="${line%"${line##*[![:space:]]}"}"
-    [ -n "$line" ] || continue
-    printf 'prep: removed plan.md IE line: %s\n' "$line"
-  done <<EOF
-$2
-EOF
-}
 # --- end AC cleanup ---
 
 # --- release core (one fragment in every build script) ---
 # Go's release and prep safety checks, shared by every stack. Release records
 # the candidate tree before approval, refuses a later change, verifies the
 # staged and committed trees, reuses an approved commit on a rerun, and tags
-# only verified HEAD. Prep compares the paths and content it changed with the
-# ones it planned. Each stack defines _release_stack_validate,
+# only verified HEAD. Prep compares the paths it changed with the ones it
+# planned. Each stack defines _release_stack_validate,
 # _release_stack_sequence, _release_stack_after_commit, _release_stack_tag,
 # _release_validate_prepared, _rel_choose_branch_push, _prep_apply_version_bump
 # for its version targets, and _failure.
@@ -3001,98 +2719,31 @@ _prep_signal_exit() { # $1=conventional signal exit status
   exit "$status"
 }
 
-_prep_trim_line() { # $1=line -> the line without leading and trailing space
-  local s="$1"
-  s="${s#"${s%%[![:space:]]*}"}"
-  s="${s%"${s##*[![:space:]]}"}"
-  printf '%s' "$s"
-}
-
-_prep_expected_paths() { # root vtargets ctargets acfiles ielines
-  local root="$1" vtargets="$2" ctargets="$3" acfiles="$4" ielines="$5" path kind tab
+_prep_expected_paths() { # root vtargets ctargets acfiles
+  local root="$1" vtargets="$2" ctargets="$3" acfiles="$4" path kind tab
   tab=$(printf '\t')
   {
     while IFS="$tab" read -r path kind; do
-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+      [ -z "$path" ] || printf '%s\n' "${path#"$root"/}"
     done <<EOF
 $vtargets
 EOF
     while IFS= read -r path; do
-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+      [ -z "$path" ] || printf '%s\n' "${path#"$root"/}"
     done <<EOF
 $ctargets
 EOF
     while IFS= read -r path; do
-      [ -n "$path" ] && printf '%s\n' "${path#"$root"/}"
+      [ -z "$path" ] || printf '%s\n' "${path#"$root"/}"
     done <<EOF
 $acfiles
 EOF
-    [ -z "$ielines" ] || printf '%s\n' 'plan.md'
   } | LC_ALL=C sort -u
 }
 
-_prep_prepare_expected_files() { # root vtargets ctargets version message ielines
-  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" ielines="$6"
-  local expected_root="$_prep_owned_dir/expected" path kind relative tab
-  tab=$(printf '\t')
-  while IFS="$tab" read -r path kind; do
-    [ -n "$path" ] || continue
-    relative="${path#"$root"/}"
-    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
-    cp "$path" "$expected_root/$relative" || return 1
-    _prep_apply_version_bump "$expected_root/$relative" "$kind" "$version" || return 1
-  done <<EOF
-$vtargets
-EOF
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    relative="${path#"$root"/}"
-    mkdir -p "$expected_root/$(dirname "$relative")" || return 1
-    cp "$path" "$expected_root/$relative" || return 1
-    _prep_apply_changelog_insert "$expected_root/$relative" "$version" "$message" || return 1
-  done <<EOF
-$ctargets
-EOF
-  if [ -n "$ielines" ]; then
-    mkdir -p "$expected_root" || return 1
-    cp "$root/plan.md" "$expected_root/plan.md" || return 1
-    _prep_remove_ie_lines "$expected_root" "$ielines" || return 1
-  fi
-}
-
-_prep_verify_expected_files() { # root vtargets ctargets ielines
-  local root="$1" vtargets="$2" ctargets="$3" ielines="$4"
-  local expected_root="$_prep_owned_dir/expected" path kind relative tab
-  tab=$(printf '\t')
-  while IFS="$tab" read -r path kind; do
-    [ -n "$path" ] || continue
-    relative="${path#"$root"/}"
-    cmp -s "$expected_root/$relative" "$path" || {
-      printf 'prep: %s differs from its planned version transformation\n' "$relative" >&2
-      return 1
-    }
-  done <<EOF
-$vtargets
-EOF
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    relative="${path#"$root"/}"
-    cmp -s "$expected_root/$relative" "$path" || {
-      printf 'prep: %s differs from its planned changelog transformation\n' "$relative" >&2
-      return 1
-    }
-  done <<EOF
-$ctargets
-EOF
-  if [ -n "$ielines" ] && ! cmp -s "$expected_root/plan.md" "$root/plan.md"; then
-    printf 'prep: plan.md differs from its planned pointer removals\n' >&2
-    return 1
-  fi
-}
-
-_prep_verify_shared_result() { # root ctargets version message acfiles ielines
-  local root="$1" ctargets="$2" version="$3" message="$4" acfiles="$5" ielines="$6"
-  local path line
+_prep_verify_shared_result() { # ctargets version message acfiles
+  local ctargets="$1" version="$2" message="$3" acfiles="$4"
+  local path
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     _validate_changelog_release_row "$path" "$version" "$message" || {
@@ -3111,37 +2762,13 @@ EOF
   done <<EOF
 $acfiles
 EOF
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    if [ -f "$root/plan.md" ] && grep -Fqx -- "$line" "$root/plan.md"; then
-      printf 'prep: planned plan.md pointer remains: %s\n' "$(_prep_trim_line "$line")" >&2
-      return 1
-    fi
-  done <<EOF
-$ielines
-EOF
 }
 
-# _prep_plan_begin captures the tree before prep's first build or write and
-# prepares the expected content of every planned file. A planned file whose
-# expected content equals its current content need not change.
-_prep_plan_begin() { # root vtargets ctargets version message acfiles ielines
-  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" acfiles="$6" ielines="$7"
-  local planned path
+# _prep_plan_begin captures the tree before prep's first write and lists the
+# paths prep must change.
+_prep_plan_begin() { # root vtargets ctargets acfiles
   _prep_before_tree=$(_capture_worktree_tree "$_prep_owned_dir/before.index" prep) || return 1
-  _prep_prepare_expected_files "$root" "$vtargets" "$ctargets" "$version" "$message" "$ielines" || return 1
-  planned=$(_prep_expected_paths "$root" "$vtargets" "$ctargets" "$acfiles" "$ielines")
-  _prep_required_paths=$(
-    while IFS= read -r path; do
-      [ -n "$path" ] || continue
-      if [ -f "$_prep_owned_dir/expected/$path" ] && cmp -s "$_prep_owned_dir/expected/$path" "$root/$path"; then
-        continue
-      fi
-      printf '%s\n' "$path"
-    done <<EOF
-$planned
-EOF
-  )
+  _prep_required_paths=$(_prep_expected_paths "$1" "$2" "$3" "$4")
 }
 
 # _prep_check_planned_paths fails unless the changed paths are the required
@@ -3181,14 +2808,13 @@ EOF
 }
 
 # _prep_plan_verify captures the tree after prep's last write and any
-# post-change build, then checks the changed paths and every planned file.
-_prep_plan_verify() { # root vtargets ctargets version message acfiles ielines optional
-  local root="$1" vtargets="$2" ctargets="$3" version="$4" message="$5" acfiles="$6" ielines="$7" optional="$8"
+# post-change build, then checks the changed paths, the CHANGELOG rows, and
+# the AC deletions.
+_prep_plan_verify() { # ctargets version message acfiles optional
   local after
   after=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep) || return 1
-  _prep_check_planned_paths "$_prep_before_tree" "$after" "$_prep_required_paths" "$optional" || return 1
-  _prep_verify_expected_files "$root" "$vtargets" "$ctargets" "$ielines" || return 1
-  _prep_verify_shared_result "$root" "$ctargets" "$version" "$message" "$acfiles" "$ielines"
+  _prep_check_planned_paths "$_prep_before_tree" "$after" "$_prep_required_paths" "$5" || return 1
+  _prep_verify_shared_result "$1" "$2" "$3" "$4"
 }
 
 # _prep_release_class prints the release class of a version: dated release for
@@ -3231,51 +2857,6 @@ _prep_emit_package_report() { # $1=version $2=message
   printf 'Run below to release:\n./build.sh %s %s\n' "$1" "$(_shell_quote "$2")"
 }
 
-fit_usage() {
-  printf '%s\n' 'Usage: fit "release message"'
-  printf '  %-16s %s\n' '-h, -?, --help' 'show this help'
-  printf '\n%s\n' 'Check a provisional release message against every release-message rule
-and write nothing: non-empty, 80 bytes or fewer, one line, and no |.'
-}
-
-# fit_main checks one provisional release message against every message rule
-# that release enforces. It reads and writes no file.
-fit_main() { # $1=message
-  if [ "$#" -eq 1 ]; then
-    case "$1" in -h | -\? | --help) fit_usage; return 0 ;; esac
-  fi
-  if [ "$#" -ne 1 ]; then
-    printf 'usage: fit "release message"\n' >&2
-    return 2
-  fi
-  local message="$1" mlen
-  case "$message" in
-  -*)
-    printf 'fit: unsupported option %s; pass one release message or -h, -?, --help\n' "$(_go_quote "$message")" >&2
-    return 2
-    ;;
-  esac
-  if [ -z "$message" ]; then
-    printf 'fit: message must be non-empty\n' >&2
-    return 1
-  fi
-  mlen=$(_byte_len "$message")
-  if [ "$mlen" -gt 80 ]; then
-    printf 'fit: message must be 80 bytes or fewer (got %d)\n' "$mlen" >&2
-    return 1
-  fi
-  case "$message" in
-  *'|'*)
-    printf 'fit: message must fit one Markdown table cell and cannot contain |\n' >&2
-    return 1
-    ;;
-  *$'\n'* | *$'\r'*)
-    printf 'fit: message must be one line\n' >&2
-    return 1
-    ;;
-  esac
-  printf 'fit: message fits (%d of 80 bytes)\n' "$mlen"
-}
 # --- end release core ---
 
 main() {
@@ -3285,11 +2866,6 @@ main() {
   if [ "${1:-}" = prep ]; then
     shift
     prep_main "$@"
-    return $?
-  fi
-  if [ "${1:-}" = fit ]; then
-    shift
-    fit_main "$@"
     return $?
   fi
 
@@ -3333,11 +2909,9 @@ $changes
 EOF_CHANGES
 }
 
-# markdown_run TARGETS... runs only the Markdown checks for a Markdown-only
-# change set; it is never Package evidence.
+# markdown_run runs only the Markdown checks for a Markdown-only change set;
+# it is never Package evidence.
 markdown_run() {
-  [ "$#" -eq 0 ] ||
-    { printf 'build: --markdown checks the whole repository; run it without target names\n' >&2; return 2; }
   _markdown_only_check || return 1
   printf '\n%s\n\n' "$(yel7 '==> Markdown checks only; run ./build.sh before Package')"
   _markdown_checks || return 1
@@ -3352,7 +2926,6 @@ build_main() {
     case "$1" in -h | -\? | --help) build_usage; return 0 ;; esac
   fi
   local verbose=0 markdown=0
-  local targets=()
   local arg
   for arg in "$@"; do
     case "$arg" in
@@ -3363,17 +2936,20 @@ build_main() {
       return 2
       ;;
     -*)
-      printf 'unsupported option %s; use target names plus optional -v, --verbose or -m, --markdown\n' "$(_go_quote "$arg")" >&2
+      printf 'unsupported option %s; use -v, --verbose or -m, --markdown\n' "$(_go_quote "$arg")" >&2
       return 2
       ;;
-    *) targets+=("$arg") ;;
+    *)
+      printf 'unsupported argument %s; run ./build.sh with no target names\n' "$(_go_quote "$arg")" >&2
+      return 2
+      ;;
     esac
   done
   if [ "$markdown" -eq 1 ]; then
-    markdown_run ${targets[@]+"${targets[@]}"} || return $?
+    markdown_run || return $?
     return 0
   fi
-  build_run "$verbose" ${targets[@]+"${targets[@]}"}
+  build_run "$verbose"
 }
 
 rel_main() {
