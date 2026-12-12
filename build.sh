@@ -2357,8 +2357,11 @@ _prep_apply_changelog_insert() { # $1=path $2=vstripped $3=message
 # file per reference, and deletes the selected files. A function that fails
 # prints why and returns non-zero.
 
+# An AC number glued to a letter, digit, or underscore is part of a word. sed
+# doubles each other character, so two references can share a separator.
 _prep_parse_ac_refs() { # $1=message -> sorted unique AC numbers, one per line
-  printf '%s' "$1" | grep -oE 'AC[0-9]+' | sed 's/^AC//' | LC_ALL=C sort -n -u || true
+  printf '%s\n' "$1" | LC_ALL=C sed 's/[^A-Za-z0-9_]/&&/g' |
+    LC_ALL=C grep -oE '(^|[^A-Za-z0-9_])AC[0-9]+([^A-Za-z0-9_]|$)' | LC_ALL=C tr -cd '0-9\n' | LC_ALL=C sort -n -u || true
 }
 
 _prep_find_ac_files() { # $1=root $2=acnums -> sorted govna/ac<N>-*.md paths
