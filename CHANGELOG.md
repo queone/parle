@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.10 | Print a restore command when prep fails after writing |
 | 0.24.9 | Parse AC references as whole words; drop the plan.md form header |
 | 0.24.8 | Flag bad idea starts in plan.md; shorten the history rule |
 | 0.24.7 | Name allowed identifier places in the scan; shorten the build rule |

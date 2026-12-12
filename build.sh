@@ -1204,7 +1204,16 @@ prep_run() {
   trap '_prep_signal_exit 129' HUP
   trap '_prep_signal_exit 130' INT
   trap '_prep_signal_exit 143' TERM
+  _prep_writing=0
   _prep_run_inner "$dry" "$version" "$message" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$_prep_writing" -eq 1 ]; then
+    local path
+    printf 'prep: failed after it began writing; to restore the planned files as they were before prep, run this\nfrom the repository root before you edit them; it overwrites them:\n  git --literal-pathspecs restore --source=%s --worktree --' "$_prep_before_tree" >&2
+    while IFS= read -r path; do [ -z "$path" ] || printf ' %s' "$(_shell_quote "$path")" >&2; done <<EOF
+$_prep_required_paths
+EOF
+    printf '\n' >&2
+  fi
   _cleanup_prep_owned || cleanup_rc=$?
   trap - EXIT HUP INT TERM
   [ "$rc" -ne 0 ] && return "$rc"
@@ -1266,6 +1275,7 @@ _prep_run_inner() {
   # run skips it, so a dry run writes no Git objects; prep still fails here
   # before it edits any file.
   _prep_plan_begin "$root" "$vtargets" "$ctargets" "$acfiles" || return 1
+  _prep_writing=1
 
   # Phase 7a: apply version bumps.
   local path kind
