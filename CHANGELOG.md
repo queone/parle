@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.7 | Name allowed identifier places in the scan; shorten the build rule |
 | 0.24.6 | Cut unused build.sh checks and modes; copy from gavel |
 | 0.24.5 | Cut Govna-only and dead code from build.sh; copy it from gavel |
 | 0.24.4 | Remove four obsolete governance guides and their references |

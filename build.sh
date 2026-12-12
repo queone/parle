@@ -2050,14 +2050,14 @@ _bare_id_scan() {
         if (before ~ /[A-Za-z0-9_]/ || after ~ /[A-Za-z0-9_]/) continue
         if (template && id !~ /^IE/) continue
         if (plan && id ~ /^IE/) continue
-        printf "%s:%d: bare identifier %s; replace it with plain words or a placeholder such as AC<N>, or move it to a place the AGENTS.md bare-identifier rules allow\n", path, FNR, id
+        printf "%s:%d: bare identifier %s; use plain words or a placeholder such as AC<N>\n", path, FNR, id
       }
     }' "${files[@]}"
 }
 
 # _bare_id_check runs the scan as one build or prep step and fails on a finding.
 _bare_id_check() {
-  local findings count
+  local findings count places='identifiers belong only in CHANGELOG.md and govna/ac<N>-<slug>.md, AC and AT also in govna/ac-template.md, IE also in plan.md'
   printf '%s\n' "$(yel7 '==> Check markdown for bare AC, AT, and IE identifiers')"
   findings=$(_bare_id_scan) || {
     printf 'bare identifier scan: reading Markdown failed; make every listed Markdown file readable and retry\n' >&2
@@ -2066,7 +2066,8 @@ _bare_id_check() {
   if [ -n "$findings" ]; then
     printf '%s\n' "$findings" | sed 's/^/    /'
     count=$(printf '%s\n' "$findings" | LC_ALL=C wc -l | tr -d ' ')
-    printf 'bare identifier scan found %s issue(s)\n' "$count" >&2
+    ! _bare_id_is_child || places='a child repository allows them nowhere'
+    printf 'bare identifier scan found %s issue(s); %s\n' "$count" "$places" >&2
     return 1
   fi
   printf '    %s\n' 'No bare AC, AT, or IE identifiers found.'

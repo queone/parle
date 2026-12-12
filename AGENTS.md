@@ -50,7 +50,7 @@
 - Use repository-relative paths in committed files, never a path under a home folder.
 - Run `./build.sh --markdown` to validate when every file changed since the last commit is a Markdown file.
 - Otherwise, skip the build when the last full build passed and each later edit is to the active AC file.
-- Otherwise, run the full build: `./build.sh` with no target names.
+- Otherwise, run the full build: `./build.sh`.
 - Treat an edit as unverified until a build that checks it passes.
 
 ## Review
