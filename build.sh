@@ -956,7 +956,7 @@ _release_stack_sequence() {
 _release_stack_after_commit() { # $1=tag
   _release_compile_validate_install "$1" || {
     _failure 'release: utility compilation, validation, or installation failed; no tag or push was attempted'
-    _failure 'recovery: fix the reported problem and rerun the same two-argument release command'
+    _failure 'recovery: fix the reported problem and rerun the same release command'
     return 1
   }
   _release_after_commit_done='release compilation and installation'
@@ -2515,7 +2515,7 @@ _recovery_error() {
     ;;
   *"git commit"*)
     printf '\nrecovery: the approved release commit exists without tag %s\n' "$tag"
-    printf '  fix the reported problem, then rerun the same two-argument release command\n'
+    printf '  fix the reported problem, then rerun the same release command\n'
     ;;
   *"git add"*)
     printf '\nrecovery: the repository index may contain the approved candidate\n'
@@ -2718,7 +2718,13 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
     }
     _rel_step 'git commit' "$completed" commit -m "$message" || return 1
     completed='git add, git commit'
-    _verify_release_commit "$candidate_tree" "$message" || return 1
+    _verify_release_commit "$candidate_tree" "$message" || {
+      local undo='git update-ref -d HEAD'
+      [ -z "$approved_head" ] || undo="git reset --soft $approved_head"
+      _failure "recovery: no tag or push was attempted; to undo the release commit and keep its files, run:"
+      _failure "  $undo"
+      return 1
+    }
   fi
 
   _release_after_commit_done=''

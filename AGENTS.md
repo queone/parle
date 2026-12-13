@@ -100,8 +100,8 @@
   `./build.sh fit "<message>"`.
 - Remove an idea from `plan.md` in the release that ships it.
 - Treat the release request as approval for prep to remove those AC files.
-- Run only the command that a successful prep prints; first list every changed path, new folders' files
-  too, and stop on any path outside the batch other than an unstarted AC's file.
+- Before the release, list every changed path, new folders' files too, and stop on any path outside the
+  batch other than an unstarted AC's file.
 - If prep or release fails, report what changed, what failed, and what can be recovered; retry nothing.
 
 ## Consultation
