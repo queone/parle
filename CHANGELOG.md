@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.12 | Release only the tree prep prepared |
 | 0.24.11 | Refuse prep and release off the release branch |
 | 0.24.10 | Print a restore command when prep fails after writing |
 | 0.24.9 | Parse AC references as whole words; drop the plan.md form header |

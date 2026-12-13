@@ -16,6 +16,7 @@ fi
 set -euo pipefail
 
 _rel_assume_yes=0
+_rel_prepared_tree='' # the tree prep printed; release refuses any other
 _rel_push_branch_args=(push origin)
 _staticcheck_path=''
 _staticcheck_pin='honnef.co/go/tools/cmd/staticcheck@v0.8.2'
@@ -242,8 +243,8 @@ build_run() {
     _markdown_checks || return 1
     local no_package_tag
     if no_package_tag=$(_next_patch_tag) && [ -n "$no_package_tag" ]; then
-      printf '\n%s\n\n    ./build.sh %s %s\n' \
-        "$(yel7 '==> To release, run:')" "$(grn3 "$no_package_tag")" "$(gra5 '"<release message>"')"
+      printf '\n%s\n\n    ./build.sh prep %s %s\n' \
+        "$(yel7 '==> To prepare a release, run:')" "$(grn3 "$no_package_tag")" "$(gra5 '"<release message>"')"
     fi
     return 0
   fi
@@ -468,8 +469,8 @@ EOF
 
   local next_tag
   if next_tag=$(_next_patch_tag) && [ -n "$next_tag" ]; then
-    printf '\n%s\n\n    ./build.sh %s %s\n' \
-      "$(yel7 '==> To release, run:')" "$(grn3 "$next_tag")" "$(gra5 '"<release message>"')"
+    printf '\n%s\n\n    ./build.sh prep %s %s\n' \
+      "$(yel7 '==> To prepare a release, run:')" "$(grn3 "$next_tag")" "$(gra5 '"<release message>"')"
   fi
   if ! _cleanup_build_owned; then
     trap - EXIT HUP INT TERM
@@ -928,7 +929,8 @@ _lint_test_naming() {
 # ════════════════════════════════════════════════════════════════════════════
 
 rel_usage() {
-  printf '%s %s\n' "$(bold "$(whi5 'Usage:')")" 'rel vX.Y.Z "release message" [--yes|-y]'
+  printf '%s %s\n' "$(bold "$(whi5 'Usage:')")" 'rel vX.Y.Z "release message" --tree=TREE [--yes|-y]'
+  _emit_usage_line '--tree=TREE' 'the tree that prep printed; release refuses any other'
   _emit_usage_line '-y, --yes' 'skip the approval prompt for an agent-run release'
   _emit_usage_line '-h, -?, --help' 'show this help'
   printf '\n%s\n' 'Release message must be 80 bytes or fewer.'
@@ -1175,8 +1177,8 @@ prep_usage() {
   cat <<'EOF'
 prep vX.Y.Z "release message" [options]
 
-Stages a release by bumping version constants, inserting a CHANGELOG row,
-deleting completed AC files, and removing matching plan.md pointers.
+Stages a release by bumping version constants, inserting a CHANGELOG row, and
+deleting completed AC files, then prints the release command with the tree.
 
 Flags:
   -h, -?, --help   show this help
@@ -1267,7 +1269,7 @@ _prep_run_inner() {
 
   if [ "$dry" -eq 1 ]; then
     _prep_print_dry_run "$vtargets" "$ctargets" "$vstripped" "$message" "$acfiles"
-    _prep_emit_release_command "$version" "$message"
+    _prep_emit_prep_command "$version" "$message"
     return 0
   fi
 
@@ -1680,8 +1682,9 @@ _prep_apply_version_bump() { # $1=path $2=kind $3=vstripped
   rm -f "$tmp"
 }
 
-_prep_emit_release_command() { # $1=version $2=message
-  printf '\nrelease command:\n  ./build.sh %s %s\n' "$1" "$(_shell_quote "$2")"
+# A dry run prepares no tree, so it prints the prep command, not the release one.
+_prep_emit_prep_command() { # $1=version $2=message
+  printf '\nprep command:\n  ./build.sh prep %s %s\n' "$1" "$(_shell_quote "$2")"
 }
 
 _prep_print_dry_run() { # vtargets ctargets vstripped message acfiles
@@ -2446,6 +2449,7 @@ _release_core_dir=''
 _release_after_commit_done=''
 _prep_owned_dir=''
 _prep_before_tree=''
+_prep_after_tree=''
 _prep_required_paths=''
 
 _go_quote() {
@@ -2627,6 +2631,15 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
   elif [ "$candidate_tree" = "$base_tree" ]; then
     _failure 'release: no candidate tree changes are available to commit'
     return 1
+  fi
+  # The release command names the tree prep left; a retry's commit holds it.
+  if [ -n "$_rel_prepared_tree" ]; then
+    local release_tree="$candidate_tree"
+    [ "$retry" -eq 0 ] || release_tree="$base_tree"
+    [ "$release_tree" = "$_rel_prepared_tree" ] || {
+      _failure 'release: the files differ from the tree prep prepared; undo the changes made since prep and rerun the release command'
+      return 1
+    }
   fi
 
   printf '%s %s\n' "$(yel7 'release tag:')" "$(grn3 "$tag")"
@@ -2844,9 +2857,8 @@ EOF
 # post-change build, then checks the changed paths, the CHANGELOG rows, and
 # the AC deletions.
 _prep_plan_verify() { # ctargets version message acfiles optional
-  local after
-  after=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep) || return 1
-  _prep_check_planned_paths "$_prep_before_tree" "$after" "$_prep_required_paths" "$5" || return 1
+  _prep_after_tree=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep) || return 1
+  _prep_check_planned_paths "$_prep_before_tree" "$_prep_after_tree" "$_prep_required_paths" "$5" || return 1
   _prep_verify_shared_result "$1" "$2" "$3" "$4"
 }
 
@@ -2887,7 +2899,7 @@ _prep_release_class() { # $1=version
 # wrote files. The agent replaces the literal <reason> with the version reason.
 _prep_emit_package_report() { # $1=version $2=message
   printf '\nPackage complete: %s, %s because <reason>.\n\n' "$1" "$(_prep_release_class "$1")"
-  printf 'Run below to release:\n./build.sh %s %s\n' "$1" "$(_shell_quote "$2")"
+  printf 'Run below to release:\n./build.sh %s %s --tree=%s\n' "$1" "$(_shell_quote "$2")" "$_prep_after_tree"
 }
 
 # --- end release core ---
@@ -2990,16 +3002,29 @@ rel_main() {
   if [ "$#" -eq 1 ]; then
     case "$1" in -h | -\? | --help) rel_usage; return 0 ;; esac
   fi
-  if [ "$#" -eq 3 ]; then
-    case "$3" in -y | --yes) _rel_assume_yes=1; set -- "$1" "$2" ;; esac
-  fi
-  if [ "$#" -ne 2 ]; then
-    printf 'usage: rel vX.Y.Z "release message" [--yes|-y]\n' >&2
+  local usage='usage: rel vX.Y.Z "release message" --tree=TREE [--yes|-y]' tag message arg
+  if [ "$#" -lt 2 ]; then
+    printf '%s\n' "$usage" >&2
     return 2
   fi
-  local tag message
   tag="$1"
   message="$2"
+  shift 2
+  _rel_prepared_tree=''
+  for arg in "$@"; do
+    case "$arg" in
+    -y | --yes) _rel_assume_yes=1 ;;
+    --tree=?*)
+      [ -z "$_rel_prepared_tree" ] || { printf '%s\n' "$usage" >&2; return 2; }
+      _rel_prepared_tree="${arg#--tree=}"
+      ;;
+    *) printf '%s\n' "$usage" >&2; return 2 ;;
+    esac
+  done
+  [ -n "$_rel_prepared_tree" ] || {
+    printf 'release: --tree is missing; run the release command that prep printed\n' >&2
+    return 2
+  }
   case "$tag" in
   -*)
     printf 'unsupported option %s; use positional args or -h, -?, --help\n' "$(_go_quote "$tag")" >&2

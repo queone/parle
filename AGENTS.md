@@ -88,7 +88,6 @@
 - Use a version above the latest tag: PATCH for a change users cannot see, MINOR for one they can.
 - Treat `rel` or `release`, sent as a command, as approval to run the whole release once, children first.
 - Append `--yes` to the release command when you run it.
-- Run a release only from `main`; stop and ask on any other branch.
 - Name the release batch before prep: each AC whose work is in the tree, and each direct change.
 - Leave an AC whose work has not started out of the batch and the message; its file rides in the release commit.
 - Treat the command as the Director's acceptance only when it clearly covers the whole batch you reported as ready.
@@ -97,8 +96,8 @@
 - Stop when a required check fails, a before-release test has not passed, or a Director decision is open.
 - Before `./build.sh prep` runs, write the release's `history.md` section in plain words, with each
   after-release test under Risks, and report each after-release test.
-- Before prep, match the message's AC references to the batch, with no `AC` and digits inside another word;
-  in Rust, Swift, and DOC, then run `./build.sh fit "<message>"`.
+- Before prep, match the message's AC references to the batch; in Rust, Swift, and DOC, then run
+  `./build.sh fit "<message>"`.
 - Remove an idea from `plan.md` in the release that ships it.
 - Treat the release request as approval for prep to remove those AC files.
 - Run only the command that a successful prep prints; first list every changed path, new folders' files
