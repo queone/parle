@@ -2,6 +2,34 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.27.0
+
+Added:
+- README's Claude Code rules allow `Edit` and `Read` in `parle.*` folders under `/tmp` and `/private/tmp`.
+  Without them, Claude Code asks before it writes a request or reads an answer.
+
+Changed:
+- A failed compare publication still gives the saved answer's path.
+  It now says that `parle end` clears it and `parle sweep` clears old ones.
+- `parle end` removes the caller's saved compare answers, with or without `-k`.
+  This applies even when the caller has no reviewer session.
+- `parle sweep` removes saved compare answers of every caller once they are older than HOURS and at least
+  one hour old.
+- Both keep a saved compare answer while its comparison side's folder exists.
+  Both print `parle: removed` or `parle: kept` for each such answer.
+
+Decisions:
+- parle adds no command to read a saved compare answer; the caller reads the file at the path in the error.
+- `end` and `sweep` clear saved compare answers; a read does not delete them, so cut-off output loses nothing.
+- In a live check in Claude Code's default mode, the `Write` and `Read` tools prompted in a `parle.*` folder.
+  This held under both `/tmp` and `/private/tmp`.
+  The `parle` commands did not prompt.
+- With the four file rules, no step prompted, so parle does not handle exchange files itself.
+
+Risks:
+- The file rules let the caller read and write any file in any `parle.*` folder under either path.
+- The warning for a state folder that parle cannot list has no test.
+
 ## v0.26.0
 
 Changed:

@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.26.0"
+const programVersion = "0.27.0"
 
 const programName = "parle"
 
@@ -37,8 +37,8 @@ func helpPage() usage.Page {
 		Commands: []usage.Row{
 			{Form: "ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer. Write the answer to ANSWER or stdout.\nUpdate parle state."},
 			{Form: "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's type, then one of the other type.\nWrite OUTDIR/own.md and OUTDIR/other.md and update parle state."},
-			{Form: "end [-c AGENT] [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session and clear its exchange in parle state.\nRemove registered folders, including those from failed asks."},
-			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended or that sat idle for HOURS (default 24).\nUpdate parle state and remove their registered folders.\nAlso remove old parle.* folders and leftover parle-capture-* and parle-diff-*\nfolders from killed calls directly under a temp folder. The age threshold for\nthis cleanup is HOURS, with a minimum of one hour."},
+			{Form: "end [-c AGENT] [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session and clear its exchange in parle state.\nRemove registered folders, including those from failed asks.\nAlso remove CALLER's saved compare answers, even with -k."},
+			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended or that sat idle for HOURS (default 24).\nUpdate parle state and remove their registered folders.\nAlso remove old parle.* folders and leftover parle-capture-* and parle-diff-*\nfolders from killed calls directly under a temp folder. The age threshold for\nthis cleanup is HOURS, with a minimum of one hour.\nThe same threshold applies to saved compare answers of every caller."},
 			{Form: "folder", Meaning: "Create a private request folder under /tmp and print its path."},
 			{Form: "answer [-c AGENT] [CALLER]", Meaning: "Print CALLER's saved ask answer."},
 			{Form: "guide", Meaning: "Print how to write a request and handle the answer. Change no files."},

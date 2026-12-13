@@ -298,7 +298,7 @@ func (cfg Config) publishStaged(staged, path string, expected folderID) error {
 		return fmt.Errorf("read the answer: %w", err)
 	}
 	if err := cfg.publish(path, data, expected); err != nil {
-		return fmt.Errorf("%w; the answer is kept in %s; read it there, then delete it", err, staged)
+		return fmt.Errorf("%w; the answer is kept in %s; read it there before parle end, which clears it; parle sweep clears old ones", err, staged)
 	}
 	_ = os.Remove(staged)
 	return nil

@@ -999,11 +999,13 @@ func TestEndKeepOptionsPreserveRegisteredOutput(t *testing.T) {
 	guide, _, _ := runParle(t, false, "guide")
 	for _, row := range []string{
 		"end [-c AGENT] [-k] [CALLER] Retire CALLER's reviewer session and clear its exchange in parle state. " +
-			"Remove registered folders, including those from failed asks.",
+			"Remove registered folders, including those from failed asks. " +
+			"Also remove CALLER's saved compare answers, even with -k.",
 		"sweep [HOURS] Retire sessions whose caller ended or that sat idle for HOURS (default 24). " +
 			"Update parle state and remove their registered folders. " +
 			"Also remove old parle.* folders and leftover parle-capture-* and parle-diff-* folders from killed calls " +
-			"directly under a temp folder. The age threshold for this cleanup is HOURS, with a minimum of one hour.",
+			"directly under a temp folder. The age threshold for this cleanup is HOURS, with a minimum of one hour. " +
+			"The same threshold applies to saved compare answers of every caller.",
 		"-k, --keep For end, keep the exchange's registered folders.",
 	} {
 		if !strings.Contains(strings.Join(strings.Fields(help), " "), row) {

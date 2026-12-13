@@ -1726,6 +1726,7 @@ func End(cfg Config, caller Caller, keep bool) error {
 		return err
 	}
 	defer release()
+	cfg.clearCompareAnswers(caller.key(), nil)
 	dir := cfg.callerDir(caller)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -1770,6 +1771,62 @@ func (cfg Config) retire(dir string) error {
 		return syscall.Rmdir(dir)
 	}
 	return cfg.retireState(dir, false, func(remove func() error) error { return remove() })
+}
+
+// compareAnswerName matches the rest of a saved compare answer's name after
+// the caller's key and compareMark: the comparison id and the side.
+var compareAnswerName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-(own|other)\` + answerSuffix + `$`)
+
+// compareAnswerOwner returns the caller key of a saved compare answer's name.
+func compareAnswerOwner(name string) (string, bool) {
+	key, rest, ok := strings.Cut(name, compareMark)
+	if !ok || !isCallerKey(key) || !compareAnswerName.MatchString(rest) {
+		return "", false
+	}
+	return key, true
+}
+
+// clearCompareAnswers removes the saved compare answers that failed
+// publications left in the state root: those of the caller with key, or of
+// every caller when key is empty, and, with a cutoff, only those older than
+// it. It keeps an answer while its side folder exists: a running comparison
+// has yet to publish it, and the sweep that retires a killed comparison's
+// folder removes its answer too.
+func (cfg Config) clearCompareAnswers(key string, cutoff *time.Time) {
+	entries, err := os.ReadDir(cfg.StateRoot)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			cfg.note("parle: could not check saved compare answers in %s: %v\n", cfg.StateRoot, err)
+		}
+		return
+	}
+	for _, e := range entries {
+		owner, ok := compareAnswerOwner(e.Name())
+		if !ok || (key != "" && owner != key) {
+			continue
+		}
+		path := filepath.Join(cfg.StateRoot, e.Name())
+		info, err := os.Lstat(path)
+		if err != nil {
+			cfg.note("parle: kept %s: %v\n", path, err)
+			continue
+		}
+		if !info.Mode().IsRegular() || (cutoff != nil && !info.ModTime().Before(*cutoff)) {
+			continue
+		}
+		if _, err := os.Lstat(strings.TrimSuffix(path, answerSuffix)); err == nil {
+			cfg.note("parle: kept %s: its comparison side folder still exists\n", path)
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			cfg.note("parle: kept %s: %v\n", path, err)
+			continue
+		}
+		if err := os.Remove(path); err != nil {
+			cfg.note("parle: kept %s: %v\n", path, err)
+			continue
+		}
+		cfg.folderLine("removed", path)
+	}
 }
 
 // removeStagedAnswer removes a staged answer that a killed ask left behind,
@@ -1930,6 +1987,8 @@ func Sweep(cfg Config, hours int) error {
 		active.Close()
 		release()
 	}
+	cutoff := ageCutoff(cfg.now(), max(hours, 1))
+	cfg.clearCompareAnswers("", &cutoff)
 	if err := cfg.sweepFolders(hours, retained); err != nil {
 		return err
 	}

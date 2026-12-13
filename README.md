@@ -160,7 +160,8 @@ parle compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUT
 - OUTDIR is an empty parle folder, or a new `parle.*` folder that parle creates with mode `0700` in a folder at or
   below `$TMPDIR` or `/tmp`; parle checks it before either review.
 - parle writes each side's file only when that side succeeds; a side whose file cannot be written keeps its answer
-  in a named `.answer` file in the state folder, to read and then delete.
+  in a named `.answer` file in the state folder, and the error gives its path. Read it there before `parle end`,
+  which clears the caller's saved compare answers; `parle sweep` clears old ones of every caller.
 - `-f, --file PATH` works as for `ask`; parle copies each named file once, so both reviewers see the same bytes.
 - `-o, --own-model` and `-t, --other-model` name each reviewer's model. "Own" means the caller's agent type; it
   matches the caller's model only when `-o` names that model.
@@ -175,6 +176,8 @@ parle compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUT
 - `parle end [-c AGENT] [-k, --keep] [CALLER]` retires the caller's reviewer session, clears its exchange, and prints the exchange's
   total time since its first ask and the asks it used. It removes registered file-form ask folders, including
   folders registered for failed asks. Pass `-k` or `--keep` to keep them at retirement.
+  With or without `-k`, it removes all of the caller's saved compare answers and prints `parle: removed` with
+  each path, even when the caller has no reviewer session.
 - `parle sweep [HOURS]` retires the sessions whose caller ended, or that went unused for HOURS, 24 by default.
   It removes their registered folders at any depth under the current temp roots. It also scans directly below
   `$TMPDIR` (the system temp folder by default) and `/tmp` for private, user-owned `parle.*` folders.
@@ -184,6 +187,10 @@ parle compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUT
   It also removes the `parle-capture-<digits>` and `parle-diff-<digits>` folders that a killed `ask` or `compare`
   left directly below those roots: the private copies of shared files, and the masked copies of `ask -d`.
   The same age rule holds, for the folder and for every entry below it at any depth.
+  It also removes each caller's saved compare answers that are older than HOURS and at least one hour old, and
+  prints `parle: removed` with each path.
+  `end` and `sweep` keep a saved compare answer while its comparison side's folder still exists, and print
+  `parle: kept` with the path and the reason for each one they keep or cannot remove.
   Each call locks its folders while it runs, so sweep keeps the folders of a running call, stuck or not.
   A call that cannot lock its folder stops before any reviewer starts, and says to point `TMPDIR` at another volume.
   Sweep keeps such a folder, and says why, when it is not a private folder of the user, holds anything but
@@ -276,8 +283,10 @@ Run `parle folder` inside the Codex workspace sandbox with writable `/tmp`.
 ## Claude Code Rules
 
 Add these entries to the corresponding permission lists in Claude Code settings.
-File access uses the caller's existing file permissions.
 See [Claude Code permission rules](https://code.claude.com/docs/en/permissions).
+Without the `Edit` and `Read` rules, Claude Code asks before it writes a request or reads an answer in a
+`parle.*` folder. It checks `/tmp` and `/private/tmp` paths separately, so the rules name both.
+The rules let the caller read and write any file in any `parle.*` folder directly below either path.
 
 ```json
 {
@@ -285,7 +294,9 @@ See [Claude Code permission rules](https://code.claude.com/docs/en/permissions).
     "allow": [
       "Bash(parle folder)", "Bash(parle guide)", "Bash(parle help)", "Bash(parle --help)",
       "Bash(parle -h)", "Bash(parle version)", "Bash(parle --version)",
-      "Bash(parle ask *)", "Bash(parle answer *)", "Bash(parle end *)"
+      "Bash(parle ask *)", "Bash(parle answer *)", "Bash(parle end *)",
+      "Edit(//tmp/parle.*/**)", "Edit(//private/tmp/parle.*/**)",
+      "Read(//tmp/parle.*/**)", "Read(//private/tmp/parle.*/**)"
     ],
     "ask": ["Bash(parle compare *)", "Bash(parle sweep *)"]
   }

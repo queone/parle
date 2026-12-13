@@ -1261,6 +1261,142 @@ func TestCompareKeepsAFailedRetirementMarked(t *testing.T) {
 	}
 }
 
+func TestFailedComparePublicationKeepsBothAnswersAndSaysHowToClearThem(t *testing.T) {
+	e := newFakeEnv(t)
+	// Another file takes each answer's name just before parle creates it.
+	e.cfg.hook = func(event, name string) {
+		if event == hookCreate {
+			_ = os.WriteFile(name, []byte("squatter\n"), 0o600)
+		}
+	}
+	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"))
+	if err == nil {
+		t.Fatal("compare succeeded though both answer names were taken")
+	}
+	var saved []string
+	for side, want := range map[string]string{"own": "claude answer", "other": "codex answer"} {
+		path := filepath.Join(e.cfg.StateRoot, "claude-s1"+compareMark+cmp.ID+"-"+side+answerSuffix)
+		saved = append(saved, path)
+		// The fake reviewers answer with these exact bytes and no newline.
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Errorf("saved %s answer = %q (%v), want %q", side, got, err, want)
+		}
+		hint := "the answer is kept in " + path + "; read it there before parle end, which clears it; parle sweep clears old ones"
+		if !strings.Contains(err.Error(), hint) {
+			t.Errorf("compare error = %v, want %q", err, hint)
+		}
+	}
+	// The failed comparison leaves nothing that stops end from clearing both.
+	e.cfg.hook = nil
+	requireOK(t, End(e.cfg, mustCaller(t, "claude:s1"), false))
+	for _, path := range saved {
+		if exists(path) {
+			t.Errorf("end kept %s after the failed comparison", path)
+		}
+	}
+}
+
+// savedCompareAnswer writes a saved compare answer of the caller with key,
+// last changed age before now, and returns its path.
+func savedCompareAnswer(t *testing.T, root, key, side string, now time.Time, age time.Duration) string {
+	t.Helper()
+	id, err := newUUID()
+	requireOK(t, err)
+	path := filepath.Join(root, key+compareMark+id+"-"+side+answerSuffix)
+	requireOK(t, os.WriteFile(path, []byte("saved\n"), 0o600))
+	then := now.Add(-age)
+	requireOK(t, os.Chtimes(path, then, then))
+	return path
+}
+
+func TestEndClearsTheCallersSavedCompareAnswers(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(fmt.Sprintf("keep=%v", keep), func(t *testing.T) {
+			e := newFakeEnv(t)
+			var out strings.Builder
+			e.cfg.Stdout = &out
+			requireOK(t, os.MkdirAll(e.cfg.StateRoot, 0o700))
+			now := time.Now()
+			mine := []string{
+				savedCompareAnswer(t, e.cfg.StateRoot, "claude-s1", "own", now, 0),
+				savedCompareAnswer(t, e.cfg.StateRoot, "claude-s1", "other", now, 0),
+			}
+			theirs := savedCompareAnswer(t, e.cfg.StateRoot, "claude-s2", "own", now, 0)
+			// The caller never asked, so it has no ask folder.
+			requireOK(t, End(e.cfg, mustCaller(t, "claude:s1"), keep))
+			for _, path := range mine {
+				if exists(path) {
+					t.Errorf("end kept %s", path)
+				}
+				if !strings.Contains(out.String(), "parle: removed "+path+"\n") {
+					t.Errorf("end output %q does not name %s", out.String(), path)
+				}
+			}
+			if !exists(theirs) {
+				t.Error("end removed another caller's saved compare answer")
+			}
+		})
+	}
+}
+
+func TestSweepClearsOldSavedCompareAnswersOfEveryCaller(t *testing.T) {
+	e := newFakeEnv(t)
+	var out strings.Builder
+	e.cfg.Stdout, e.cfg.Stderr = &out, &strings.Builder{}
+	now := time.Now()
+	e.cfg.Now = func() time.Time { return now }
+	requireOK(t, os.MkdirAll(e.cfg.StateRoot, 0o700))
+	ages := map[string]time.Duration{"old": 3 * time.Hour, "middle": 90 * time.Minute, "new": 30 * time.Minute}
+	saved := map[string][]string{}
+	for _, key := range []string{"claude-s1", "codex-s2"} {
+		for name, age := range ages {
+			saved[name] = append(saved[name], savedCompareAnswer(t, e.cfg.StateRoot, key, "own", now, age))
+		}
+	}
+	unrelated := filepath.Join(e.cfg.StateRoot, "notes.answer")
+	requireOK(t, os.WriteFile(unrelated, []byte("keep\n"), 0o600))
+	then := now.Add(-3 * time.Hour)
+	requireOK(t, os.Chtimes(unrelated, then, then))
+	check := func(gone, kept []string) {
+		t.Helper()
+		for _, path := range gone {
+			if exists(path) {
+				t.Errorf("sweep kept %s", path)
+			}
+			if !strings.Contains(out.String(), "parle: removed "+path+"\n") {
+				t.Errorf("sweep output %q does not name %s", out.String(), path)
+			}
+		}
+		for _, path := range kept {
+			if !exists(path) {
+				t.Errorf("sweep removed %s", path)
+			}
+		}
+	}
+	requireOK(t, Sweep(e.cfg, 2))
+	check(saved["old"], append(append([]string{unrelated}, saved["middle"]...), saved["new"]...))
+	requireOK(t, Sweep(e.cfg, 0))
+	check(saved["middle"], append([]string{unrelated}, saved["new"]...))
+}
+
+func TestCleanupKeepsASavedCompareAnswerWhileItsSideFolderExists(t *testing.T) {
+	e := newFakeEnv(t)
+	var errs strings.Builder
+	e.cfg.Stderr = &errs
+	requireOK(t, os.MkdirAll(e.cfg.StateRoot, 0o700))
+	saved := savedCompareAnswer(t, e.cfg.StateRoot, "claude-s1", "own", time.Now(), 4*time.Hour)
+	privateFolder(t, strings.TrimSuffix(saved, answerSuffix))
+	requireOK(t, End(e.cfg, mustCaller(t, "claude:s1"), false))
+	requireOK(t, Sweep(e.cfg, 0))
+	if !exists(saved) {
+		t.Error("cleanup removed the answer of a comparison side that still runs")
+	}
+	line := "parle: kept " + saved + ": its comparison side folder still exists\n"
+	if strings.Count(errs.String(), line) != 2 {
+		t.Errorf("stderr = %q, want %q from end and from sweep", errs.String(), line)
+	}
+}
+
 func TestCompareRefusesBeforeAnyReview(t *testing.T) {
 	e := newFakeEnv(t)
 	outDir := filepath.Join(e.root, "parle.cmp")
