@@ -600,6 +600,8 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Keep unrelated material and your user's personal details out.", "Ask for the answer format you need.",
 		"Handling the answer", "apply it, explain the disagreement, or bring it to your user as a decision",
 		"Ask again only to send revisions or clarify a finding.",
+		"Run at most two review rounds on a plan and three on a change, each later round only after a High finding.",
+		"If the last round still finds a High, stop and ask your user in that report whether to continue.",
 		"attributes the reviewer's final answer and lists every unresolved finding", "Then run parle end;",
 		"Give the count for each label and the time since the first ask in the first sentence, such as: Claude found 0 High, 2 Medium, 1 Low in 2m13s.",
 		"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.",

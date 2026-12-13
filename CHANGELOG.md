@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.25.0 | AC28 Move review round rules into parle guide |
 | 0.24.15 | Shrink build.sh and drop the Govna sync files |
 | 0.24.14 | Refuse a missing child folder and fix two build messages |
 | 0.24.13 | Print an undo command when the release commit check fails |

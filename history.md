@@ -2,6 +2,16 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.25.0
+
+Changed:
+- `parle guide` now tells callers to run at most two review rounds on a plan and three on a change.
+- Each later round requires a High finding.
+- If the last round still finds a High, callers must stop, list all open findings and ask the user whether to continue.
+
+Decisions:
+- Callers count rounds and assess findings. The existing exchange limits stay the same.
+
 ## v0.24.2
 
 Changed:

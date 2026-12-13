@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.24.15"
+const programVersion = "0.25.0"
 
 const programName = "parle"
 
@@ -157,7 +157,9 @@ Handling the answer
   and the calls and time left.
   Address every point: apply it, explain the disagreement, or bring it to your user as a decision.
   Ask again only to send revisions or clarify a finding.
+  Run at most two review rounds on a plan and three on a change, each later round only after a High finding.
   Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.
+  If the last round still finds a High, stop and ask your user in that report whether to continue.
   Give the count for each label and the time since the first ask in the first sentence, such as: Claude found 0 High, 2 Medium, 1 Low in 2m13s.
   Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.
   If you left a finding open or disagreed, give the reason on that line.

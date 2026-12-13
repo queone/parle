@@ -16,9 +16,3 @@ Highest IE number used: 27
 - IE26: Make `parle guide` and `parle --help` easier to read. Keep each section in its current place.
   Change only the wording, line breaks, and alignment. Show both proposed screens to the Director for
   review before applying the edits.
-
-- IE27: Can parle carry the review round limit that two `AGENTS.md` lines set today? The contract allows at
-  most two rounds on a plan and three on a change, each later round only after a High finding. When the last
-  round still finds a High, the agent lists what is left and asks the Director whether to continue. parle
-  caps an exchange at `PARLE_ASKS` asks, but it does not tell a plan from a change, count rounds, or check
-  for a High. If parle can do this, both contract lines go.
