@@ -2,7 +2,7 @@
 
 ## Ideas To Explore
 
-Highest IE number used: 27
+Highest IE number used: 28
 
 ### Deferred
 
@@ -16,3 +16,7 @@ Highest IE number used: 27
 - IE26: Make `parle guide` and `parle --help` easier to read. Keep each section in its current place.
   Change only the wording, line breaks, and alignment. Show both proposed screens to the Director for
   review before applying the edits.
+
+- IE28: In the Codex sandbox, a focused `go test` still asks the Director for access to the Go build cache,
+  though the full build runs there without a prompt since v0.24.2. Find a way for focused tests to run
+  without that prompt.

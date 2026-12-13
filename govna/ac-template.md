@@ -17,7 +17,8 @@ Lead with the concrete outcome in one short paragraph.
 ## In Scope
 
 List each path with what changes in it; leave how it is built to the code.
-Name any schema or data change with its new version, its migration step, and a test that old data still loads.
+Name any change to stored data that outlives one run with its new version, its migration step, and a test that
+old data still loads.
 
 ## Out Of Scope
 

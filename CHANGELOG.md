@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.25.1 | Copy the gavel v0.1.1 AC template and add IE28 |
 | 0.25.0 | AC28 Move review round rules into parle guide |
 | 0.24.15 | Shrink build.sh and drop the Govna sync files |
 | 0.24.14 | Refuse a missing child folder and fix two build messages |
