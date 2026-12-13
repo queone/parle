@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.24.14 | Refuse a missing child folder and fix two build messages |
 | 0.24.13 | Print an undo command when the release commit check fails |
 | 0.24.12 | Release only the tree prep prepared |
 | 0.24.11 | Refuse prep and release off the release branch |

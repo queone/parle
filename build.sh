@@ -541,7 +541,7 @@ _validate_utility_version_output() { # $1=binary $2=utility ID $3=declared versi
   fi
   if [ -s "$probe_dir/stderr" ]; then
     printf 'utility %s: --version wrote diagnostics to stderr; write only %s to stdout\n' \
-      "$utility_id" "$utility_id $declared" >&2
+      "$utility_id" "$utility_id v$declared" >&2
     rm -rf "$probe_dir"
     return 1
   fi
@@ -1759,7 +1759,7 @@ _go_workspace_uses() { # $1=go.work path
 # workspace uses, or nothing.
 _go_workspace_child() {
   local children work path entry
-  children=$(_children_dirs) || return 1
+  children=$(_children_dirs build) || return 1
   [ -n "$children" ] || return 0
   work=$(_go_workspace_file)
   [ -n "$work" ] || return 0
@@ -1928,9 +1928,10 @@ _build_children() { # $@=tooling paths
   done
 }
 
-# _children_dirs prints "<entry><TAB><directory>" for each declared child
-# directory that exists, after validating govna/children.txt.
-_children_dirs() {
+# _children_dirs prints "<entry><TAB><directory>" for each declared child,
+# after validating govna/children.txt. A missing child folder fails, since an
+# override into it could not be matched.
+_children_dirs() { # $1=build|prep|release
   local registry='govna/children.txt' entry dir first=1
   [ -e "$registry" ] || return 0
   _children_validate "$registry" || return 1
@@ -1939,7 +1940,10 @@ _children_dirs() {
       first=0
       continue
     fi
-    dir=$(cd "$entry" 2>/dev/null && pwd -P) || continue
+    dir=$(cd "$entry" 2>/dev/null && pwd -P) || {
+      printf '%s: child %s is missing; clone the child repository at %s, or remove its line from %s\n' "$1" "$entry" "$entry" "$registry" >&2
+      return 1
+    }
     printf '%s\t%s\n' "$entry" "$dir"
   done <"$registry"
 }
@@ -1964,7 +1968,7 @@ EOF
 # this stack's _child_override_candidates hook resolves to a declared child.
 _children_check_overrides() { # $1=prep|release
   local label="$1" children candidates kind path entry found=0
-  children=$(_children_dirs) || return 1
+  children=$(_children_dirs "$label") || return 1
   [ -n "$children" ] || return 0
   candidates=$(_child_override_candidates) || return 1
   while IFS="$(printf '\t')" read -r kind path; do
@@ -1990,9 +1994,10 @@ EOF
 # its parent's AGENTS.md requires. Part numbers are not scanned because canon
 # defines no written form for them.
 
-# _bare_id_is_child succeeds when AGENTS.md is the Govna child pointer.
+# _bare_id_is_child succeeds when AGENTS.md is the Govna child pointer, whose
+# sentence sits under the heading; a quote of it lower down does not count.
 _bare_id_is_child() {
-  [ -f AGENTS.md ] && LC_ALL=C grep -q '^This repository is a Govna child repository\.' AGENTS.md
+  [ -f AGENTS.md ] && head -n 3 AGENTS.md | LC_ALL=C grep -q '^This repository is a Govna child repository\.'
 }
 
 # _bare_id_list_files prints each tracked or unignored *.md path, NUL-delimited.
