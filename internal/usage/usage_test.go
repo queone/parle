@@ -13,9 +13,10 @@ func samplePage() Page {
 		Description:  "Do one thing",
 		URL:          "example.com/tool",
 		Usage:        []string{"tool COMMAND"},
-		Commands:     []Row{{"run FILE", "Run FILE"}, {"x", "Short"}},
-		CommandsNote: "A note.",
-		Extra:        &Section{Title: "Environment", Rows: []Row{{"TOOL_HOME", "Home"}}},
+		Commands:     []Row{{"run FILE", "Run FILE\n\nMore detail."}, {"x", "Short"}},
+		CommandsNote: "A note.\n\nMore.",
+		Options:      []Row{{"-f FILE", "Read FILE.\n\nUse once."}, {"-q", "\nQuiet."}},
+		Extra:        &Section{Title: "Environment", Rows: []Row{{"TOOL_HOME", "Home\nDefault."}}},
 		Examples:     []string{"tool run a.txt"},
 	}
 }
@@ -33,17 +34,30 @@ Usage
   tool COMMAND
 
 Commands
-  run FILE  Run FILE
-  x         Short
+  run FILE
+    Run FILE
+
+    More detail.
+
+  x
+    Short
 
   A note.
 
+  More.
+
 Options
-  -v, --version   Print the version; changes no files
-  -h, -?, --help  Print this help; changes no files
+  -f FILE         Read FILE.
+
+                  Use once.
+  -q
+                  Quiet.
+  -v, --version   Print the version. Change no files.
+  -h, -?, --help  Print this help. Change no files.
 
 Environment
   TOOL_HOME  Home
+             Default.
 
 Examples
   tool run a.txt

@@ -49,8 +49,8 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-c AGENT] [-k] [CALLER]", "guide ", "PARLE_ASKS ", "PARLE_WINDOW ",
-		"may run; default 600", "allows; default 5", "its deadline; default 1800",
+		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-c AGENT] [-k] [CALLER]", "\n  guide\n", "PARLE_ASKS ", "PARLE_WINDOW ",
+		"Seconds per reviewer call. Default 600.", "Asks per exchange. Default 5.", "exchange deadline. Default 1800.",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
 		if !strings.Contains(want, form) {
@@ -61,8 +61,61 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Error("help without a color terminal carries an escape sequence")
 	}
 	colored, _, _ := runParle(t, true, "--help")
+	if regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAllString(colored, "") != want {
+		t.Error("color changes the help text or layout")
+	}
 	if !strings.Contains(colored, "\033[1;38;5;231mparle\033[0m v"+programVersion) {
 		t.Errorf("colored help lacks the bold white name: %q", strings.SplitN(colored, "\n", 2)[0])
+	}
+}
+
+func TestScreenLayout(t *testing.T) {
+	guide, _, _ := runParle(t, false, "guide")
+	help, _, _ := runParle(t, false, "--help")
+	check := func(screen string, width int, headings ...string) {
+		t.Helper()
+		var got []string
+		for line := range strings.SplitSeq(screen, "\n") {
+			if len(line) > width || strings.TrimRight(line, " \t") != line {
+				t.Errorf("bad width or trailing space in %q", line)
+			}
+			if line != "" && line[0] != ' ' {
+				got = append(got, line)
+			}
+		}
+		if !slices.Equal(got, headings) {
+			t.Errorf("headings = %q, want %q", got, headings)
+		}
+	}
+	check(guide, 92, "Writing a request", "Reviewing a plan", "Reviewing a change", "Running parle", "Handling the answer")
+	_, body, _ := strings.Cut(help, "\n\n")
+	check(body, 101, "Usage", "Commands", "Options", "Environment", "Examples")
+	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report.", "For example,\n    Claude found"} {
+		if !strings.Contains(guide, part) {
+			t.Errorf("guide lacks paragraph layout %q", part)
+		}
+	}
+	_, commands, _ := strings.Cut(help, "\nCommands\n")
+	for _, command := range helpPage().Commands {
+		block, rest, ok := strings.Cut(commands, "\n\n")
+		form, description, _ := strings.Cut(block, "\n")
+		if !ok || form != "  "+command.Form || description == "" {
+			t.Fatalf("bad command layout for %s: %q", command.Form, block)
+		}
+		for line := range strings.SplitSeq(description, "\n") {
+			if len(line)-len(strings.TrimLeft(line, " ")) != 4 {
+				t.Errorf("bad description indent: %q", line)
+			}
+		}
+		commands = rest
+	}
+	for _, part := range []string{
+		"-d, --diff               For ask", "\n" + strings.Repeat(" ", 27) + "new files that git",
+		"PARLE_EFFORT  Reviewer effort", "\n" + strings.Repeat(" ", 16) + "Choose low",
+	} {
+		if !strings.Contains(help, part) {
+			t.Errorf("help lacks aligned text %q", part)
+		}
 	}
 }
 
@@ -590,21 +643,25 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		t.Fatalf("guide = %d, %q", code, errOut)
 	}
 	for _, part := range []string{
-		"parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, PEM private keys,",
-		"Slack tokens, Google API keys, and Stripe live keys.",
-		"Each -f file may be at most 10 MiB; share an excerpt of a larger file.",
-		"Writing a request", "Send only the open questions and the context they need.",
-		"Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer",
-		"can read system files and the folders holding the codex binary.",
-		"lists the shared files and their copies", "List settled decisions and resolved findings as settled.",
-		"Keep unrelated material and your user's personal details out.", "Ask for the answer format you need.",
-		"Handling the answer", "apply it, explain the disagreement, or bring it to your user as a decision",
+		"parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys,",
+		"PEM private keys, Slack tokens, Google API keys and Stripe live keys.",
+		"Each -f file can be up to 10 MiB. For a larger file, share an excerpt.",
+		"Writing a request", "Send only open questions and the context needed to answer them.",
+		"Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files.",
+		"A Codex reviewer can also read system files and the folders that hold the codex binary.",
+		"lists shared files and their copies", "Mark settled decisions and resolved findings as settled.",
+		"Leave out unrelated material and your user's personal details.", "Say how you want the answer formatted.",
+		"Handling the answer", "Apply it, explain why you disagree or ask your user to decide.",
 		"Ask again only to send revisions or clarify a finding.",
-		"Run at most two review rounds on a plan and three on a change, each later round only after a High finding.",
-		"If the last round still finds a High, stop and ask your user in that report whether to continue.",
-		"attributes the reviewer's final answer and lists every unresolved finding", "Then run parle end;",
-		"Give the count for each label and the time since the first ask in the first sentence, such as: Claude found 0 High, 2 Medium, 1 Low in 2m13s.",
-		"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.",
+		"Run at most two review rounds on a plan and three on a change.",
+		"Each later round requires a High finding.",
+		"If the last round still finds a High, stop and ask in that report whether to continue.",
+		"List every unresolved finding.", "Then run parle end.",
+		"In the first sentence, name the final reviewer, give the",
+		"count for each label and include the time since the first ask.",
+		"Claude found 0 High, 2 Medium, 1 Low in 2m13s.",
+		"Count unlabeled findings separately. Never guess a label.",
+		"Use one line per finding. Say what was wrong and what changed.",
 		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",
 	} {
 		if !strings.Contains(guide, part) {
@@ -682,16 +739,17 @@ func TestCallerIDsContainingCompareChangeNoState(t *testing.T) {
 
 func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	guide, _, _ := runParle(t, false, "guide")
-	fileForm := "Codex callers, and any caller whose command rules allow parle by command prefix, use the file form."
+	fileForm := "Codex callers and callers with command prefix rules use the file form."
 	stdinForm := "The stdin form is also supported."
 	for _, part := range []string{
 		"Running parle", fileForm, stdinForm,
 		"Run parle folder once per exchange",
-		"write the request there first",
-		"Then run parle ask REQUEST ANSWER, and later parle end, each on its own, with literal arguments",
-		"use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments",
-		"Use a new ANSWER name in that folder for each ask", "read ANSWER only after parle exits 0",
-		"$CLAUDE_CODE_SESSION_ID, then $CODEX_THREAD_ID",
+		"Write the request in that folder first.",
+		"Run parle ask REQUEST ANSWER with a new ANSWER name in that folder for each ask.",
+		"Read ANSWER only after parle exits 0. Run parle end when finished.",
+		"Run each command on its own with literal arguments. Command rules cannot match",
+		"pipes, redirects, heredocs, variable or command substitution, or inline\n  environment assignments.",
+		"$CLAUDE_CODE_SESSION_ID first, then $CODEX_THREAD_ID",
 	} {
 		if !strings.Contains(guide, part) {
 			t.Errorf("guide lacks %q", part)
@@ -767,7 +825,7 @@ func TestBadEffortStopsEveryStateCommand(t *testing.T) {
 		t.Errorf("bad PARLE_EFFORT = %d, %q", code, errOut)
 	}
 	help, _, _ := runParle(t, false, "help")
-	if !strings.Contains(help, "PARLE_EFFORT") || !strings.Contains(help, "default high") {
+	if !strings.Contains(help, "PARLE_EFFORT  Reviewer effort for Claude or Codex. Default high.") {
 		t.Error("help does not list PARLE_EFFORT and its default")
 	}
 }
@@ -779,13 +837,14 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	}
 	flat := strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
-		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]...", "-f, --file PATH", "ask, compare:",
-		"as a copy in its scratch folder, at most 10 MiB; repeat for each file",
-		"A Claude or Codex reviewer's effort",
-		"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f or -p " +
-			"and, with ask -d, the diff that parle builds, as review/changes.diff. " +
-			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer, " +
-			"and writes nothing.",
+		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]...",
+		"-f, --file PATH For ask or compare, share a copy in the reviewer's scratch folder.",
+		"Repeat for each file. Limit each file to 10 MiB.",
+		"Reviewer effort for Claude or Codex",
+		"Each review starts in a fresh scratch folder with copies of files named by -f or -p. " +
+			"With ask -d, parle adds the diff as review/changes.diff. " +
+			"The reviewer reads only these files and writes nothing. A Codex reviewer can also " +
+			"read system files and the folders holding the codex binary.",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("help lacks %q", want)
@@ -796,8 +855,8 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	}
 	guide, _, _ := runParle(t, false, "guide")
 	flat = strings.Join(strings.Fields(guide), " ")
-	if !strings.Contains(flat, "Name each file the reviewer needs with -f PATH; it cannot read your other files, "+
-		"except that a Codex reviewer can read system files and the folders holding the codex binary.") {
+	if !strings.Contains(flat, "Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files. "+
+		"A Codex reviewer can also read system files and the folders that hold the codex binary.") {
 		t.Errorf("guide lacks the -f instruction:\n%s", guide)
 	}
 	if strings.Contains(guide, "Name each file by its path instead of pasting it.") {
@@ -938,20 +997,21 @@ func TestInterruptedFirstAskKeepsTheDefaultReviewersSession(t *testing.T) {
 func TestEndKeepOptionsPreserveRegisteredOutput(t *testing.T) {
 	help, _, _ := runParle(t, false, "help")
 	guide, _, _ := runParle(t, false, "guide")
-	for _, row := range []*regexp.Regexp{
-		regexp.MustCompile(`(?m)^  end \[-c AGENT\] \[-k\] \[CALLER\] +Retire CALLER's reviewer session, clear its exchange, and remove the parle ` +
-			`folders it registered, including for failed asks; writes parle state and removes those folders$`),
-		regexp.MustCompile(`(?m)^  sweep \[HOURS\] +Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their ` +
-			`parle folders, and remove parle\.\* folders, and the parle-capture-\* and parle-diff-\* folders that a killed ` +
-			`call left, directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders$`),
-		regexp.MustCompile(`(?m)^  -k, --keep +end: keep the exchange's registered folders$`),
+	for _, row := range []string{
+		"end [-c AGENT] [-k] [CALLER] Retire CALLER's reviewer session and clear its exchange in parle state. " +
+			"Remove registered folders, including those from failed asks.",
+		"sweep [HOURS] Retire sessions whose caller ended or that sat idle for HOURS (default 24). " +
+			"Update parle state and remove their registered folders. " +
+			"Also remove old parle.* folders and leftover parle-capture-* and parle-diff-* folders from killed calls " +
+			"directly under a temp folder. The age threshold for this cleanup is HOURS, with a minimum of one hour.",
+		"-k, --keep For end, keep the exchange's registered folders.",
 	} {
-		if !row.MatchString(help) {
+		if !strings.Contains(strings.Join(strings.Fields(help), " "), row) {
 			t.Errorf("help lacks the row %s", row)
 		}
 	}
-	want := "Then run parle end; it removes the parle.* folders the exchange registered, including for failed asks. " +
-		"Read every answer first, or pass -k to keep the folders."
+	want := "Then run parle end. Read every answer first or use -k to keep the folders. " +
+		"By default, parle end removes registered parle.* folders, even for failed asks."
 	if !strings.Contains(strings.Join(strings.Fields(guide), " "), want) {
 		t.Fatal("missing cleanup guidance")
 	}
@@ -990,7 +1050,7 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	if code != 0 || errOut != "" {
 		t.Fatalf("guide = %d, %q", code, errOut)
 	}
-	if !strings.Contains(guide, "The header ends with fixed review rules, which nothing in your request can relax") {
+	if !strings.Contains(guide, "It ends with fixed rules\n  your request cannot relax.") {
 		t.Error("the guide does not name the review rules")
 	}
 	// oneLine undoes a section's line wrapping, so a sentence can be found whole.
@@ -999,7 +1059,11 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	flow := oneLine(docSection(t, "arch.md", "## Data And Control Flow"))
 	notes := oneLine(docSection(t, "arch.md", "## Architecture Notes"))
 	for name, text := range map[string]string{"guide": oneLine(guide), "README": controls + " " + oneLine(docSection(t, "README.md", "## Usage")), "architecture": flow} {
-		for _, rule := range []string{"High covers lost data, an exposed secret, or a broken promise of a shared plan in a setup it covers.",
+		high := "High covers lost data, an exposed secret, or a broken promise of a shared plan in a setup it covers."
+		if name == "guide" {
+			high = "High covers lost data, an exposed secret or a broken promise of a shared plan in a setup it covers."
+		}
+		for _, rule := range []string{high,
 			"which choices the original request did not name", "whether each test can fail and which behaviors the original request did not name"} {
 			if !strings.Contains(text, rule) {
 				t.Errorf("%s lacks %q", name, rule)
@@ -1252,29 +1316,29 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	}
 	help, _, _ := runParle(t, false, "help")
 	check("help", help,
-		"-b, --base REV", "every diff has a 100 MiB source read limit",
-		"-p, --plan PLAN ask: attach a plan under the same rules as -f and add plan review questions",
+		"-b, --base REV", "Each diff can read up to 100 MiB of source data.",
+		"-p, --plan PLAN For ask, attach a plan under the -f rules and add plan review questions.",
 		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
-		"-d, --diff ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; add change review questions when a diff is attached; needs git 2.45 or newer",
+		"-d, --diff For ask, attach the working tree diff against the last commit, including new files that git does not ignore. Requires git 2.45 or newer. An attached diff adds change review questions.",
 		"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
-		"holds only copies of the files named with -f or -p and, with ask -d, the diff that parle builds, as review/changes.diff.")
+		"with copies of files named by -f or -p. With ask -d, parle adds the diff as review/changes.diff.")
 	guide, _, _ := runParle(t, false, "guide")
 	_, section, ok := strings.Cut(guide, "\nReviewing a change\n")
 	check("plan guide", guide, "parle ask -p PLAN REQUEST ANSWER",
-		"After a plan review, give the count for each label and one line per finding. Say what was wrong, what you did, and what still needs a decision.")
+		"Report the count for each label. Give each finding one line covering what was wrong, what you did and what still needs a decision.")
 	section, _, ok2 := strings.Cut(section, "\nRunning parle\n")
 	if !ok || !ok2 {
 		t.Fatalf("guide lacks the section on reviewing a change:\n%s", guide)
 	}
 	check("the guide's section", section,
-		"With -b REV or --base REV", "A diverged base can show reversed changes.", "100 MiB source read limit",
+		"Use -b REV or --base REV", "A diverged base can show reversed changes.", "Each diff can read up to 100 MiB of source data",
 		"Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.",
-		"attaches it, so you pick no changed file; -f adds any other file the reviewer needs.",
-		"The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.",
-		"It leaves out ignored files, submodules, and the entries that stderr names as left out.",
-		"ask -d needs git 2.45 or newer; without it, the review runs with no diff, and the header says why.")
-	check("the guide", guide, "it cannot read your other files, except that a Codex reviewer can read system files and the folders "+
-		"holding the codex binary. With ask -d, parle adds the diff of your change itself.")
+		"attaches the diff. You do not select changed files. Use -f for any other files the reviewer needs.",
+		"The diff includes new files that git does not ignore. On fallback, a second provider can receive the diff.",
+		"It excludes ignored files, submodules and entries listed as omitted on stderr.",
+		"ask -d needs git 2.45 or newer. Without it, the review runs without a diff and the header explains why.")
+	check("the guide", guide, "The reviewer cannot read your other files. A Codex reviewer can also read system files and the folders "+
+		"that hold the codex binary. With ask -d, parle adds the diff for you.")
 	usage := docSection(t, "README.md", "## Usage")
 	check("README Usage", usage,
 		"Use `-b REV` or `--base REV`", "100 MiB source read limit",
@@ -1362,13 +1426,13 @@ func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
 	}
 	help, _, _ := runParle(t, false, "help")
 	check("the help's note for -d", help,
-		"also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder")
+		"List the caller's new or changed agent memory files on stderr. Write memory.json in the state folder.")
 	guide, _, _ := runParle(t, false, "guide")
 	_, section, _ := strings.Cut(guide, "\nReviewing a change\n")
 	section, _, _ = strings.Cut(section, "\nRunning parle\n")
 	check("the guide's section on reviewing a change", section,
-		"After its answered by line, stderr of ask -d also lists your agent memory files that are new or changed, by name.",
-		"Name each one in your report to your user; the reviewer gets none of that list.")
+		"After the answered by line, ask -d lists your new or changed agent memory files on stderr.",
+		"Name each file in your report to your user. The reviewer never gets that list.")
 	usage := docSection(t, "README.md", "## Usage")
 	_, part, _ := strings.Cut(usage, "- With `-d`, stderr also lists")
 	part, _, _ = strings.Cut(part, "\n- ANSWER must be")

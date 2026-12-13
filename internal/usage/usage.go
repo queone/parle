@@ -87,13 +87,19 @@ func Render(w io.Writer, p Page, color bool) error {
 	}
 	if len(p.Commands) > 0 {
 		heading("Commands")
-		writeRows(&b, p.Commands)
+		for i, command := range p.Commands {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			fmt.Fprintf(&b, "  %s\n", command.Form)
+			writeIndented(&b, command.Meaning, "    ")
+		}
 		writeParagraph(&b, p.CommandsNote)
 	}
 	heading("Options")
 	options := append(append([]Row{}, p.Options...),
-		Row{"-v, --version", "Print the version; changes no files"},
-		Row{"-h, -?, --help", "Print this help; changes no files"},
+		Row{"-v, --version", "Print the version. Change no files."},
+		Row{"-h, -?, --help", "Print this help. Change no files."},
 	)
 	writeRows(&b, options)
 	if p.Extra != nil {
@@ -117,8 +123,17 @@ func writeRows(b *strings.Builder, rows []Row) {
 	for _, r := range rows {
 		width = max(width, len(r.Form))
 	}
+	indent := strings.Repeat(" ", width+4)
 	for _, r := range rows {
-		fmt.Fprintf(b, "  %-*s  %s\n", width, r.Form, r.Meaning)
+		first, rest, more := strings.Cut(r.Meaning, "\n")
+		if first == "" {
+			fmt.Fprintf(b, "  %s\n", r.Form)
+		} else {
+			fmt.Fprintf(b, "  %-*s  %s\n", width, r.Form, first)
+		}
+		if more {
+			writeIndented(b, rest, indent)
+		}
 	}
 }
 
@@ -127,7 +142,15 @@ func writeParagraph(b *strings.Builder, text string) {
 		return
 	}
 	b.WriteString("\n")
+	writeIndented(b, text, "  ")
+}
+
+func writeIndented(b *strings.Builder, text, indent string) {
 	for line := range strings.SplitSeq(text, "\n") {
-		b.WriteString("  " + line + "\n")
+		if line != "" {
+			b.WriteString(indent)
+			b.WriteString(line)
+		}
+		b.WriteByte('\n')
 	}
 }

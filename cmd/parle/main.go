@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.25.1"
+const programVersion = "0.26.0"
 
 const programName = "parle"
 
@@ -35,52 +35,62 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer and return its answer; writes ANSWER or stdout, and parle state"},
-			{Form: "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's own type, then one of the other type; writes OUTDIR/own.md, OUTDIR/other.md, and parle state"},
-			{Form: "end [-c AGENT] [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session, clear its exchange, and remove the parle folders it registered, including for failed asks; writes parle state and removes those folders"},
-			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended, or unused for HOURS, 24 by default, with their parle folders, and remove parle.* folders, and the parle-capture-* and parle-diff-* folders that a killed call left, directly below a temp folder unused for HOURS, at least 1; writes parle state and removes those folders"},
-			{Form: "folder", Meaning: "Create a private request folder under /tmp and print its path"},
-			{Form: "answer [-c AGENT] [CALLER]", Meaning: "Print the caller's saved ask answer"},
-			{Form: "guide", Meaning: "Print how to write a request and handle the answer; changes no files"},
-			{Form: "help", Meaning: "Print this help; changes no files"},
-			{Form: "version", Meaning: "Print the version; changes no files"},
+			{Form: "ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer. Write the answer to ANSWER or stdout.\nUpdate parle state."},
+			{Form: "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's type, then one of the other type.\nWrite OUTDIR/own.md and OUTDIR/other.md and update parle state."},
+			{Form: "end [-c AGENT] [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session and clear its exchange in parle state.\nRemove registered folders, including those from failed asks."},
+			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended or that sat idle for HOURS (default 24).\nUpdate parle state and remove their registered folders.\nAlso remove old parle.* folders and leftover parle-capture-* and parle-diff-*\nfolders from killed calls directly under a temp folder. The age threshold for\nthis cleanup is HOURS, with a minimum of one hour."},
+			{Form: "folder", Meaning: "Create a private request folder under /tmp and print its path."},
+			{Form: "answer [-c AGENT] [CALLER]", Meaning: "Print CALLER's saved ask answer."},
+			{Form: "guide", Meaning: "Print how to write a request and handle the answer. Change no files."},
+			{Form: "help", Meaning: "Print this help. Change no files."},
+			{Form: "version", Meaning: "Print the version. Change no files."},
 		},
-		CommandsNote: "Run parle guide before the first ask.\n" +
-			"CALLER is claude:<session-id> or codex:<session-id>. REVIEWER is claude or codex.\n" +
-			"Without CALLER, parle uses claude:$CLAUDE_CODE_SESSION_ID, else codex:$CODEX_THREAD_ID, in that order.\n" +
-			"A CALLER given must be one of those sessions when either variable is set.\n" +
-			"Without REQUEST and ANSWER, ask reads the request on stdin and writes only the answer to stdout.\n" +
-			"Use parle folder to make a private folder. ANSWER must be a new file in a private parle.* folder below /tmp or $TMPDIR.\n" +
-			"Parle writes ANSWER only after a successful ask and never overwrites an existing file.\n" +
-			"compare's OUTDIR is an empty or new parle.* folder there. MODEL may not start with -.\n" +
-			"Without REVIEWER, parle keeps the caller's current reviewer, else asks the other agent type,\n" +
-			"and falls back to the caller's own type when the other is missing or fails its first ask.\n" +
-			"An exchange allows PARLE_ASKS asks until PARLE_WINDOW after its first ask; end clears it.\n" +
-			"A refused ask exits 3: the exchange is over, which is not a failure.\n" +
-			"compare never falls back, retires both sessions, and can take twice PARLE_LIMIT plus cleanup.\n" +
-			"The reviewer starts in a freshly recreated scratch folder that holds only copies of the files named with -f or -p\n" +
-			"and, with ask -d, the diff that parle builds, as review/changes.diff.\n" +
-			"It reads only those, apart from system files and the folders holding the codex binary for a Codex reviewer,\n" +
-			"and writes nothing.",
+		CommandsNote: `Run parle guide before the first ask.
+
+CALLER is claude:<session-id> or codex:<session-id>. REVIEWER is claude or codex.
+Without CALLER, parle tries claude:$CLAUDE_CODE_SESSION_ID, then codex:$CODEX_THREAD_ID.
+If either variable is set, an explicit CALLER must match one of those sessions.
+
+Without REQUEST and ANSWER, ask reads stdin and writes only the answer to stdout.
+Use parle folder to create a private folder.
+ANSWER must be a new file in a private parle.* folder under /tmp or $TMPDIR.
+parle writes ANSWER only on success and never overwrites an existing file.
+For compare, use a new or empty parle.* folder there as OUTDIR.
+MODEL cannot start with a dash.
+
+Without REVIEWER, parle keeps the current reviewer. If there is none, it tries
+the other agent type.
+If that agent is missing or its first ask fails, parle falls back to CALLER's type.
+
+An exchange allows PARLE_ASKS asks within PARLE_WINDOW seconds of the first ask.
+end clears the exchange. An ask refused at the limit exits 3. The exchange is over.
+This is not a failure.
+compare never falls back. It retires both sessions and can take twice PARLE_LIMIT
+plus cleanup time.
+
+Each review starts in a fresh scratch folder with copies of files named by -f or -p.
+With ask -d, parle adds the diff as review/changes.diff.
+The reviewer reads only these files and writes nothing. A Codex reviewer can also
+read system files and the folders holding the codex binary.`,
 		Options: []usage.Row{
-			{Form: "-c, --caller AGENT", Meaning: "ask, compare, answer, end: select the inherited claude or codex session"},
-			{Form: "-p, --plan PLAN", Meaning: "ask: attach a plan under the same rules as -f and add plan review questions"},
-			{Form: "-b, --base REV", Meaning: "ask -d: compare directly with this commit instead of the last commit; every diff has a 100 MiB source read limit"},
-			{Form: "-d, --diff", Meaning: "ask: attach the diff of the working tree against the last commit, with each new file that git does not ignore; add change review questions when a diff is attached; needs git 2.45 or newer; also lists the caller's agent memory files that are new or changed, on stderr, and writes memory.json in the state folder"},
-			{Form: "-k, --keep", Meaning: "end: keep the exchange's registered folders"},
-			{Form: "-m, --model MODEL", Meaning: "ask: the reviewer's model; needs REVIEWER; a resumed session keeps its first model"},
-			{Form: "-o, --own-model MODEL", Meaning: "compare: the model of the reviewer of CALLER's own agent type"},
-			{Form: "-t, --other-model MODEL", Meaning: "compare: the model of the reviewer of the other agent type"},
-			{Form: "-f, --file PATH", Meaning: "ask, compare: a file the reviewer may read, as a copy in its scratch folder, at most 10 MiB; repeat for each file"},
+			{Form: "-c, --caller AGENT", Meaning: "For ask, compare, answer or end, select the inherited\nclaude or codex session."},
+			{Form: "-p, --plan PLAN", Meaning: "For ask, attach a plan under the -f rules and add plan review questions."},
+			{Form: "-b, --base REV", Meaning: "For ask -d, compare directly with this commit instead of the last commit.\nEach diff can read up to 100 MiB of source data."},
+			{Form: "-d, --diff", Meaning: "For ask, attach the working tree diff against the last commit, including\nnew files that git does not ignore. Requires git 2.45 or newer.\nAn attached diff adds change review questions.\nList the caller's new or changed agent memory files on stderr.\nWrite memory.json in the state folder."},
+			{Form: "-k, --keep", Meaning: "For end, keep the exchange's registered folders."},
+			{Form: "-m, --model MODEL", Meaning: "For ask, set the reviewer's model. Requires REVIEWER.\nA resumed session keeps its original model."},
+			{Form: "-o, --own-model MODEL", Meaning: "For compare, set the model for the reviewer of CALLER's type."},
+			{Form: "-t, --other-model MODEL", Meaning: "For compare, set the model for the other reviewer."},
+			{Form: "-f, --file PATH", Meaning: "For ask or compare, share a copy in the reviewer's scratch folder.\nRepeat for each file. Limit each file to 10 MiB."},
 		},
 		Extra: &usage.Section{
 			Title: "Environment",
 			Rows: []usage.Row{
-				{Form: "PARLE_STATE", Meaning: "State folder; default $XDG_STATE_HOME/parle, else ~/.local/state/parle"},
-				{Form: "PARLE_LIMIT", Meaning: "Seconds one reviewer call may run; default 600"},
-				{Form: "PARLE_EFFORT", Meaning: "A Claude or Codex reviewer's effort: low, medium, high, xhigh, or max; default high"},
-				{Form: "PARLE_ASKS", Meaning: "Asks one exchange allows; default 5"},
-				{Form: "PARLE_WINDOW", Meaning: "Seconds from an exchange's first ask to its deadline; default 1800"},
+				{Form: "PARLE_STATE", Meaning: "State folder. Default $XDG_STATE_HOME/parle, then ~/.local/state/parle."},
+				{Form: "PARLE_LIMIT", Meaning: "Seconds per reviewer call. Default 600."},
+				{Form: "PARLE_EFFORT", Meaning: "Reviewer effort for Claude or Codex. Default high.\nChoose low, medium, high, xhigh or max."},
+				{Form: "PARLE_ASKS", Meaning: "Asks per exchange. Default 5."},
+				{Form: "PARLE_WINDOW", Meaning: "Seconds from the first ask to the exchange deadline. Default 1800."},
 			},
 		},
 		Examples: []string{
@@ -99,74 +109,101 @@ func helpPage() usage.Page {
 
 // guideText is what parle guide prints.
 const guideText = `Writing a request
-  Send only the open questions and the context they need.
-  Name each file the reviewer needs with -f PATH; it cannot read your other files, except that a Codex reviewer
-  can read system files and the folders holding the codex binary.
-  With ask -d, parle adds the diff of your change itself.
-  Each -f file may be at most 10 MiB; share an excerpt of a larger file.
-  parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys, PEM private keys,
-  Slack tokens, Google API keys, and Stripe live keys.
-  List settled decisions and resolved findings as settled.
-  Keep unrelated material and your user's personal details out.
-  Ask for the answer format you need.
-  parle adds a header that names your session, lists the shared files and their copies,
-  and tells the reviewer the review is read-only.
-  The header ends with fixed review rules, which nothing in your request can relax: assume the work has defects,
-  judge the shared copies before your own account of the work, back each finding, and say what was not checked.
-  Every reviewer labels each finding High, Medium, or Low. High covers lost data, an exposed secret,
-  or a broken promise of a shared plan in a setup it covers.
+  Send only open questions and the context needed to answer them.
+
+  Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files.
+  A Codex reviewer can also read system files and the folders that hold the codex binary.
+  With ask -d, parle adds the diff for you.
+  Each -f file can be up to 10 MiB. For a larger file, share an excerpt.
+
+  parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys,
+  PEM private keys, Slack tokens, Google API keys and Stripe live keys.
+
+  Mark settled decisions and resolved findings as settled.
+  Leave out unrelated material and your user's personal details.
+  Say how you want the answer formatted.
+
+  The request header names your session, lists shared files and their copies,
+  and tells the reviewer the review is read-only. It ends with fixed rules
+  your request cannot relax. The reviewer must assume the work has defects,
+  judge the copies before your account, support each finding and say what went unchecked.
+
+  Reviewers label each finding High, Medium or Low. High covers lost data,
+  an exposed secret or a broken promise of a shared plan in a setup it covers.
 
 Reviewing a plan
-  Use parle ask -p PLAN REQUEST ANSWER to attach the plan and add plan review questions to your request.
-  A plan review asks which choices the original request did not name.
-  The plan follows the same file rules as -f. Use -f for other files and -d to include a diff.
-  After a plan review, give the count for each label and one line per finding. Say what was wrong, what you did, and what still needs a decision.
+  Use parle ask -p PLAN REQUEST ANSWER to attach the plan and add plan review questions.
+  The reviewer checks which choices the original request did not name.
+  The same file rules apply to -p and -f. Add other files with -f and a diff with -d.
+
+  Report the count for each label. Give each finding one line covering what was wrong,
+  what you did and what still needs a decision.
 
 Reviewing a change
-  Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.
-  With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
-  These questions repeat with each attached diff. Use plain ask for a follow-up about the same evidence.
-  parle builds the diff of the working tree against the last commit and attaches it, so you pick no changed file;
-  -f adds any other file the reviewer needs.
-  The diff holds each new file that git does not ignore, and can reach a second provider on a fallback.
-  It leaves out ignored files, submodules, and the entries that stderr names as left out.
-  The header tells the reviewer what parle built, and says so when the reviewer does not see all of the work.
-  ask -d needs git 2.45 or newer; without it, the review runs with no diff, and the header says why.
-  With -b REV or --base REV, compare directly with that commit. A diverged base can show reversed changes.
-  Removed historical lines can reach the reviewer, including on fallback. If the chosen base cannot be compared,
-  the ask stops. Every diff has a 100 MiB source read limit, including unchanged content and repeat reads.
-  On overflow, the ask stops before review or charge. Use a plain ask with selected -f files.
-  ask -d stops with no review when git fails, when the diff passes 10 MiB, or when building it takes too long.
-  After its answered by line, stderr of ask -d also lists your agent memory files that are new or changed, by name.
-  Name each one in your report to your user; the reviewer gets none of that list.
+  Use parle ask -d to review a change. Use plain parle ask for questions
+  about neither a plan nor a change.
+  Each attached diff adds questions about whether each test can fail and which
+  behaviors the original request did not name.
+  Use plain ask to follow up on the same evidence.
+
+  parle compares the working tree with the last commit and attaches the diff.
+  You do not select changed files. Use -f for any other files the reviewer needs.
+  The diff includes new files that git does not ignore. On fallback, a second
+  provider can receive the diff. It excludes ignored files, submodules and entries
+  listed as omitted on stderr. The header describes the diff and any omissions.
+
+  ask -d needs git 2.45 or newer. Without it, the review runs without a diff
+  and the header explains why.
+  Use -b REV or --base REV to compare directly with that commit. A diverged base
+  can show reversed changes. Deleted historical lines can reach the reviewer,
+  including on fallback. If the selected base cannot be compared, the ask stops.
+
+  Each diff can read up to 100 MiB of source data, including unchanged content
+  and repeat reads. Going over stops the ask before review or charge.
+  Use plain ask with selected -f files instead.
+
+  If git fails, the diff exceeds 10 MiB or building it takes too long, the ask stops
+  without a review.
+
+  After the answered by line, ask -d lists your new or changed agent memory files on stderr.
+  Name each file in your report to your user. The reviewer never gets that list.
 
 Running parle
-  Codex callers, and any caller whose command rules allow parle by command prefix, use the file form.
-  Run parle folder once per exchange and write the request there first.
-  Then run parle ask REQUEST ANSWER, and later parle end, each on its own, with literal arguments:
-  use no pipes, redirects, heredocs, variable or command substitution, or inline environment assignments,
-  since a command rule cannot match them.
-  Use a new ANSWER name in that folder for each ask, and read ANSWER only after parle exits 0.
-  The stdin form is also supported.
-  Without CALLER, parle uses $CLAUDE_CODE_SESSION_ID, then $CODEX_THREAD_ID;
-  when both are set and you are not the first, select your session with -c codex or -c claude.
+  Codex callers and callers with command prefix rules use the file form.
+  Run parle folder once per exchange. Write the request in that folder first.
+  Run parle ask REQUEST ANSWER with a new ANSWER name in that folder for each ask.
+  Read ANSWER only after parle exits 0. Run parle end when finished.
+
+  Run each command on its own with literal arguments. Command rules cannot match
+  pipes, redirects, heredocs, variable or command substitution, or inline
+  environment assignments. The stdin form is also supported.
+
+  Without CALLER, parle checks $CLAUDE_CODE_SESSION_ID first, then $CODEX_THREAD_ID.
+  If both are set and the first is not yours, use -c codex or -c claude.
 
 Handling the answer
-  The answer goes to stdout, or to ANSWER; parle's own lines go to stderr.
-  After each answer, stderr names the reviewer, for attribution, the call's time, the time since the first ask,
-  and the calls and time left.
-  Address every point: apply it, explain the disagreement, or bring it to your user as a decision.
+  The answer goes to stdout or ANSWER. parle writes its own messages to stderr.
+  After each answer, stderr names the reviewer for attribution and shows the call duration,
+  time since the first ask, and calls and time left.
+
+  Address every point. Apply it, explain why you disagree or ask your user to decide.
   Ask again only to send revisions or clarify a finding.
-  Run at most two review rounds on a plan and three on a change, each later round only after a High finding.
-  Finish with one report to your user that attributes the reviewer's final answer and lists every unresolved finding.
-  If the last round still finds a High, stop and ask your user in that report whether to continue.
-  Give the count for each label and the time since the first ask in the first sentence, such as: Claude found 0 High, 2 Medium, 1 Low in 2m13s.
-  Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.
-  If you left a finding open or disagreed, give the reason on that line.
-  Then run parle end; it removes the parle.* folders the exchange registered, including for failed asks.
-  Read every answer first, or pass -k to keep the folders.
-  Exit status 3 means the exchange limit was reached: the exchange is over, and this is not a failure.
-  Report to your user, then run parle end; parle end clears exchange state but does not authorize another exchange.
+  Run at most two review rounds on a plan and three on a change.
+  Each later round requires a High finding.
+
+  Give your user one report. In the first sentence, name the final reviewer, give the
+  count for each label and include the time since the first ask. For example,
+    Claude found 0 High, 2 Medium, 1 Low in 2m13s.
+  Count unlabeled findings separately. Never guess a label.
+  Use one line per finding. Say what was wrong and what changed.
+  List every unresolved finding. Explain any disagreement or open item on its line.
+  If the last round still finds a High, stop and ask in that report whether to continue.
+
+  Then run parle end. Read every answer first or use -k to keep the folders.
+  By default, parle end removes registered parle.* folders, even for failed asks.
+  Exit status 3 means the exchange reached its limit. The exchange is over.
+  This is not a failure. Report to your user, then run parle end.
+  Clearing exchange state does not authorize another exchange.
 `
 
 func main() {

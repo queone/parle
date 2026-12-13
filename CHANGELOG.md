@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.26.0 | AC29 Make parle guide and parle --help easier to read |
 | 0.25.1 | Copy the gavel v0.1.1 AC template and add IE28 |
 | 0.25.0 | AC28 Move review round rules into parle guide |
 | 0.24.15 | Shrink build.sh and drop the Govna sync files |
