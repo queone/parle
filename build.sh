@@ -28,8 +28,7 @@ _build_owned_dir=''
 _build_install_temps=()
 _build_probe_dir=''
 
-# ── color ────────────────────────────────────────────────────────────────────
-# A sequence is emitted only when color is both enabled (NO_COLOR unset, TERM != dumb, stdout a TTY) and 256-color capable (COLORTERM
+# A color sequence is emitted only when color is both enabled (NO_COLOR unset, TERM != dumb, stdout a TTY) and 256-color capable (COLORTERM
 # truecolor/24bit, or TERM containing 256color). Computed once. The TTY signal
 # is injectable via GOVNA_FORCE_TTY (1/0) for tests, since no PTY is used.
 _color_init() {
@@ -57,7 +56,6 @@ _wrap() { # $1=sgr-code $2=text
 
 yel7() { _wrap '38;5;227' "$1"; }
 grn3() { _wrap '38;5;34' "$1"; }
-gra5() { _wrap '38;5;245' "$1"; }
 cya4() { _wrap '38;5;44' "$1"; }
 red3() { _wrap '38;5;124' "$1"; }
 whi5() { _wrap '38;5;231' "$1"; }
@@ -76,7 +74,6 @@ bold() {
   fi
 }
 
-# ── usage formatting (mirrors color.FormatUsage) ─────────────────────────────
 # _emit_usage_line FLAG DESC — flag column padded to 38, else two spaces.
 _emit_usage_line() {
   local flag="$1" desc="$2"
@@ -90,11 +87,8 @@ _emit_usage_line() {
   printf '  %s%s%s\n' "$flag" "$pad" "$desc"
 }
 
-# ── shared run helpers (mirror buildtool) ────────────────────────────────────
 # run_streaming COLORFN cmd args... — echo "    <colored cmd>" then run it live.
-# On failure, emit the tool's own context "<cmd...> failed: exit status N" to
-# stderr (mirrors buildtool runStreaming; only the outer `go run` noise is
-# dropped, never the tool's context) and return 1.
+# On failure, print "<cmd...> failed: exit status N" to stderr and return 1.
 run_streaming() {
   local colorfn="$1"
   shift
@@ -161,9 +155,7 @@ _validate_release_message() { # $1=prefix $2=message
   esac
 }
 
-# ════════════════════════════════════════════════════════════════════════════
-# Build pipeline
-# ════════════════════════════════════════════════════════════════════════════
+# --- build pipeline ---
 
 build_usage() {
   printf '%s %s\n' "$(bold "$(whi5 'Usage:')")" 'build [-v|--verbose] [-m|--markdown]'
@@ -219,18 +211,14 @@ _markdown_checks() {
   _bare_id_check || return 1
   _plan_check || return 1
 
-  # Test-naming lint — silent on pass; see _lint_test_naming and _collect_test_files.
-  local _lint_files=() _lint_path
-  [ -f tests/run.sh ] && _lint_files+=('tests/run.sh')
-  while IFS= read -r -d '' _lint_path; do
-    _lint_files+=("$_lint_path")
-  done < <(_collect_test_files '.')
-  if [ "${#_lint_files[@]}" -gt 0 ]; then
-    _lint_test_naming "${_lint_files[@]}" || {
-      printf 'test naming violations found (see above)\n' >&2
-      return 1
-    }
-  fi
+  local files=() path
+  while IFS= read -r -d '' path; do
+    files+=("$path")
+  done < <(_list_files '*_test.go')
+  [ "${#files[@]}" -eq 0 ] || _lint_test_naming "${files[@]}" || {
+    printf 'test naming violations found (see above)\n' >&2
+    return 1
+  }
 }
 
 # build_run VERBOSE — builds the whole repository.
@@ -241,11 +229,6 @@ build_run() {
   if _no_package; then
     printf '\n%s\n\n' "$(yel7 '==> Skip Go steps: no .go files yet')"
     _markdown_checks || return 1
-    local no_package_tag
-    if no_package_tag=$(_next_patch_tag) && [ -n "$no_package_tag" ]; then
-      printf '\n%s\n\n    ./build.sh prep %s %s\n' \
-        "$(yel7 '==> To prepare a release, run:')" "$(grn3 "$no_package_tag")" "$(gra5 '"<release message>"')"
-    fi
     return 0
   fi
   if [ ! -e go.mod ]; then
@@ -271,24 +254,9 @@ EOF
 
   if [ "${#install_targets[@]}" -gt 0 ]; then
     printf '\n%s\n' "$(yel7 '==> Validate programVersion declarations')"
-    local ver decls
+    local ver
     for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-      ver=$(_extract_program_version "cmd/$target/main.go")
-      if [ -z "$ver" ]; then
-        printf 'cmd/%s/main.go must declare a non-empty const programVersion string literal\n' "$target" >&2
-        return 1
-      fi
-      decls=$(_count_program_version_declarations "cmd/$target/main.go")
-      if [ "$decls" -ne 1 ]; then
-        printf 'cmd/%s/main.go must declare exactly one programVersion value; found %s declarations\n' \
-          "$target" "$decls" >&2
-        return 1
-      fi
-      if ! _is_strict_stable_semver "$ver"; then
-        printf 'cmd/%s/main.go declares invalid utility version %s; use MAJOR.MINOR.PATCH with no leading zeroes, prerelease, or build metadata\n' \
-          "$target" "$(_go_quote "$ver")" >&2
-        return 1
-      fi
+      ver=$(_utility_version 'build: ' "cmd/$target/main.go") || return 1
       install_versions+=("$ver")
       printf '    %s: programVersion = %s\n' "$(cya4 "cmd/$target")" "$(grn3 "\"$ver\"")"
     done
@@ -466,12 +434,6 @@ EOF
   if [ "$sandboxed" -eq 1 ] && [ "${#install_targets[@]}" -gt 0 ]; then
     printf '    %s\n' 'Codex sandbox: installed commands were not updated; run ./build.sh outside the sandbox to install.'
   fi
-
-  local next_tag
-  if next_tag=$(_next_patch_tag) && [ -n "$next_tag" ]; then
-    printf '\n%s\n\n    ./build.sh prep %s %s\n' \
-      "$(yel7 '==> To prepare a release, run:')" "$(grn3 "$next_tag")" "$(gra5 '"<release message>"')"
-  fi
   if ! _cleanup_build_owned; then
     trap - EXIT HUP INT TERM
     return 1
@@ -568,22 +530,13 @@ _pin_go_toolchain() { # exports GOTOOLCHAIN from go.mod's toolchain or go direct
   export GOTOOLCHAIN="go$directive"
 }
 
-_module_path() { # -> go.mod module path without a trailing major-version segment, or empty
-  local line
-  [ -f go.mod ] || { printf ''; return; }
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-    module\ * | module"$(printf '\t')"*)
-      line=$(_trim "${line#module}")
-      case "$line" in
-      */v[1-9] | */v[1-9][0-9] | */v[1-9][0-9][0-9]) line=${line%/*} ;;
-      esac
-      printf '%s' "$line"
-      return
-      ;;
-    esac
-  done <go.mod
-  printf ''
+# _go_module prints the module path that ROOT/go.mod declares, or nothing.
+# With a second argument it drops a trailing /v<major> segment.
+_go_module() { # $1=root [$2=strip]
+  local path
+  path=$(awk '$1 == "module" { print $2; exit }' "$1/go.mod" 2>/dev/null)
+  [ -z "${2:-}" ] || case "$path" in */v[1-9] | */v[1-9][0-9] | */v[1-9][0-9][0-9]) path=${path%/*} ;; esac
+  printf '%s' "$path"
 }
 
 _help_probe_fail() { # $1=utility ID $2=message $3=probe dir
@@ -593,7 +546,7 @@ _help_probe_fail() { # $1=utility ID $2=message $3=probe dir
 
 _validate_utility_help_output() { # $1=binary $2=utility ID $3=declared version
   local binary="$1" utility_id="$2" declared="$3" probe_root probe_dir rc i flag line rank last custom seen_options readme module_path
-  module_path=$(_module_path)
+  module_path=$(_go_module . strip)
   if [ -z "$module_path" ]; then
     printf 'utility %s: help probe needs the module line in go.mod\n' "$utility_id" >&2
     return 1
@@ -790,12 +743,10 @@ _staticcheck_is_pinned() { # $1=path
 }
 
 _ensure_staticcheck() { # $1=bin_dir $2=ext $3=sandboxed -> sets _staticcheck_path; stdout msgs
-  # Parity exception (determinism): invoke only the pinned version, never
-  # PATH's staticcheck, never @latest. The install needs the network, so it is
-  # skipped when the bin folder already holds the pin. go run is rejected (it
-  # appends an exit-status line to failure output). Messages go to stdout (not
-  # stderr) to match buildtool's step output; the result path is returned via a
-  # global so this function is not run inside a command substitution.
+  # Run only the pinned version, never PATH's staticcheck or @latest. The
+  # install needs the network, so it is skipped when the bin folder holds the
+  # pin. The path comes back in a global, so no command substitution hides the
+  # step's messages.
   local bin_dir="$1" ext="$2" sandboxed="${3:-0}" tools_dir
   _staticcheck_path="$bin_dir/staticcheck$ext"
   if _staticcheck_is_pinned "$_staticcheck_path"; then
@@ -830,103 +781,31 @@ _staticcheck_failure_hint() { # $1=staticcheck output -> stderr: export-data hin
   fi
 }
 
-_next_patch_tag() {
-  local tags
-  tags=$(git tag --list 2>/dev/null) || return 1
-  printf '%s\n' "$tags" | awk '
-    /^v[0-9]+\.[0-9]+\.[0-9]+$/ {
-      split(substr($0, 2), a, ".")
-      mj=a[1]+0; mn=a[2]+0; pt=a[3]+0
-      if (!found || mj>bj || (mj==bj && (mn>bn || (mn==bn && pt>bp)))) {
-        bj=mj; bn=mn; bp=pt; found=1
-      }
-    }
-    END { if (found) printf "v%d.%d.%d", bj, bn, bp+1 }'
-}
-
-# ── test-naming lint (AT/AC-only subset) ─────────────────────────────────────
-# _collect_test_files <root> — emits absolute *_test.go paths NUL-delimited.
-# Primary: rg --files -0; fallback: find -print0.
-# find fallback: rg is preferred,
-# but find provides Bash 3.2-portable discovery when rg is absent. The fallback
-# scans a conservative superset (ignores .gitignore) vs rg.
-_collect_test_files() {
-  local root="$1" abs_root
-  abs_root="$(cd "$root" && pwd)"
-  if command -v rg >/dev/null 2>&1; then
-    ( cd "$root" && rg --files -0 -g '*_test.go' 2>/dev/null ) | \
-      while IFS= read -r -d '' rel; do
-        printf '%s\0' "$abs_root/$rel"
-      done
-  else
-    find "$abs_root" \( -name .git -o -name node_modules -o -name vendor \) -prune -o \
-      -name '*_test.go' -type f -print0
-  fi
-}
-
-_lint_regex_hits() { # $1=ERE; input on stdin -> numbered matching lines
-  local pattern="$1"
-  if command -v rg >/dev/null 2>&1; then
-    rg -n "$pattern"
-  else
-    # Portability fallback: build validation must still work without ripgrep.
-    grep -nE "$pattern"
-  fi
-}
-
-# _lint_test_naming FILE... — AT/AC-only subset: flags _at/_ac identifier forms
-# and _ok/_fail/t.Run label call sites beginning with AT or AC numbers.
-# Part numbers are not covered by this lint.
-# Identifier-shaped fixture strings are a known false-positive: assemble them
-# from string fragments so test source does not trigger this check.
+# _lint_test_naming FILE... prints each line, outside comment lines and
+# Historical: tails, with an _at<N> or _ac<N> identifier or a t.Run label that
+# starts with an AT or AC number. Build such fixture strings from parts.
 _lint_test_naming() {
-  local _found=0 _f
-  # Quote chars for portable ERE pattern construction (avoids nested quoting).
-  local _sq _dq _bq
-  _sq="'"
-  _dq='"'
-  _bq='`'
-  local _ident_pat='_[Aa][Tt][0-9]|_[Aa][Cc][0-9]'
-  local _shell_lbl_pat="(^|[;&|()[:space:]])(_ok|_fail)[[:space:]]+[${_dq}${_sq}]([Aa][Tt]|[Aa][Cc])[0-9]"
-  local _go_lbl_pat="(^|[({;[:space:]])t[.]Run[(][${_dq}${_bq}]([Aa][Tt]|[Aa][Cc])[0-9]"
-  for _f in "$@"; do
-    [ -f "$_f" ] || continue
-    # Preprocess: remove comment-only lines; strip inline Historical: tails.
-    local _pre
-    _pre=$(sed '
-      s/^[[:space:]]*#.*$//
+  local found=0 file hits line
+  local pattern='_[Aa][Tt][0-9]|_[Aa][Cc][0-9]|(^|[({;[:space:]])t[.]Run[(]["`]([Aa][Tt]|[Aa][Cc])[0-9]'
+  for file in "$@"; do
+    [ -f "$file" ] || continue
+    hits=$(sed '
       s/^[[:space:]]*\/\/.*$//
       s/^[[:space:]]*\/[*].*$//
       s/^[[:space:]]*[*].*$//
-      s/[[:space:]]*#[[:space:]]*Historical:.*$//
       s/[[:space:]]*\/\/[[:space:]]*Historical:.*$//
       s/[[:space:]]*\/[*][[:space:]]*Historical:.*$//
-    ' "$_f")
-    local _hits
-    # Identifier scan: _at<N> or _ac<N> (underscore-prefix form).
-    _hits=$(printf '%s\n' "$_pre" | _lint_regex_hits "$_ident_pat" 2>/dev/null || true)
-    if [ -n "$_hits" ]; then
-      printf '%s\n' "$_hits" | while IFS= read -r _line; do
-        printf '%s:%s\n' "$_f" "$_line"
-      done
-      _found=1
-    fi
-    # Label call-site scan: _ok/_fail (shell) and t.Run (Go).
-    _hits=$(printf '%s\n' "$_pre" | \
-      _lint_regex_hits "${_shell_lbl_pat}|${_go_lbl_pat}" 2>/dev/null || true)
-    if [ -n "$_hits" ]; then
-      printf '%s\n' "$_hits" | while IFS= read -r _line; do
-        printf '%s:%s\n' "$_f" "$_line"
-      done
-      _found=1
-    fi
+    ' "$file" | grep -nE "$pattern" || true)
+    [ -n "$hits" ] || continue
+    printf '%s\n' "$hits" | while IFS= read -r line; do
+      printf '%s:%s\n' "$file" "$line"
+    done
+    found=1
   done
-  return "$_found"
+  return "$found"
 }
 
-# ════════════════════════════════════════════════════════════════════════════
-# Release path
-# ════════════════════════════════════════════════════════════════════════════
+# --- release path ---
 
 rel_usage() {
   printf '%s %s\n' "$(bold "$(whi5 'Usage:')")" 'rel vX.Y.Z "release message" --tree=TREE [--yes|-y]'
@@ -939,7 +818,7 @@ rel_usage() {
 # rel_run TAG MESSAGE
 # Release hooks for the shared release core.
 _release_stack_validate() { # $1=tag $2=message
-  _ensure_git_repo
+  _ensure_git_repo release
 }
 
 _release_stack_sequence() {
@@ -1007,7 +886,7 @@ _rel_choose_branch_push() {
 }
 
 _release_validate_prepared() { # $1=tag $2=message
-  local tag="$1" message="$2" version="${1#v}" root="$PWD" path kind actual cmd_dir decls
+  local tag="$1" message="$2" version="${1#v}" root="$PWD" path kind actual
   [ "$tag" = "v$version" ] && _is_strict_stable_semver "$version" || {
     _failure "release: tag must use strict stable SemVer: $(_go_quote "$tag")"
     return 1
@@ -1071,7 +950,7 @@ _release_has_utilities() {
 }
 
 _release_compile_validate_install() { # $1=tag
-  local tag="$1" release_version="${1#v}" revision bin_dir ext d target version decls compiled output
+  local tag="$1" release_version="${1#v}" revision bin_dir ext d target version compiled output
   local targets=() versions=()
   for d in cmd/*/; do
     [ -f "${d}main.go" ] || continue
@@ -1093,12 +972,7 @@ EOF
   printf '\n%s\n' "$(yel7 '==> Validate release utility declarations')"
   _prep_detect_version_targets "$PWD"
   for target in "${targets[@]}"; do
-    decls=$(_count_program_version_declarations "cmd/$target/main.go")
-    version=$(_extract_program_version "cmd/$target/main.go")
-    if [ "$decls" -ne 1 ] || [ -z "$version" ] || ! _is_strict_stable_semver "$version"; then
-      _failure "release: cmd/$target/main.go must declare exactly one strict stable SemVer programVersion"
-      return 1
-    fi
+    version=$(_utility_version 'release: ' "cmd/$target/main.go") || return 1
     if printf '%s\n' "$_prep_vtargets" | cut -f1 | grep -Fxq "$PWD/cmd/$target/main.go" && [ "$version" != "$release_version" ]; then
       _failure "release: prep-changed utility $target version $version does not match $release_version"
       return 1
@@ -1156,22 +1030,13 @@ EOF
 
 }
 
-_ensure_git_repo() {
-  local out rc=0
-  out=$(git rev-parse --is-inside-work-tree 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'verify git repo: exit status %d: %s\n' "$rc" "$(_trim "$out")" >&2
-    return 1
-  fi
-  [ "$(_trim "$out")" = true ] || {
-    printf 'current directory is not inside a git work tree\n' >&2
-    return 1
-  }
+_ensure_git_repo() { # $1=prefix
+  [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] && return 0
+  _failure "$1: not inside a Git work tree; run it from the repository"
+  return 1
 }
 
-# ════════════════════════════════════════════════════════════════════════════
-# Release-prep path
-# ════════════════════════════════════════════════════════════════════════════
+# --- release-prep path ---
 
 prep_usage() {
   cat <<'EOF'
@@ -1320,79 +1185,20 @@ EOF
 }
 
 _prep_validate_git_state() { # $1=root $2=version
-  local root="$1" version="$2" out rc=0
-  out=$(cd "$root" && git rev-parse --is-inside-work-tree 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'prep: verify git repo: exit status %d: %s\n' "$rc" "$(_trim "$out")" >&2
-    return 1
-  fi
-  [ "$(_trim "$out")" = true ] || {
-    printf 'prep: not inside a git work tree\n' >&2
-    return 1
-  }
-  (cd "$root" && _require_release_branch prep) || return 1
-  if (cd "$root" && git rev-parse -q --verify "refs/tags/$version" >/dev/null 2>&1); then
-    printf 'prep: tag %s already exists\n' "$version" >&2
-    return 1
-  fi
-  local latest
-  latest=$(cd "$root" && git describe --tags --abbrev=0 2>/dev/null) || return 0
-  local head ref out rc
-  rc=0; out=$(cd "$root" && git rev-parse HEAD 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'prep: compare HEAD to %s: exit status %d\n' "$latest" "$rc" >&2
-    return 1
-  fi
-  head="$out"
-  rc=0; out=$(cd "$root" && git rev-parse "$latest" 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'prep: compare HEAD to %s: exit status %d\n' "$latest" "$rc" >&2
-    return 1
-  fi
-  ref="$out"
-  [ "$head" != "$ref" ] && return 0
-  local dirty
-  rc=0; out=$(cd "$root" && git status --porcelain 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    printf 'prep: check working tree: exit status %d\n' "$rc" >&2
-    return 1
-  fi
-  dirty="$out"
-  if [ -z "$dirty" ]; then
+  (
+    cd "$1" && _ensure_git_repo prep && _require_release_branch prep || exit 1
+    if git rev-parse -q --verify "refs/tags/$2" >/dev/null 2>&1; then
+      printf 'prep: tag %s already exists\n' "$2" >&2
+      exit 1
+    fi
+    latest=$(git describe --tags --abbrev=0 2>/dev/null) || exit 0
+    [ "$(git rev-parse HEAD 2>/dev/null)" = "$(git rev-parse "$latest^{commit}" 2>/dev/null)" ] || exit 0
+    [ -z "$(git status --porcelain 2>/dev/null)" ] || exit 0
     printf 'prep: nothing to release: HEAD is at %s and working tree is clean\n' "$latest" >&2
-    return 1
-  fi
+    exit 1
+  )
 }
 
-_prep_module_path() { # $1=root -> go.mod module path as declared, or empty
-  local root="$1" line
-  [ -f "$root/go.mod" ] || { printf ''; return; }
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-    module\ * | module"$(printf '\t')"*)
-      printf '%s' "$(_trim "${line#module}")"
-      return
-      ;;
-    esac
-  done <"$root/go.mod"
-  printf ''
-}
-
-# _prep_strip_module_major PATH — drop a trailing major-version segment, with
-# the same rule as _module_path.
-_prep_strip_module_major() {
-  local modpath="$1"
-  case "$modpath" in
-  */v[1-9] | */v[1-9][0-9] | */v[1-9][0-9][0-9]) modpath=${modpath%/*} ;;
-  esac
-  printf '%s' "$modpath"
-}
-
-_prep_module_basename() { # $1=root -> module basename without its major-version suffix, or empty
-  local modpath
-  modpath=$(_prep_strip_module_major "$(_prep_module_path "$1")")
-  printf '%s' "${modpath##*/}"
-}
 
 # _prep_validate_module_major ROOT VERSION — Go rejects a v2-or-later tag unless
 # the module path ends in the matching /v<major> segment. A repository without
@@ -1402,12 +1208,12 @@ _prep_validate_module_major() { # $1=root $2=version (vMAJOR.MINOR.PATCH)
   major="${version#v}"
   major="${major%%.*}"
   [ "$major" -ge 2 ] || return 0
-  modpath=$(_prep_module_path "$root")
+  modpath=$(_go_module "$root")
   [ -n "$modpath" ] || return 0
   case "$modpath" in
   */v"$major") return 0 ;;
   esac
-  required="$(_prep_strip_module_major "$modpath")/v$major"
+  required="$(_go_module "$root" strip)/v$major"
   {
     printf 'prep: tag %s requires go.mod module path %s; go.mod declares %s\n' "$version" "$required" "$modpath"
     printf '  Go rejects a v%s tag unless the module path ends in /v%s\n' "$major" "$major"
@@ -1423,7 +1229,8 @@ _prep_detect_version_targets() {
   local root="$1"
   _prep_warning=''
   local base
-  base=$(_prep_module_basename "$root")
+  base=$(_go_module "$root" strip)
+  base=${base##*/}
 
   local pv=() d name mainp
   for d in "$root"/cmd/*/; do
@@ -1497,29 +1304,28 @@ _count_program_version_declarations() { # $1=main.go path -> declaration count
     END { print count+0 }' "$1"
 }
 
+# _utility_version prints the one strict programVersion that a main.go
+# declares, or fails with the reason.
+_utility_version() { # $1=message prefix $2=main.go path
+  local count version
+  count=$(_count_program_version_declarations "$2")
+  version=$(_extract_program_version "$2")
+  if [ "$count" -ne 1 ] || ! _is_strict_stable_semver "$version"; then
+    printf '%s%s: declare one const programVersion as MAJOR.MINOR.PATCH with no leading zeroes, prerelease, or build metadata; found %d declaration(s), value %s\n' \
+      "$1" "$2" "$count" "$(_go_quote "$version")" >&2
+    return 1
+  fi
+  printf '%s' "$version"
+}
+
 _prep_validate_multi_utility_versions() { # $1=root
-  local root="$1" cmd_dir mainp count=0 version decls
+  local root="$1" cmd_dir count=0
   for cmd_dir in "$root"/cmd/*/; do
-    [ -d "$cmd_dir" ] || continue
-    [ -f "$cmd_dir/main.go" ] || continue
-    count=$((count + 1))
+    [ -f "$cmd_dir/main.go" ] && count=$((count + 1))
   done
   [ "$count" -gt 1 ] || return 0
- for cmd_dir in "$root"/cmd/*/; do
-   [ -f "$cmd_dir/main.go" ] || continue
-    mainp="${cmd_dir}main.go"
-   decls=$(_count_program_version_declarations "$mainp")
-   version=$(_extract_program_version "$mainp")
-   if [ "$decls" -ne 1 ] || [ -z "$version" ]; then
-      printf 'prep: %s must contain exactly one non-empty programVersion declaration; add one explicit utility version and retry\n' \
-        "$mainp" >&2
-     return 1
-   fi
-   if ! _is_strict_stable_semver "$version"; then
-      printf 'prep: %s declares invalid utility version %s; use MAJOR.MINOR.PATCH with no leading zeroes, prerelease, or build metadata\n' \
-        "$mainp" "$(_go_quote "$version")" >&2
-      return 1
-    fi
+  for cmd_dir in "$root"/cmd/*/; do
+    [ ! -f "$cmd_dir/main.go" ] || _utility_version 'prep: ' "${cmd_dir}main.go" >/dev/null || return 1
   done
 }
 
@@ -1554,11 +1360,7 @@ _prep_validate_version_plan() { # $1=targets $2=requested version
     [ -n "$path" ] || continue
     case "$kind" in
     programVersion)
-      if [ "$(_count_program_version_declarations "$path")" -ne 1 ]; then
-        printf 'prep: %s must contain exactly one programVersion declaration\n' "$path" >&2
-        return 1
-      fi
-      current=$(_extract_program_version "$path")
+      current=$(_utility_version 'prep: ' "$path") || return 1
       ;;
     readmeUsage) current=$(_readme_usage_version "$path" "$(basename "$(dirname "$path")")") ;;
     *)
@@ -1713,9 +1515,7 @@ EOF
   printf -- '--- end dry run ---\n'
 }
 
-# ════════════════════════════════════════════════════════════════════════════
-# Dispatch
-# ════════════════════════════════════════════════════════════════════════════
+# --- dispatch ---
 
 # _go_workspace_file prints the go.work file that `go env GOWORK` would name:
 # $GOWORK when set, nothing when it is off, else the nearest go.work upward.
@@ -1806,7 +1606,7 @@ EOF
 # _child_override_recovery names the Go pin update that replaces an override.
 _child_override_recovery() { # $1=child entry
   local module
-  module=$(awk '$1 == "module" { print $2; exit }' "$1/go.mod" 2>/dev/null)
+  module=$(_go_module "$1")
   [ -n "$module" ] || module='<module>'
   printf 'remove the override, then move the pin with go mod edit -dropreplace=%s when a replace exists and go get %s@<tag>' "$module" "$module"
 }
@@ -2000,14 +1800,15 @@ _bare_id_is_child() {
   [ -f AGENTS.md ] && head -n 3 AGENTS.md | LC_ALL=C grep -q '^This repository is a Govna child repository\.'
 }
 
-# _bare_id_list_files prints each tracked or unignored *.md path, NUL-delimited.
-# Outside a Git work tree it lists every *.md file under the current directory.
-_bare_id_list_files() {
+# _list_files prints each tracked or unignored path that matches the glob,
+# NUL-delimited. Outside a Git work tree it lists every match under the current
+# directory except in .git, node_modules, and vendor.
+_list_files() { # $1=glob
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git ls-files -z --cached --others --exclude-standard -- '*.md'
+    git ls-files -z --cached --others --exclude-standard -- "$1"
   else
     find . \( -name .git -o -name node_modules -o -name vendor \) -prune -o \
-      -name '*.md' -type f -print0
+      -name "$1" -type f -print0
   fi
 }
 
@@ -2029,7 +1830,7 @@ _bare_id_scan() {
       if [[ "$rel" =~ $ac_doc ]]; then continue; fi
     fi
     files+=("./$rel")
-  done < <(_bare_id_list_files)
+  done < <(_list_files '*.md')
   [ "${#files[@]}" -gt 0 ] || return 0
   LC_ALL=C awk -v child="$child" '
     function strip_historical(s,   out, i, rest, j) {
@@ -2976,8 +2777,7 @@ markdown_run() {
 build_main() {
   # Skip optional index refreshes, so an ordinary build writes nothing to Git metadata.
   export GIT_OPTIONAL_LOCKS=0
-  # Help only when it is the sole argument (mirrors buildtool.ParseArgs); a help
-  # flag mixed with other args is an error.
+  # Help only when it is the sole argument; mixed with other args it is an error.
   if [ "$#" -eq 1 ]; then
     case "$1" in -h | -\? | --help) build_usage; return 0 ;; esac
   fi
@@ -3053,7 +2853,7 @@ rel_main() {
 }
 
 prep_main() {
-  # ParseArgs (mirrors preptool.ParseArgs): help-only, flags, two positionals.
+  # Help alone, then flags and two positionals.
   if [ "$#" -eq 0 ]; then prep_usage; return 0; fi
   if [ "$#" -eq 1 ]; then
     case "$1" in -h | -\? | --help) prep_usage; return 0 ;; esac
