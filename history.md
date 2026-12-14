@@ -2,6 +2,38 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.28.0
+
+Added:
+- Each new `exchanges.jsonl` record can show the reviewer version and whether the call resumed a session.
+- The first reviewer call records parle's setup time. Claude reports request time, model time and turns.
+  For Codex, parle records the time to the first event and the number of completed commands.
+- A missing measurement leaves its field out. A measured zero stays in the record.
+
+Changed:
+- `parle ask`, `parle end` and limit messages show minutes and seconds to three decimal places, as in
+  `1m 56.258s`.
+- `PARLE_LIMIT_MS` and `PARLE_WINDOW_MS` take positive whole milliseconds. The defaults remain ten minutes
+  per call and thirty minutes per exchange.
+- A nonempty `PARLE_LIMIT` or `PARLE_WINDOW` stops `ask` and `compare` with instructions to change the setting.
+  This prevents an old value in seconds from silently shortening a limit.
+
+Deferred:
+- Measure the time spent after the answer, in `parle end` and in each local step.
+
+Decisions:
+- Store measured times in milliseconds, print them to the millisecond and read both time limits in
+  milliseconds. Keep the age in `parle sweep HOURS` in hours.
+- Reconsider the default effort and whether to pin a reviewer model. Keep the current defaults until
+  measurements support a change.
+
+Risks:
+- Check the new fields in `exchanges.jsonl` after a real ask of each reviewer. Codex passed.
+  The Claude spending limit stopped the call. Check `setup_ms`, `resumed`, `cli_version` and the timing
+  and turn fields Claude reports after the next successful ask.
+- Check the times on the answer line and the `parle end` total. Both passed in a live exchange with
+  the new build before release.
+
 ## v0.27.1
 
 Changed:

@@ -118,6 +118,7 @@ The ask syntax is `parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f P
 - Every other line parle prints goes to stderr.
   After each answer, stderr names the reviewer and its model, for attribution, then the calls and time left in the
   exchange, and a reminder of how to handle the answer.
+- parle prints each time span as minutes and seconds to the millisecond, such as `1m 56.258s` or `0m 0.042s`.
 - REVIEWER is `claude` or `codex`, the caller's own type included.
 - Without REVIEWER, parle keeps the caller's current reviewer; for a new session it asks the other agent type,
   so the review adds a second model's blind spots.
@@ -133,7 +134,8 @@ The ask syntax is `parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f P
 An exchange runs from a caller's first ask until `parle end`:
 
 - It allows 5 asks; set `PARLE_ASKS` to change that.
-- Its deadline is 1800 seconds after the first ask; set `PARLE_WINDOW` in seconds to change it.
+- Its deadline is 30 minutes after the first ask; set `PARLE_WINDOW_MS` in whole milliseconds to change it.
+  The default is 1800000.
   Each reviewer call, a fallback included, stops at the deadline if it is still running.
 - An ask counts once it reaches a reviewer, even when the call fails or falls back.
 - A spent exchange refuses the ask with exit status 3 and one stderr line that starts
@@ -169,7 +171,7 @@ parle compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUT
 - It never falls back to another agent type, runs the second review even when the first fails, and exits non-zero
   when either review or either retirement fails.
 - An interrupt or termination signal stops further reviews and still retires each started session.
-- One comparison can take up to twice `PARLE_LIMIT`, plus cleanup time.
+- One comparison can take up to twice `PARLE_LIMIT_MS`, plus cleanup time.
 - `compare` is a separate comparison operation, so it neither uses nor is limited by the caller's exchange.
 - parle writes the reviewer's answer to a new ANSWER file, or to stdout without one.
 - The caller's first ask starts its reviewer session; each later ask resumes it.
@@ -361,7 +363,12 @@ The rules let the caller read and write any file in any `parle.*` folder directl
   Codex config sets; admin guidance that must coexist belongs in `additional_developer_instructions`.
 - An interrupt or termination signal stops an ask, removes the copies, and keeps the reviewer session for the next
   ask to resume; a stopped ask never falls back.
-- Each call has a ten-minute limit; set `PARLE_LIMIT` in seconds to change it.
+- Each call has a ten-minute limit; set `PARLE_LIMIT_MS` in whole milliseconds to change it.
+  The default is 600000.
+- `ask` and `compare` stop when the old `PARLE_LIMIT` or `PARLE_WINDOW` is set, and name the new setting.
+  Those held seconds, and parle never reads them as milliseconds.
+  An empty setting, old or new, counts as unset.
+  `end`, `answer`, and `sweep` read no time setting.
 - State lives under `$PARLE_STATE`, else `$XDG_STATE_HOME/parle`, else `~/.local/state/parle`, readable only by its
   owner.
 - `memory.json` there holds each memory file that `ask -d` found: its folder, path, size, and modified time.
@@ -372,6 +379,16 @@ The rules let the caller read and write any file in any `parle.*` folder directl
   when it reports none, as Codex does.
 - `effort` is the reviewer's effort level, and `error` is the error the reviewer reported, such as a usage
   limit, shortened to 300 bytes.
+- Each line also shows where the ask's time went. parle leaves a field out only when its value is unknown.
+  - `duration_ms` is the time of the reviewer call.
+  - `setup_ms` is parle's own time before that call. Only the command's first reviewer call has it; a
+    fallback's second reviewer and a `compare` run's second side leave it out.
+  - A Claude reviewer adds `time_to_request_ms`, `api_ms` (the time spent in model calls), and `turns`, as
+    Claude reports them.
+  - A Codex reviewer adds `first_event_ms`, the time until parle saw its first event, which can read about
+    10 ms late, and `commands`, the number of commands it completed.
+  - `resumed` says whether parle asked the CLI to resume a session, and `cli_version` is the version line
+    the CLI printed.
 
 ## Governance
 

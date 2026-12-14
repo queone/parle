@@ -20,8 +20,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -36,6 +38,7 @@ if [ "$1" = --version ]; then
 	hang) exec sleep 30 ;;
 	esac
 	echo "${FAKE_VERSION:-fake 1.0}"
+	[ "$FAKE_VERSION_MODE" = vanish ] && rm -f "$0"
 	exit 0
 fi
 n=$(ls "$FAKE_LOG" | grep -c '^claude-.*\.args$')
@@ -56,7 +59,7 @@ sleep) exec sleep 5 ;;
 limit) printf '{"type":"result","is_error":true,"result":"You have hit your limit"}\n'; exit 1 ;;
 esac
 [ "$FAKE_FAIL_CLAUDE" = 1 ] && { echo boom >&2; exit 3; }
-printf '{"type":"result","is_error":false,"result":"claude answer","usage":{"input_tokens":10,"cache_creation_input_tokens":2,"cache_read_input_tokens":5,"output_tokens":7},"modelUsage":{"claude-test-model":{}}}\n'
+printf '{"type":"result",%s"is_error":false,"result":"claude answer","usage":{"input_tokens":10,"cache_creation_input_tokens":2,"cache_read_input_tokens":5,"output_tokens":7},"modelUsage":{"claude-test-model":{}}}\n' "$FAKE_CLAUDE_EXTRA"
 `
 
 const fakeCodex = `#!/bin/sh
@@ -68,6 +71,7 @@ if [ "$1" = --version ]; then
 	hang) exec sleep 30 ;;
 	esac
 	echo "${FAKE_VERSION:-fake 1.0}"
+	[ "$FAKE_VERSION_MODE" = vanish ] && rm -f "$0"
 	exit 0
 fi
 if [ "$1" = archive ]; then
@@ -93,6 +97,7 @@ echo codex >> "$FAKE_LOG/order"
 [ -n "$FAKE_MUTATE" ] && printf 'changed\n' > "$FAKE_MUTATE"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
+[ -n "$FAKE_FIRST_DELAY" ] && sleep "$FAKE_FIRST_DELAY"
 echo '{"type":"thread.started","thread_id":"thread-1"}'
 [ -n "$FAKE_DELAY_CODEX" ] && sleep "$FAKE_DELAY_CODEX"
 [ "$FAKE_FAIL_CODEX" = 1 ] && { echo boom >&2; exit 3; }
@@ -103,7 +108,11 @@ codex-limit)
 	echo '{"type":"error","message":"usage limit reached"}'
 	echo '{"type":"turn.failed","error":{"message":"You have hit your usage limit; try again at 2:22 PM."}}'
 	exit 1 ;;
+linger)
+	sleep 5 &
+	;;
 esac
+[ -n "$FAKE_EVENTS" ] && printf '%s\n' "$FAKE_EVENTS"
 printf 'codex answer' > "$out"
 echo '{"type":"turn.completed","usage":{"input_tokens":20,"cached_input_tokens":4,"output_tokens":9}}'
 `
@@ -159,7 +168,8 @@ func newFakeEnv(t *testing.T) *fakeEnv {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, "claude-config"))
 	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "")
 	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX", "FAKE_MUTATE", "FAKE_DELAY_CODEX",
-		"FAKE_CHECK", "FAKE_VERSION", "FAKE_VERSION_MODE", "FAKE_WAIT", "FAKE_ARCHIVE_SWAP"} {
+		"FAKE_CHECK", "FAKE_VERSION", "FAKE_VERSION_MODE", "FAKE_WAIT", "FAKE_ARCHIVE_SWAP",
+		"FAKE_CLAUDE_EXTRA", "FAKE_FIRST_DELAY", "FAKE_EVENTS"} {
 		t.Setenv(v, "")
 	}
 	request := filepath.Join(work, "request.md")
@@ -774,12 +784,93 @@ func TestStateRootAndLimitFromEnvironment(t *testing.T) {
 	if d, err := LimitFrom(env(map[string]string{})); err != nil || d != 10*time.Minute {
 		t.Errorf("default limit = %v, %v", d, err)
 	}
-	if d, err := LimitFrom(env(map[string]string{"PARLE_LIMIT": "30"})); err != nil || d != 30*time.Second {
-		t.Errorf("limit 30 = %v, %v", d, err)
+	if d, err := LimitFrom(env(map[string]string{"PARLE_LIMIT_MS": "1500"})); err != nil || d != 1500*time.Millisecond {
+		t.Errorf("limit 1500 = %v, %v", d, err)
 	}
-	for _, bad := range []string{"0", "-1", "5m"} {
-		if _, err := LimitFrom(env(map[string]string{"PARLE_LIMIT": bad})); err == nil {
-			t.Errorf("PARLE_LIMIT=%q accepted", bad)
+	for _, bad := range []string{"0", "-1", "5m", "1.5", "600,000", "+1500", " 1500", "1500 "} {
+		if _, err := LimitFrom(env(map[string]string{"PARLE_LIMIT_MS": bad})); err == nil || !strings.Contains(err.Error(), "PARLE_LIMIT_MS") ||
+			!strings.Contains(err.Error(), "not a positive whole number of milliseconds") {
+			t.Errorf("PARLE_LIMIT_MS=%q = %v", bad, err)
+		}
+	}
+}
+
+func TestTimeSettingsRefuseAValueTooLargeToHold(t *testing.T) {
+	env := func(k, v string) func(string) string {
+		return func(name string) string {
+			if name == k {
+				return v
+			}
+			return ""
+		}
+	}
+	// 9223372036854 ms is the largest span parle can hold.
+	if d, err := LimitFrom(env("PARLE_LIMIT_MS", "9223372036854")); err != nil || d != 9223372036854*time.Millisecond {
+		t.Errorf("the largest limit = %v, %v", d, err)
+	}
+	for _, big := range []string{"9223372036855", "9223372036854775807", "99999999999999999999999"} {
+		if _, err := LimitFrom(env("PARLE_LIMIT_MS", big)); err == nil || !strings.Contains(err.Error(), "PARLE_LIMIT_MS") || !strings.Contains(err.Error(), "too large") {
+			t.Errorf("PARLE_LIMIT_MS=%s = %v, want it refused as too large", big, err)
+		}
+		if _, err := WindowFrom(env("PARLE_WINDOW_MS", big)); err == nil || !strings.Contains(err.Error(), "PARLE_WINDOW_MS") || !strings.Contains(err.Error(), "too large") {
+			t.Errorf("PARLE_WINDOW_MS=%s = %v, want it refused as too large", big, err)
+		}
+	}
+}
+
+func TestASetOldTimeSettingIsRefusedWithItsNewForm(t *testing.T) {
+	both := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	cases := []struct {
+		read            func(func(string) string) (time.Duration, error)
+		old, name, want string
+	}{
+		{LimitFrom, "PARLE_LIMIT", "PARLE_LIMIT_MS", "PARLE_LIMIT_MS=600000"},
+		{WindowFrom, "PARLE_WINDOW", "PARLE_WINDOW_MS", "PARLE_WINDOW_MS=1800000"},
+	}
+	for _, c := range cases {
+		value := strings.TrimSuffix(strings.SplitN(c.want, "=", 2)[1], "000")
+		// The old name is refused even beside a valid new one, so it is never
+		// read as milliseconds and never ignored in silence.
+		for _, vars := range []map[string]string{{c.old: value}, {c.old: value, c.name: "5000"}} {
+			if d, err := c.read(both(vars)); err == nil || d != 0 || !strings.Contains(err.Error(), c.old+" is no longer read") || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%v = %v, %v, want a refusal that holds %s", vars, d, err, c.want)
+			}
+		}
+		// A value that cannot be converted gets the two names and no value.
+		for _, bad := range []string{"soon", "0", "-5", "+600", "9223372036854775807", "99999999999999999999999"} {
+			_, err := c.read(both(map[string]string{c.old: bad}))
+			if err == nil || !strings.Contains(err.Error(), c.old+" is no longer read") || !strings.Contains(err.Error(), "set "+c.name+" in whole milliseconds") ||
+				strings.Contains(err.Error(), "=") {
+				t.Errorf("%s=%s = %v, want both names and no value", c.old, bad, err)
+			}
+		}
+		// An empty setting counts as unset, old or new, as for every other parle setting.
+		want, _ := c.read(both(nil))
+		if d, err := c.read(both(map[string]string{c.old: "", c.name: ""})); err != nil || d != want {
+			t.Errorf("empty %s and %s = %v, %v, want the default %v", c.old, c.name, d, err, want)
+		}
+	}
+}
+
+func TestEveryPrintedTimeSpanHasMinutesAndSecondsToTheMillisecond(t *testing.T) {
+	cases := []struct {
+		d    time.Duration
+		want string
+	}{
+		{0, "0m 0.000s"},
+		{42 * time.Millisecond, "0m 0.042s"},
+		{59999 * time.Millisecond, "0m 59.999s"},
+		{116258 * time.Millisecond, "1m 56.258s"},
+		{600000 * time.Millisecond, "10m 0.000s"},
+		{7200000 * time.Millisecond, "120m 0.000s"},
+		{1500 * time.Microsecond, "0m 0.002s"},
+		{1499 * time.Microsecond, "0m 0.001s"},
+		{59999600 * time.Microsecond, "1m 0.000s"},
+		{-time.Second, "0m 0.000s"},
+	}
+	for _, c := range cases {
+		if got := took(c.d); got != c.want {
+			t.Errorf("took(%d ns) = %q, want %q", c.d, got, c.want)
 		}
 	}
 }
@@ -1535,7 +1626,7 @@ func TestDeadlineRefusesAnAskAtExactlyTheWindow(t *testing.T) {
 	}
 	set(t0.Add(1800 * time.Second))
 	err := Ask(context.Background(), e.cfg, caller, "claude", "", e.request, e.answer())
-	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "30m since the first ask" {
+	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "30m 0.000s since the first ask" {
 		t.Fatalf("ask at 1800s = %v, want the deadline", err)
 	}
 	if e.calls("claude") != 2 {
@@ -1557,7 +1648,7 @@ func TestDeadlineStopsARunningCall(t *testing.T) {
 	t.Setenv("FAKE_MODE", "sleep")
 	start := time.Now()
 	err := Ask(context.Background(), e.cfg, caller, "", "", e.request, e.answer())
-	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "3s since the first ask" {
+	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "0m 3.000s since the first ask" {
 		t.Fatalf("slow ask = %v, want the deadline", err)
 	}
 	if waited := time.Since(start); waited > 4500*time.Millisecond {
@@ -1573,11 +1664,16 @@ func TestDeadlineStopsARunningCall(t *testing.T) {
 
 func TestCallLimitShorterThanTheDeadlineKeepsItsTimeout(t *testing.T) {
 	e := newFakeEnv(t)
-	e.cfg.Limit = time.Second
+	e.cfg.Limit = 1500 * time.Millisecond
 	t.Setenv("FAKE_MODE", "sleep")
+	start := time.Now()
 	err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer())
-	if err == nil || isLimit(err) || !strings.Contains(err.Error(), "exceeded its 1s limit") {
-		t.Errorf("err = %v, want the PARLE_LIMIT timeout", err)
+	if err == nil || isLimit(err) || !strings.Contains(err.Error(), "exceeded its 0m 1.500s limit") || !strings.Contains(err.Error(), "raise PARLE_LIMIT_MS or") {
+		t.Errorf("err = %v, want the PARLE_LIMIT_MS timeout", err)
+	}
+	// The fake sleeps 5 seconds, so the limit is what ended the call.
+	if waited := time.Since(start); waited >= 3*time.Second {
+		t.Errorf("the call ended after %s, want under 3s", waited)
 	}
 }
 
@@ -1731,7 +1827,7 @@ func TestEqualLimitsEndAsTheExchangeDeadline(t *testing.T) {
 	e.cfg.Limit, e.cfg.Window = 2*time.Second, 2*time.Second
 	t.Setenv("FAKE_MODE", "sleep")
 	err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "claude", "", e.request, e.answer())
-	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "2s since the first ask" {
+	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "0m 2.000s since the first ask" {
 		t.Errorf("err = %v, want the deadline when both limits end together", err)
 	}
 }
@@ -1746,7 +1842,7 @@ func TestFallbackStopsAtTheOriginalDeadline(t *testing.T) {
 	start := time.Now()
 	err := Ask(context.Background(), e.cfg, caller, "", "", e.request, e.answer())
 	waited := time.Since(start)
-	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "4s since the first ask" {
+	if le, ok := errors.AsType[*LimitError](err); !ok || le.Reason != "0m 4.000s since the first ask" {
 		t.Fatalf("err = %v, want the deadline", err)
 	}
 	if e.calls("codex") != 1 || e.calls("claude") != 1 {
@@ -1899,7 +1995,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if err := Ask(context.Background(), e.cfg, mustCaller(t, "codex:t1"), "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	want := "parle: answered by claude (claude-test-model); call 1 of 5 took 0s; 0s since the first ask, 30m left\n" + reminder + "\n"
+	want := "parle: answered by claude (claude-test-model); call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n" + reminder + "\n"
 	if errOut.String() != want {
 		t.Errorf("stderr = %q, want %q", errOut.String(), want)
 	}
@@ -1907,7 +2003,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; call 1 of 5 took 0s; 0s since the first ask, 30m left\n") {
+	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n") {
 		t.Errorf("codex stderr = %q", errOut.String())
 	}
 	if answer := readTrim(e.lastAnswer()); strings.Contains(answer, "parle:") {
@@ -1929,10 +2025,11 @@ func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
 	e.cfg.Stderr, e.cfg.Stdout = &errOut, &out
 	t0 := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	start, before := t0, 0
-	// Each reviewer call takes 42s: the clock moves once the fake CLI has run.
+	// Each reviewer call takes 116,258 ms: the clock moves once the fake CLI has run.
+	const call = 116258 * time.Millisecond
 	e.cfg.Now = func() time.Time {
 		if e.calls("codex") > before {
-			return start.Add(42 * time.Second)
+			return start.Add(call)
 		}
 		return start
 	}
@@ -1940,21 +2037,22 @@ func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
 	if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if want := "call 1 of 5 took 42s; 42s since the first ask, 29m left\n"; !strings.Contains(errOut.String(), want) {
+	if want := "call 1 of 5 took 1m 56.258s; 1m 56.258s since the first ask, 28m 3.742s left\n"; !strings.Contains(errOut.String(), want) {
 		t.Errorf("first answer line = %q, want %q", errOut.String(), want)
 	}
 	errOut.Reset()
-	start, before = t0.Add(5*time.Minute), 1
+	// The second call ends 234 seconds after the first ask began.
+	start, before = t0.Add(234*time.Second-call), 1
 	if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if want := "call 2 of 5 took 42s; 5m42s since the first ask, 24m left\n"; !strings.Contains(errOut.String(), want) {
+	if want := "call 2 of 5 took 1m 56.258s; 3m 54.000s since the first ask, 26m 6.000s left\n"; !strings.Contains(errOut.String(), want) {
 		t.Errorf("second answer line = %q, want %q", errOut.String(), want)
 	}
 	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "parle: the exchange took 5m42s and used 2 asks\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "parle: the exchange took 3m 54.000s and used 2 asks\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("end printed %q, want it to end with %q", out.String(), want)
 	}
 	// One ask reads as singular; an end without an exchange prints no total.
@@ -1969,7 +2067,7 @@ func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
 	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "parle: the exchange took 42s and used 1 ask\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "parle: the exchange took 1m 56.258s and used 1 ask\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("end after one ask printed %q, want it to end with %q", out.String(), want)
 	}
 	out.Reset()
@@ -1993,22 +2091,19 @@ func TestExchangeLimitsReadTheirVariables(t *testing.T) {
 	if n, err := AsksFrom(env("PARLE_ASKS", "5")); n != 5 || err != nil {
 		t.Errorf("PARLE_ASKS=5 = %d, %v", n, err)
 	}
-	if d, err := WindowFrom(env("PARLE_WINDOW", "")); d != 30*time.Minute || err != nil {
+	if d, err := WindowFrom(env("PARLE_WINDOW_MS", "")); d != 30*time.Minute || err != nil {
 		t.Errorf("default window = %s, %v", d, err)
 	}
-	if d, err := WindowFrom(env("PARLE_WINDOW", "90")); d != 90*time.Second || err != nil {
-		t.Errorf("PARLE_WINDOW=90 = %s, %v", d, err)
+	if d, err := WindowFrom(env("PARLE_WINDOW_MS", "60000")); d != 60000*time.Millisecond || err != nil {
+		t.Errorf("PARLE_WINDOW_MS=60000 = %s, %v", d, err)
 	}
 	for _, bad := range []string{"0", "-1", "x", "9223372036854775807"} {
 		if _, err := AsksFrom(env("PARLE_ASKS", bad)); err == nil && bad != "9223372036854775807" {
 			t.Errorf("PARLE_ASKS=%s accepted", bad)
 		}
-		if _, err := WindowFrom(env("PARLE_WINDOW", bad)); err == nil || !strings.Contains(err.Error(), "PARLE_WINDOW") {
-			t.Errorf("PARLE_WINDOW=%s = %v", bad, err)
+		if _, err := WindowFrom(env("PARLE_WINDOW_MS", bad)); err == nil || !strings.Contains(err.Error(), "PARLE_WINDOW_MS") {
+			t.Errorf("PARLE_WINDOW_MS=%s = %v", bad, err)
 		}
-	}
-	if span(90*time.Second) != "90s" || span(10*time.Minute) != "10m" || left(59*time.Second) != "59s" || left(-time.Second) != "0s" || left(150*time.Second) != "2m" {
-		t.Error("span or left prints the wrong form")
 	}
 }
 
@@ -3140,7 +3235,7 @@ func TestVersionProbeStopsAtItsDefaultLimit(t *testing.T) {
 	start := time.Now()
 	_, err := probeVersion(context.Background(), bin, limit)
 	took := time.Since(start)
-	if err == nil || !strings.Contains(err.Error(), "did not finish within 10s") {
+	if err == nil || !strings.Contains(err.Error(), "did not finish within 0m 10.000s") {
 		t.Errorf("hanging probe: %v", err)
 	}
 	if took < limit || took > limit+time.Second {
@@ -5350,5 +5445,250 @@ func TestSweepKeepsAFolderSwappedIntoAnOldName(t *testing.T) {
 	}
 	if stdout != "" || !strings.Contains(stderr, "parle: kept "+dir+": incomplete cleanup: folder changed during cleanup") {
 		t.Errorf("sweep printed %q and %q", stdout, stderr)
+	}
+}
+
+// exchangeMaps reads each line of exchanges.jsonl as a map, so a test can
+// tell a key that is left out from one that holds zero.
+func exchangeMaps(t *testing.T, root string) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, exchangesFile))
+	requireOK(t, err)
+	var recs []map[string]any
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(data), "\n"), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad record %q: %v", line, err)
+		}
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
+// lastExchange returns the newest line of exchanges.jsonl.
+func lastExchange(t *testing.T, root string) map[string]any {
+	t.Helper()
+	recs := exchangeMaps(t, root)
+	return recs[len(recs)-1]
+}
+
+// wantKeys checks each named key of rec: a float64 value must match, and nil
+// means the key must be left out.
+func wantKeys(t *testing.T, rec map[string]any, want map[string]any) {
+	t.Helper()
+	for key, value := range want {
+		got, ok := rec[key]
+		if value == nil && ok {
+			t.Errorf("record holds %s = %v, want no key", key, got)
+		}
+		if value != nil && (!ok || got != value) {
+			t.Errorf("record holds %s = %v (present %v), want %v", key, got, ok, value)
+		}
+	}
+}
+
+func TestClaudeRecordCarriesTheTimingClaudeReports(t *testing.T) {
+	cases := []struct {
+		name, extra string
+		want        map[string]any
+	}{
+		{"all three", `"duration_api_ms":4200,"num_turns":7,"time_to_request_ms":90,`,
+			map[string]any{"api_ms": 4200.0, "turns": 7.0, "time_to_request_ms": 90.0}},
+		{"none", "", map[string]any{"api_ms": nil, "turns": nil, "time_to_request_ms": nil}},
+		{"fractions round to the nearest", `"duration_api_ms":4200.6,"num_turns":7,"time_to_request_ms":0.4,`,
+			map[string]any{"api_ms": 4201.0, "turns": 7.0, "time_to_request_ms": 0.0}},
+		{"null, zero, and not a number", `"duration_api_ms":null,"num_turns":0,"time_to_request_ms":"soon",`,
+			map[string]any{"api_ms": nil, "turns": 0.0, "time_to_request_ms": nil}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newFakeEnv(t)
+			t.Setenv("FAKE_CLAUDE_EXTRA", c.extra)
+			requireOK(t, Ask(context.Background(), e.cfg, mustCaller(t, "codex:c1"), "claude", "", e.request, e.answer()))
+			rec := lastExchange(t, e.cfg.StateRoot)
+			wantKeys(t, rec, c.want)
+			// A Claude record never holds the Codex fields.
+			wantKeys(t, rec, map[string]any{"first_event_ms": nil, "commands": nil})
+		})
+	}
+}
+
+func TestCodexRecordCountsCompletedCommands(t *testing.T) {
+	const command = `{"type":"item.completed","item":{"id":"i","type":"command_execution","command":"ls","exit_code":0}}`
+	cases := []struct {
+		name, events string
+		want         any
+	}{
+		{"two completed", strings.Join([]string{
+			`{"type":"item.started","item":{"id":"i","type":"command_execution"}}`, command, command,
+			`{"type":"item.completed","item":{"id":"m","type":"agent_message","text":"done"}}`}, "\n"), 2.0},
+		{"none", "", 0.0},
+		{"a blank line", command + "\n\n" + command, 2.0},
+		{"a line that does not parse", command + "\nnot json", nil},
+		{"a completed item with no type", command + "\n" + `{"type":"item.completed","item":{"id":"i"}}`, nil},
+		{"a completed item that is no object", command + "\n" + `{"type":"item.completed","item":"gone"}`, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newFakeEnv(t)
+			t.Setenv("FAKE_EVENTS", c.events)
+			requireOK(t, Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()))
+			rec := lastExchange(t, e.cfg.StateRoot)
+			wantKeys(t, rec, map[string]any{"commands": c.want})
+			// A Codex record never holds the Claude fields.
+			wantKeys(t, rec, map[string]any{"api_ms": nil, "turns": nil, "time_to_request_ms": nil})
+		})
+	}
+}
+
+func TestCodexEventsCutShortLeaveTheCommandCountUnknown(t *testing.T) {
+	const events = `{"type":"thread.started","thread_id":"thread-1"}` + "\n" +
+		`{"type":"item.completed","item":{"type":"command_execution"}}` + "\n"
+	whole := parseCodexEvents(strings.NewReader(events))
+	if whole.commands == nil || *whole.commands != 1 {
+		t.Fatalf("a whole stream counted %v commands, want 1", whole.commands)
+	}
+	cut := parseCodexEvents(io.MultiReader(strings.NewReader(events), iotest.ErrReader(errors.New("read failed"))))
+	if cut.commands != nil {
+		t.Errorf("a stream that could not be read to its end counted %d commands, want unknown", *cut.commands)
+	}
+	if cut.id != "thread-1" {
+		t.Errorf("a cut stream lost its session id: %q", cut.id)
+	}
+	// An item of an unexpected shape must not hide the rest of its event.
+	odd := parseCodexEvents(strings.NewReader(`{"type":"thread.started","thread_id":"thread-2","item":7}` + "\n" +
+		`{"type":"turn.completed","item":"x","usage":{"input_tokens":20,"output_tokens":9}}` + "\n" +
+		`{"type":"turn.failed","item":[],"error":{"message":"limit"}}` + "\n"))
+	if odd.id != "thread-2" || odd.inputTokens != 20 || odd.outputTokens != 9 || odd.failure != "limit" {
+		t.Errorf("events with an odd item lost values: %+v", odd)
+	}
+}
+
+func TestCodexRecordTimesItsFirstEvent(t *testing.T) {
+	e := newFakeEnv(t)
+	// The fake waits 0.3s before its first event and 0.5s after it, so a watch
+	// that looked only when the call ended would report the whole call.
+	t.Setenv("FAKE_FIRST_DELAY", "0.3")
+	t.Setenv("FAKE_DELAY_CODEX", "0.5")
+	requireOK(t, Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()))
+	rec := lastExchange(t, e.cfg.StateRoot)
+	first, ok := rec["first_event_ms"].(float64)
+	if total, _ := rec["duration_ms"].(float64); !ok || first < 300 || total-first < 400 {
+		t.Errorf("first_event_ms = %v (present %v) with duration_ms %v, want at least 300 and at least 400 below the duration", first, ok, total)
+	}
+}
+
+func TestCodexChildHoldingStdoutNeitherFailsNorDelaysTheAsk(t *testing.T) {
+	e := newFakeEnv(t)
+	t.Setenv("FAKE_MODE", "linger")
+	start := time.Now()
+	err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer())
+	if took := time.Since(start); err != nil || took >= 2*time.Second {
+		t.Errorf("ask with a child holding stdout took %s and returned %v, want success in under 2s", took, err)
+	}
+	wantKeys(t, lastExchange(t, e.cfg.StateRoot), map[string]any{"exit_code": 0.0, "commands": 0.0})
+}
+
+func TestSetupTimeEndsWhereTheCallTimeStarts(t *testing.T) {
+	e := newFakeEnv(t)
+	// The clock stands still, except for one step before the reviewer call
+	// and one during it: the fake reviewer writes the order file as it runs.
+	base := time.Now()
+	var registered atomic.Bool
+	order := filepath.Join(e.log, "order")
+	e.cfg.Now = func() time.Time {
+		now := base
+		if registered.Load() {
+			now = now.Add(1500 * time.Millisecond)
+		}
+		if exists(order) {
+			now = now.Add(700 * time.Millisecond)
+		}
+		return now
+	}
+	e.cfg.hook = func(event, name string) {
+		if event == "registering" {
+			registered.Store(true)
+		}
+	}
+	requireOK(t, Ask(context.Background(), e.cfg, mustCaller(t, "codex:c1"), "claude", "", e.request, e.answer()))
+	wantKeys(t, lastExchange(t, e.cfg.StateRoot), map[string]any{"setup_ms": 1500.0, "duration_ms": 700.0})
+}
+
+func TestOnlyTheFirstReviewerCallRecordsSetupTime(t *testing.T) {
+	hasSetup := func(rec map[string]any) bool { _, ok := rec["setup_ms"]; return ok }
+	t.Run("fallback after a failed first ask", func(t *testing.T) {
+		e := newFakeEnv(t)
+		e.cfg.Stderr = io.Discard
+		t.Setenv("FAKE_FAIL_CODEX", "1")
+		requireOK(t, Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, e.answer()))
+		recs := exchangeMaps(t, e.cfg.StateRoot)
+		if len(recs) != 2 || !hasSetup(recs[0]) || hasSetup(recs[1]) || recs[1]["fallback"] != true {
+			t.Errorf("records = %v, want setup_ms on the failed codex call only", recs)
+		}
+	})
+	t.Run("fallback because the other CLI is missing", func(t *testing.T) {
+		e := newFakeEnv(t)
+		e.cfg.Stderr = io.Discard
+		requireOK(t, os.Remove(filepath.Join(e.bin, "codex")))
+		requireOK(t, Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, e.answer()))
+		recs := exchangeMaps(t, e.cfg.StateRoot)
+		if len(recs) != 1 || !hasSetup(recs[0]) || recs[0]["fallback"] != true {
+			t.Errorf("records = %v, want setup_ms on the one fallback call", recs)
+		}
+	})
+	t.Run("compare", func(t *testing.T) {
+		e := newFakeEnv(t)
+		_, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"))
+		requireOK(t, err)
+		recs := exchangeMaps(t, e.cfg.StateRoot)
+		if len(recs) != 2 || !hasSetup(recs[0]) || hasSetup(recs[1]) {
+			t.Errorf("records = %v, want setup_ms on the first side only", recs)
+		}
+	})
+}
+
+func TestRecordSaysWhetherTheAskResumedAndWhichCLIRan(t *testing.T) {
+	e := newFakeEnv(t)
+	t.Setenv("FAKE_VERSION", "fake 2.5 (test)")
+	caller := mustCaller(t, "codex:c1")
+	ask := func(c Caller) error {
+		return Ask(context.Background(), e.cfg, c, "claude", "", e.request, e.answer())
+	}
+	requireOK(t, ask(caller))
+	wantKeys(t, lastExchange(t, e.cfg.StateRoot), map[string]any{"resumed": false, "cli_version": "fake 2.5 (test)"})
+	requireOK(t, ask(caller))
+	wantKeys(t, lastExchange(t, e.cfg.StateRoot), map[string]any{"resumed": true, "cli_version": "fake 2.5 (test)"})
+
+	t.Setenv("FAKE_FAIL_CLAUDE", "1")
+	if err := ask(caller); err == nil {
+		t.Fatal("the failing resumed ask succeeded")
+	}
+	wantKeys(t, lastExchange(t, e.cfg.StateRoot), map[string]any{"resumed": true, "exit_code": 3.0, "cli_version": "fake 2.5 (test)"})
+
+	// The fake removes itself after the version probe, so the CLI never starts.
+	t.Setenv("FAKE_FAIL_CLAUDE", "")
+	t.Setenv("FAKE_VERSION_MODE", "vanish")
+	if err := ask(mustCaller(t, "codex:c2")); err == nil || !strings.Contains(err.Error(), "start claude") {
+		t.Fatalf("ask with a CLI that cannot start: %v", err)
+	}
+	wantKeys(t, lastExchange(t, e.cfg.StateRoot), map[string]any{"resumed": nil, "exit_code": -1.0, "cli_version": "fake 2.5 (test)"})
+}
+
+func TestAnAskLeavesOldExchangeLinesUnchanged(t *testing.T) {
+	e := newFakeEnv(t)
+	const old = `{"time":"2026-12-01T10:00:00Z","caller":"claude","reviewer":"codex","kind":"different",` +
+		`"duration_ms":81000,"exit_code":0,"choice":"default","request_sha256":"ab","requested_model":""}` + "\n"
+	requireOK(t, os.MkdirAll(e.cfg.StateRoot, 0o700))
+	path := filepath.Join(e.cfg.StateRoot, exchangesFile)
+	requireOK(t, os.WriteFile(path, []byte(old), 0o600))
+	requireOK(t, Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()))
+	data, err := os.ReadFile(path)
+	requireOK(t, err)
+	if !strings.HasPrefix(string(data), old) {
+		t.Errorf("the old line changed: %q", data)
+	}
+	if recs := exchangeMaps(t, e.cfg.StateRoot); len(recs) != 2 {
+		t.Errorf("exchanges.jsonl holds %d lines, want the old one and the new one", len(recs))
 	}
 }

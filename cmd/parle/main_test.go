@@ -49,8 +49,10 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-c AGENT] [-k] [CALLER]", "\n  guide\n", "PARLE_ASKS ", "PARLE_WINDOW ",
-		"Seconds per reviewer call. Default 600.", "Asks per exchange. Default 5.", "exchange deadline. Default 1800.",
+		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-c AGENT] [-k] [CALLER]", "\n  guide\n", "PARLE_ASKS ", "PARLE_WINDOW_MS ", "PARLE_LIMIT_MS ",
+		"Milliseconds per reviewer call. Default 600000.", "Asks per exchange. Default 5.",
+		"Milliseconds from the first ask to the exchange deadline. Default 1800000.",
+		"within PARLE_WINDOW_MS milliseconds of the first ask", "can take twice PARLE_LIMIT_MS",
 		"-m, --model MODEL", "-o, --own-model MODEL", "-t, --other-model MODEL",
 	} {
 		if !strings.Contains(want, form) {
@@ -111,7 +113,7 @@ func TestScreenLayout(t *testing.T) {
 	}
 	for _, part := range []string{
 		"-d, --diff               For ask", "\n" + strings.Repeat(" ", 27) + "new files that git",
-		"PARLE_EFFORT  Reviewer effort", "\n" + strings.Repeat(" ", 16) + "Choose low",
+		"PARLE_EFFORT     Reviewer effort", "\n" + strings.Repeat(" ", 19) + "Choose low",
 	} {
 		if !strings.Contains(help, part) {
 			t.Errorf("help lacks aligned text %q", part)
@@ -229,16 +231,159 @@ func TestCommandLineRefusesBadUsage(t *testing.T) {
 	if _, errOut, code := runParle(t, false, "ask", "nope", "codex", "r", "a"); code != 1 || !strings.Contains(errOut, "parle ask: caller") {
 		t.Errorf("ask bad caller = %d, %q", code, errOut)
 	}
-	t.Setenv("PARLE_LIMIT", "soon")
-	if _, errOut, code := runParle(t, false, "sweep"); code != 1 || !strings.Contains(errOut, "PARLE_LIMIT") {
-		t.Errorf("bad PARLE_LIMIT = %d, %q", code, errOut)
+	for _, name := range []string{"PARLE_LIMIT", "PARLE_WINDOW", "PARLE_WINDOW_MS"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("PARLE_LIMIT_MS", "soon")
+	for _, args := range [][]string{{"ask", "claude:s1", "codex", "r", "a"}, {"compare", "claude:s1", "r", "o"}} {
+		if _, errOut, code := runParle(t, false, args...); code != 1 || !strings.Contains(errOut, "PARLE_LIMIT_MS \"soon\" is not a positive whole number of milliseconds") {
+			t.Errorf("%s with a bad PARLE_LIMIT_MS = %d, %q", args[0], code, errOut)
+		}
+	}
+}
+
+// clearTimeSettings clears every time setting, so a test starts from none.
+func clearTimeSettings(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"PARLE_LIMIT", "PARLE_WINDOW", "PARLE_LIMIT_MS", "PARLE_WINDOW_MS"} {
+		t.Setenv(name, "")
+	}
+}
+
+func TestAskAndCompareRefuseASetOldTimeSetting(t *testing.T) {
+	cases := []struct {
+		name, value string
+		want        []string
+		valued      bool
+	}{
+		{"PARLE_LIMIT", "600", []string{"PARLE_LIMIT is no longer read", "PARLE_LIMIT_MS=600000"}, true},
+		{"PARLE_WINDOW", "1800", []string{"PARLE_WINDOW is no longer read", "PARLE_WINDOW_MS=1800000"}, true},
+		{"PARLE_LIMIT", "soon", []string{"PARLE_LIMIT is no longer read", "set PARLE_LIMIT_MS in whole milliseconds"}, false},
+		{"PARLE_WINDOW", "soon", []string{"PARLE_WINDOW is no longer read", "set PARLE_WINDOW_MS in whole milliseconds"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name+"="+c.value, func(t *testing.T) {
+			e := newCmdEnv(t)
+			useEnv(t, e)
+			clearTimeSettings(t)
+			t.Setenv(c.name, c.value)
+			runs := map[string]func() (string, string, int){
+				"ask": func() (string, string, int) {
+					return runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1")
+				},
+				"compare": func() (string, string, int) {
+					return runParle(t, false, "compare", "claude:s1", e.request, filepath.Join(e.tmp, "parle.cmp"))
+				},
+			}
+			for op, call := range runs {
+				out, errOut, code := call()
+				if code != 1 || out != "" || strings.Count(errOut, "\n") != 1 {
+					t.Errorf("%s = %d, stdout %q, stderr %q; want exit 1 and one line", op, code, out, errOut)
+				}
+				for _, part := range c.want {
+					if !strings.Contains(errOut, part) {
+						t.Errorf("%s stderr %q lacks %q", op, errOut, part)
+					}
+				}
+				if !c.valued && strings.Contains(errOut, "=") {
+					t.Errorf("%s stderr %q holds a value for a setting that cannot be converted", op, errOut)
+				}
+			}
+			if exists(filepath.Join(e.log, "order")) || exists(e.state) {
+				t.Errorf("a refused command started a reviewer or wrote state")
+			}
+		})
+	}
+}
+
+func TestTimeSettingsReachAskFromTheEnvironment(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	clearTimeSettings(t)
+	// A 60,000 ms window shows in the time left after the ask: 50 to 59
+	// seconds, so a slow machine has ten seconds of room.
+	t.Setenv("PARLE_WINDOW_MS", "60000")
+	left := regexp.MustCompile(`since the first ask, 0m 5\d\.\d{3}s left\n`)
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 0 || !left.MatchString(errOut) {
+		t.Errorf("ask with a 60,000 ms window = %d, %q", code, errOut)
+	}
+	// A 1,500 ms limit stops a reviewer that would run for 30 seconds.
+	t.Setenv("PARLE_LIMIT_MS", "1500")
+	t.Setenv("FAKE_HANG", "1")
+	start := time.Now()
+	_, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1")
+	if waited := time.Since(start); code != 1 || waited >= 3*time.Second || !strings.Contains(errOut, "exceeded its 0m 1.500s limit") ||
+		!strings.Contains(errOut, "raise PARLE_LIMIT_MS or") {
+		t.Errorf("ask with a 1,500 ms limit = %d after %s, %q", code, waited, errOut)
+	}
+}
+
+func TestEndAnswerAndSweepIgnoreTheTimeSettings(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	clearTimeSettings(t)
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 0 {
+		t.Fatalf("ask = %d, %q", code, errOut)
+	}
+	// An answer that parle could not publish waits beside the caller's folder.
+	const saved = "saved bytes\n"
+	if err := os.WriteFile(filepath.Join(e.state, "claude-s1.answer"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, code := runParle(t, false, "answer", "claude:s1"); code != 0 || out != saved {
+		t.Fatalf("answer = %d, %q, %q", code, out, errOut)
+	}
+	type result struct {
+		out, errOut string
+		code        int
+	}
+	read := func() map[string]result {
+		got := map[string]result{}
+		for _, args := range [][]string{{"answer", "claude:s1"}, {"sweep"}} {
+			out, errOut, code := runParle(t, false, args...)
+			got[args[0]] = result{out, errOut, code}
+		}
+		return got
+	}
+	plain := read()
+	t.Setenv("PARLE_LIMIT", "600")
+	t.Setenv("PARLE_WINDOW_MS", "soon")
+	for op, with := range read() {
+		if with != plain[op] {
+			t.Errorf("%s with the time settings = %+v, want %+v as with none", op, with, plain[op])
+		}
+	}
+	out, errOut, code := runParle(t, false, "end", "claude:s1")
+	if code != 0 || errOut != "" || !strings.Contains(out, "parle: retired codex session") || !strings.Contains(out, "parle: the exchange took 0m ") {
+		t.Errorf("end with the time settings = %d, %q, %q", code, out, errOut)
+	}
+}
+
+func TestHelpAndGuideNameOnlyTheNewTimeFormAndSettings(t *testing.T) {
+	help, _, _ := runParle(t, false, "--help")
+	guide, _, _ := runParle(t, false, "guide")
+	for name, text := range map[string]string{"help": help, "guide": guide} {
+		// What is left once the new names and unit are taken out must hold no old one.
+		rest := strings.NewReplacer("PARLE_LIMIT_MS", "", "PARLE_WINDOW_MS", "", "illiseconds", "").Replace(text)
+		for _, old := range []string{"2m13s", "PARLE_LIMIT", "PARLE_WINDOW", "Seconds", "seconds"} {
+			if strings.Contains(rest, old) {
+				t.Errorf("%s still holds %q", name, old)
+			}
+		}
+	}
+	// The guide names no time setting at all; only the help page does.
+	if strings.Contains(guide, "PARLE_LIMIT") || strings.Contains(guide, "PARLE_WINDOW") {
+		t.Error("the guide names a time setting")
+	}
+	if !strings.Contains(help, "PARLE_LIMIT_MS") || !strings.Contains(help, "PARLE_WINDOW_MS") {
+		t.Error("the help page lacks a new time setting")
 	}
 }
 
 func TestEndAndSweepWithoutSessionsSucceed(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("PARLE_STATE", state)
-	t.Setenv("PARLE_LIMIT", "")
+	t.Setenv("PARLE_LIMIT_MS", "")
 	if _, errOut, code := runParle(t, false, "end", "claude:s1"); code != 0 {
 		t.Errorf("end = %d, %q", code, errOut)
 	}
@@ -324,7 +469,7 @@ func newCmdEnv(t *testing.T) cmdEnv {
 		"HOME=" + root,
 		"TMPDIR=" + e.tmp,
 		"PARLE_STATE=" + e.state,
-		"PARLE_LIMIT=60",
+		"PARLE_LIMIT_MS=60000",
 		"FAKE_LOG=" + e.log,
 		// The memory report of ask -d looks only at folders of the test's own.
 		"CLAUDE_CONFIG_DIR=" + filepath.Join(root, "claude-config"),
@@ -460,7 +605,7 @@ func useEnv(t *testing.T, e cmdEnv) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
-	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW", "PARLE_EFFORT", "FAKE_HANG", "FAKE_FAIL"} {
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW_MS", "PARLE_LIMIT", "PARLE_WINDOW", "PARLE_EFFORT", "FAKE_HANG", "FAKE_FAIL"} {
 		t.Setenv(k, "")
 	}
 }
@@ -525,7 +670,8 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
 		!strings.Contains(errOut, "Give the count for each label and the time since the first ask in the first sentence") ||
-		!strings.Contains(errOut, "Claude found 0 High, 2 Medium, 1 Low in 2m13s.") ||
+		!strings.Contains(errOut, "Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.") || strings.Contains(errOut, "2m13s") ||
+		strings.Contains(errOut, "PARLE_") || strings.Contains(errOut, "econds") ||
 		!strings.Contains(errOut, "Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.") {
 		t.Errorf("stderr lacks the answer guidance: %q", errOut)
 	}
@@ -573,9 +719,9 @@ func TestSixthAskExitsThreeWithTheRefusalLine(t *testing.T) {
 		t.Errorf("bad PARLE_ASKS = %d, %q", code, errOut)
 	}
 	t.Setenv("PARLE_ASKS", "")
-	t.Setenv("PARLE_WINDOW", "0")
-	if _, errOut, code := runParle(t, false, "sweep"); code != 1 || !strings.Contains(errOut, "PARLE_WINDOW") {
-		t.Errorf("bad PARLE_WINDOW = %d, %q", code, errOut)
+	t.Setenv("PARLE_WINDOW_MS", "0")
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review.\n"), "ask", "claude:s1"); code != 1 || !strings.Contains(errOut, "PARLE_WINDOW_MS \"0\" is not a positive whole number of milliseconds") {
+		t.Errorf("bad PARLE_WINDOW_MS = %d, %q", code, errOut)
 	}
 }
 
@@ -659,7 +805,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"List every unresolved finding.", "Then run parle end.",
 		"In the first sentence, name the final reviewer, give the",
 		"count for each label and include the time since the first ask.",
-		"Claude found 0 High, 2 Medium, 1 Low in 2m13s.",
+		"Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.",
 		"Count unlabeled findings separately. Never guess a label.",
 		"Use one line per finding. Say what was wrong and what changed.",
 		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",
@@ -833,7 +979,7 @@ func TestBadEffortStopsEveryStateCommand(t *testing.T) {
 		t.Errorf("bad PARLE_EFFORT = %d, %q", code, errOut)
 	}
 	help, _, _ := runParle(t, false, "help")
-	if !strings.Contains(help, "PARLE_EFFORT  Reviewer effort for Claude or Codex. Default high.") {
+	if !strings.Contains(help, "PARLE_EFFORT     Reviewer effort for Claude or Codex. Default high.") {
 		t.Error("help does not list PARLE_EFFORT and its default")
 	}
 }

@@ -27,7 +27,7 @@ model, tokens, and time.
 - `internal/consult`: the session store and the local adapters
   - one state folder per caller, readable only by its owner, so no caller resumes another's reviewer
   - one adapter per agent type: the local `claude` and `codex` CLIs, each held read-only by its own controls
-  - `exchanges.jsonl`: one record per ask of reviewer kind, model, tokens, and time
+  - `exchanges.jsonl`: one record per ask of reviewer kind, model, tokens, time, and where that time went
   - the diff builder of `ask -d`: the working tree's diff, built from masked copies of both sides of each file
   - the memory report of `ask -d`: the caller's agent memory files that are new or changed, named on stderr
 - `internal/usage`: the shared help renderer
@@ -113,12 +113,13 @@ model, tokens, and time.
    in the scratch folder under the CLI's own read limit: `--restricted` for Claude, and a Codex filesystem
    permission profile that grants read on the scratch folder, `:minimal` system files, and the codex binary's
    folders, and denies the temp folders, the caller's directory, the state folder, the home folder, and
-   `CODEX_HOME`. Each call stops at the earlier of `PARLE_LIMIT` and the exchange deadline.
+   `CODEX_HOME`. Each call stops at the earlier of `PARLE_LIMIT_MS` and the exchange deadline.
 5. The reviewer answers into the caller's `.answer` file in the state folder; parle copies it to stdout, or
    publishes it to ANSWER: it walks from the temp root to the parle folder through folder handles, checks owner and
    mode on the opened folder, and creates ANSWER exclusively through it, keeping the `.answer` file when that fails.
-   parle appends the exchange record, and prints on stderr the reviewer's name, the call's time, the time since the
-   first ask, the budget left, and how to handle the answer.
+   parle appends the exchange record, which also holds parle's setup time, the reviewer CLI's start, and its count
+   of turns or commands, and prints on stderr the reviewer's name, the call's time, the time since the first ask,
+   the budget left, and how to handle the answer. Each printed time has minutes and seconds to the millisecond.
 6. The working agent addresses each point and reports the exchange to its user, with the final
    answer's time since the first ask in the report's first sentence.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the

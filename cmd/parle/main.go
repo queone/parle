@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.27.1"
+const programVersion = "0.28.0"
 
 const programName = "parle"
 
@@ -62,10 +62,10 @@ Without REVIEWER, parle keeps the current reviewer. If there is none, it tries
 the other agent type.
 If that agent is missing or its first ask fails, parle falls back to CALLER's type.
 
-An exchange allows PARLE_ASKS asks within PARLE_WINDOW seconds of the first ask.
+An exchange allows PARLE_ASKS asks within PARLE_WINDOW_MS milliseconds of the first ask.
 end clears the exchange. An ask refused at the limit exits 3. The exchange is over.
 This is not a failure.
-compare never falls back. It retires both sessions and can take twice PARLE_LIMIT
+compare never falls back. It retires both sessions and can take twice PARLE_LIMIT_MS
 plus cleanup time.
 
 Each review starts in a fresh scratch folder with copies of files named by -f or -p.
@@ -87,10 +87,10 @@ read system files and the folders holding the codex binary.`,
 			Title: "Environment",
 			Rows: []usage.Row{
 				{Form: "PARLE_STATE", Meaning: "State folder. Default $XDG_STATE_HOME/parle, then ~/.local/state/parle."},
-				{Form: "PARLE_LIMIT", Meaning: "Seconds per reviewer call. Default 600."},
+				{Form: "PARLE_LIMIT_MS", Meaning: "Milliseconds per reviewer call. Default 600000."},
 				{Form: "PARLE_EFFORT", Meaning: "Reviewer effort for Claude or Codex. Default high.\nChoose low, medium, high, xhigh or max."},
 				{Form: "PARLE_ASKS", Meaning: "Asks per exchange. Default 5."},
-				{Form: "PARLE_WINDOW", Meaning: "Seconds from the first ask to the exchange deadline. Default 1800."},
+				{Form: "PARLE_WINDOW_MS", Meaning: "Milliseconds from the first ask to the exchange deadline. Default 1800000."},
 			},
 		},
 		Examples: []string{
@@ -193,7 +193,7 @@ Handling the answer
 
   Give your user one report. In the first sentence, name the final reviewer, give the
   count for each label and include the time since the first ask. For example,
-    Claude found 0 High, 2 Medium, 1 Low in 2m13s.
+    Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.
   Count unlabeled findings separately. Never guess a label.
   Use one line per finding. Say what was wrong and what changed.
   List every unresolved finding. Explain any disagreement or open item on its line.
@@ -248,7 +248,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 		return 2
 	}
 
-	cfg, err := config(stdout, stderr)
+	// Only ask and compare use the time settings. The others neither read nor
+	// check one, so a saved answer and a cleanup stay in reach whatever it holds.
+	cfg, err := config(stdout, stderr, args[0] == "ask" || args[0] == "compare")
 	if err != nil {
 		fmt.Fprintf(stderr, "parle: %v\n", err)
 		return 1
@@ -505,14 +507,18 @@ func fail(stderr io.Writer, op string, err error) int {
 	return 1
 }
 
-func config(stdout, stderr io.Writer) (consult.Config, error) {
+// config reads what a command needs from its environment. timed says that the
+// command uses the time settings; without it the defaults stand unread.
+func config(stdout, stderr io.Writer, timed bool) (consult.Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return consult.Config{}, fmt.Errorf("find the home folder: %w; configure a home folder before starting the agent", err)
 	}
-	limit, err := consult.LimitFrom(os.Getenv)
-	if err != nil {
-		return consult.Config{}, err
+	var limit, window time.Duration
+	if timed {
+		if limit, err = consult.LimitFrom(os.Getenv); err != nil {
+			return consult.Config{}, err
+		}
 	}
 	effort, err := consult.EffortFrom(os.Getenv)
 	if err != nil {
@@ -522,9 +528,11 @@ func config(stdout, stderr io.Writer) (consult.Config, error) {
 	if err != nil {
 		return consult.Config{}, err
 	}
-	window, err := consult.WindowFrom(os.Getenv)
-	if err != nil {
-		return consult.Config{}, err
+	// The window is checked last, as it was before the time settings moved.
+	if timed {
+		if window, err = consult.WindowFrom(os.Getenv); err != nil {
+			return consult.Config{}, err
+		}
 	}
 	dir, err := os.Getwd()
 	if err != nil {

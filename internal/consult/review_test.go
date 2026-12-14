@@ -1783,7 +1783,7 @@ func TestBuildPastItsTimeLimitStopsTheAsk(t *testing.T) {
 				time.Sleep(500 * time.Millisecond)
 			}
 		}
-		g.stopped("building the diff of the working tree passed its 0s limit")
+		g.stopped("building the diff of the working tree passed its 0m 0.200s limit")
 	})
 	t.Run("in a read that stalls with the file open", func(t *testing.T) {
 		g := newGitEnv(t)
@@ -1807,7 +1807,7 @@ func TestBuildPastItsTimeLimitStopsTheAsk(t *testing.T) {
 		if late.Stop() {
 			close(release)
 		}
-		if a.err == nil || a.ran || isLimit(a.err) || !strings.Contains(a.err.Error(), "passed its 0s limit") || took > 3*time.Second {
+		if a.err == nil || a.ran || isLimit(a.err) || !strings.Contains(a.err.Error(), "passed its 0m 0.200s limit") || took > 3*time.Second {
 			t.Errorf("ask -d = %v after %s, ran %v; want a stop at the limit", a.err, took, a.ran)
 		}
 		// The stalled build ends once the read returns, and removes its folder.
@@ -1823,14 +1823,14 @@ func TestBuildPastItsTimeLimitStopsTheAsk(t *testing.T) {
 		g.cfg.buildLimit = 300 * time.Millisecond
 		t.Setenv("FAKE_GIT_SLOW", "ls-files")
 		start := time.Now()
-		g.stopped("building the diff of the working tree passed its 0s limit")
+		g.stopped("building the diff of the working tree passed its 0m 0.300s limit")
 		if took := time.Since(start); took > 4*time.Second {
 			t.Errorf("the stop took %s, so git was not stopped at the limit", took)
 		}
 	})
-	t.Run("the real limit is named in whole units", func(t *testing.T) {
-		if got := span((Config{}).buildTimeout()); got != "1m" {
-			t.Errorf("the default limit prints as %q, want 1m", got)
+	t.Run("the real limit is named to the millisecond", func(t *testing.T) {
+		if got := took((Config{}).buildTimeout()); got != "1m 0.000s" {
+			t.Errorf("the default limit prints as %q, want 1m 0.000s", got)
 		}
 	})
 	t.Run("an interrupt", func(t *testing.T) {

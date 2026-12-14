@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.28.0 | AC32 AC33 Record ask timings and use millisecond precision for limits and output |
 | 0.27.1 | AC31 Move project guides to gavel v0.16.0 and check both framework names |
 | 0.27.0 | AC30 Clear saved compare answers and add Claude Code file rules; drop IE28 |
 | 0.26.0 | AC29 Make parle guide and parle --help easier to read |

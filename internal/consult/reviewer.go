@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,6 +71,66 @@ type reviewerCall struct {
 	// afterStart, when set, runs once the reviewer CLI has started, so local
 	// setup that fails before it never counts.
 	afterStart func() error
+	// watch, when set, times the first byte of the CLI's output file.
+	watch *byteWatch
+}
+
+// firstEventStep is how often parle looks for the first byte of a Codex
+// event stream, so first_event_ms can read up to about this much late.
+const firstEventStep = 10 * time.Millisecond
+
+// byteWatch times how long after a reviewer CLI's start its output file first
+// holds a byte. It only looks at the file's size, so the CLI still writes
+// straight to the file and a child that holds stdout open cannot delay or fail
+// a finished call. It looks until a byte arrives or the call ends.
+type byteWatch struct {
+	file  *os.File
+	halt  chan struct{}
+	done  chan struct{}
+	found bool
+	after time.Duration
+}
+
+// start begins looking. now is the clock that also times the call, and began
+// is its reading just before the CLI started.
+func (w *byteWatch) start(now func() time.Time, began time.Time) {
+	w.halt, w.done = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(w.done)
+		tick := time.NewTicker(firstEventStep)
+		defer tick.Stop()
+		for ended := false; ; {
+			if info, err := w.file.Stat(); err == nil && info.Size() > 0 {
+				w.found, w.after = true, now().Sub(began)
+				return
+			}
+			if ended {
+				return
+			}
+			select {
+			case <-w.halt:
+				// One last look, for a byte written since the previous one.
+				ended = true
+			case <-tick.C:
+			}
+		}
+	}()
+}
+
+// stop ends the watch once the call has ended, and waits for its last look.
+func (w *byteWatch) stop() {
+	close(w.halt)
+	<-w.done
+}
+
+// elapsed returns the time to the first byte in whole milliseconds, or nil
+// when the watch never started or saw no byte.
+func (w *byteWatch) elapsed() *int64 {
+	if w.done == nil || !w.found {
+		return nil
+	}
+	ms := w.after.Milliseconds()
+	return &ms
 }
 
 type result struct {
@@ -83,12 +144,19 @@ type result struct {
 	// started reports that the reviewer CLI started.
 	started bool
 	err     error
+	// The timing values below stay nil when the CLI did not report them.
+	// timeToRequest, api, and turns are Claude's time_to_request_ms,
+	// duration_api_ms, and num_turns.
+	timeToRequest, api, turns *int64
+	// firstEvent is the time to the first byte of a Codex event stream, and
+	// commands the number of commands that Codex completed.
+	firstEvent, commands *int64
 }
 
 // run starts name with args in the scratch folder, feeds it the request, and
 // writes its stdout to out and its stderr to the caller's log. started
 // reports whether the CLI started. When the time left until the deadline is
-// no longer than PARLE_LIMIT, the deadline wins and ends the call with a
+// no longer than PARLE_LIMIT_MS, the deadline wins and ends the call with a
 // *LimitError.
 func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, started bool, _ error) {
 	limit, byDeadline := c.cfg.limit(), false
@@ -118,8 +186,13 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, 
 	cmd.Stderr = logf
 	// A child the reviewer left behind may hold stdout open after a timeout.
 	cmd.WaitDelay = 2 * time.Second
+	launched := c.cfg.now()
 	if err := cmd.Start(); err != nil {
 		return -1, false, fmt.Errorf("start %s: %w; check that it is installed and on PATH", name, err)
+	}
+	if c.watch != nil {
+		c.watch.start(c.cfg.now, launched)
+		defer c.watch.stop()
 	}
 	if c.afterStart != nil {
 		if err := c.afterStart(); err != nil {
@@ -136,7 +209,7 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, 
 		return timeoutExitCode, true, &LimitError{Reason: c.windowReason}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return timeoutExitCode, true, fmt.Errorf("%s exceeded its %s limit; see %s; raise PARLE_LIMIT or ask again to resume", name, c.cfg.limit(), filepath.Join(c.dir, logFile))
+		return timeoutExitCode, true, fmt.Errorf("%s exceeded its %s limit; see %s; raise PARLE_LIMIT_MS or ask again to resume", name, took(c.cfg.limit()), filepath.Join(c.dir, logFile))
 	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode(), true, fmt.Errorf("%s stopped with status %d; see %s", name, exitErr.ExitCode(), filepath.Join(c.dir, logFile))
@@ -184,6 +257,7 @@ func (c reviewerCall) claude() result {
 	res.exitCode, res.started, res.err = c.run("claude", args, &out)
 	parsed, perr := parseClaudeResult(out.Bytes())
 	res.model, res.inputTokens, res.outputTokens = parsed.model, parsed.inputTokens, parsed.outputTokens
+	res.timeToRequest, res.api, res.turns = parsed.timeToRequest, parsed.api, parsed.turns
 	if parsed.isError && strings.TrimSpace(parsed.text) != "" {
 		res.reason = strings.TrimSpace(parsed.text)
 	}
@@ -215,6 +289,20 @@ type claudeResult struct {
 	model        string
 	inputTokens  int64
 	outputTokens int64
+	// timeToRequest, api, and turns are nil when Claude did not report them.
+	timeToRequest, api, turns *int64
+}
+
+// reportedCount reads a number that a reviewer CLI reported, rounded to the
+// nearest whole number. It returns nil for a missing, null, negative, or
+// non-numeric value, so a field parle only records can never fail an ask.
+func reportedCount(raw json.RawMessage) *int64 {
+	var v *float64
+	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil || v == nil || *v < 0 || *v > 1<<53 {
+		return nil
+	}
+	n := int64(math.Round(*v))
+	return &n
 }
 
 // parseClaudeResult reads `claude -p --output-format json` output.
@@ -228,7 +316,10 @@ func parseClaudeResult(data []byte) (claudeResult, error) {
 			CacheRead     int64 `json:"cache_read_input_tokens"`
 			Output        int64 `json:"output_tokens"`
 		} `json:"usage"`
-		ModelUsage map[string]json.RawMessage `json:"modelUsage"`
+		ModelUsage    map[string]json.RawMessage `json:"modelUsage"`
+		DurationAPI   json.RawMessage            `json:"duration_api_ms"`
+		Turns         json.RawMessage            `json:"num_turns"`
+		TimeToRequest json.RawMessage            `json:"time_to_request_ms"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(data), &raw); err != nil {
 		return claudeResult{}, fmt.Errorf("read Claude's answer: output is not the expected JSON: %w", err)
@@ -244,6 +335,10 @@ func parseClaudeResult(data []byte) (claudeResult, error) {
 		model:        strings.Join(models, ","),
 		inputTokens:  raw.Usage.Input + raw.Usage.CacheCreation + raw.Usage.CacheRead,
 		outputTokens: raw.Usage.Output,
+
+		timeToRequest: reportedCount(raw.TimeToRequest),
+		api:           reportedCount(raw.DurationAPI),
+		turns:         reportedCount(raw.Turns),
 	}
 	if raw.IsError {
 		return res, fmt.Errorf("claude reported an error: %s", raw.Result)
@@ -286,11 +381,18 @@ func (c reviewerCall) codex() result {
 		res.err = fmt.Errorf("open Codex event log: %w", err)
 		return res
 	}
+	// Codex writes straight to the events file; the watch only reads its size.
+	c.watch = &byteWatch{file: events}
 	res.exitCode, res.started, res.err = c.run("codex", args, events)
+	res.firstEvent = c.watch.elapsed()
 	events.Close()
-	data, _ := os.ReadFile(filepath.Join(c.dir, eventsFile))
-	parsed := parseCodexEvents(bytes.NewReader(data))
+	var parsed codexEvents
+	if saved, err := os.Open(filepath.Join(c.dir, eventsFile)); err == nil {
+		parsed = parseCodexEvents(saved)
+		saved.Close()
+	}
 	res.inputTokens, res.outputTokens = parsed.inputTokens, parsed.outputTokens
+	res.commands = parsed.commands
 	if res.id == "" {
 		res.id = parsed.id
 	}
@@ -313,13 +415,20 @@ type codexEvents struct {
 	// failure is the message of the last turn.failed event, else of the last
 	// error event; empty when Codex reported neither.
 	failure string
+	// commands counts the completed command_execution items. It is nil when a
+	// line did not parse or the stream could not be read to its end, since the
+	// count could then be too low.
+	commands *int64
 }
 
 // parseCodexEvents reads `codex exec --json` events: the thread id, the
-// summed usage of every completed turn, and the reason a turn failed.
+// summed usage of every completed turn, the reason a turn failed, and the
+// number of completed commands.
 func parseCodexEvents(r io.Reader) codexEvents {
 	var res codexEvents
 	var turnFailure, lastError string
+	var commands int64
+	whole := true
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
 	for sc.Scan() {
@@ -334,11 +443,29 @@ func parseCodexEvents(r io.Reader) codexEvents {
 				Input  int64 `json:"input_tokens"`
 				Output int64 `json:"output_tokens"`
 			} `json:"usage"`
+			// Item stays raw, so an item of an unexpected shape cannot make
+			// parle skip an event it read before it counted commands.
+			Item json.RawMessage `json:"item"`
+		}
+		// A blank line holds no event, so it hides no command.
+		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
+			continue
 		}
 		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+			whole = false
 			continue
 		}
 		switch ev.Type {
+		case "item.completed":
+			var item struct {
+				Type *string `json:"type"`
+			}
+			// A completed item that names no type could be a command.
+			if json.Unmarshal(ev.Item, &item) != nil || item.Type == nil {
+				whole = false
+			} else if *item.Type == "command_execution" {
+				commands++
+			}
 		case "thread.started":
 			if res.id == "" {
 				res.id = ev.ThreadID
@@ -359,6 +486,9 @@ func parseCodexEvents(r io.Reader) codexEvents {
 	res.failure = turnFailure
 	if res.failure == "" {
 		res.failure = lastError
+	}
+	if whole && sc.Err() == nil {
+		res.commands = &commands
 	}
 	return res
 }
@@ -510,7 +640,7 @@ func probeVersion(parent context.Context, bin string, limit time.Duration) (stri
 		return "", fmt.Errorf("%s --version stopped: %w", bin, parent.Err())
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", fmt.Errorf("%s --version did not finish within %s", bin, limit)
+		return "", fmt.Errorf("%s --version did not finish within %s", bin, took(limit))
 	}
 	if err != nil {
 		return "", fmt.Errorf("%s --version failed: %v", bin, err)
@@ -575,6 +705,25 @@ type exchange struct {
 	Effort string `json:"effort,omitempty"`
 	// Error is the error the reviewer reported, such as a usage limit.
 	Error string `json:"error,omitempty"`
+	// Each timing field below is left out only when its value is unknown; a
+	// known zero is written.
+	// SetupMS is parle's own time from the start of the ask or compare work to
+	// the start of DurationMS. Only the command's first reviewer call has it.
+	SetupMS *int64 `json:"setup_ms,omitempty"`
+	// TimeToRequestMS, APIMS, and Turns are a Claude reviewer's reported
+	// time_to_request_ms, duration_api_ms, and num_turns.
+	TimeToRequestMS *int64 `json:"time_to_request_ms,omitempty"`
+	APIMS           *int64 `json:"api_ms,omitempty"`
+	Turns           *int64 `json:"turns,omitempty"`
+	// FirstEventMS is the time from a Codex reviewer's start until parle saw a
+	// byte in its event stream, and Commands its completed commands.
+	FirstEventMS *int64 `json:"first_event_ms,omitempty"`
+	Commands     *int64 `json:"commands,omitempty"`
+	// Resumed is true when parle asked the CLI to resume a session and false
+	// when it asked for a new one; nil when the CLI did not start.
+	Resumed *bool `json:"resumed,omitempty"`
+	// CLIVersion is the version line the reviewer CLI printed for this ask.
+	CLIVersion string `json:"cli_version,omitempty"`
 }
 
 func appendExchange(root string, rec exchange) error {

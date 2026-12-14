@@ -267,17 +267,54 @@ func StateRoot(getenv func(string) string, home string) string {
 	return filepath.Join(home, ".local", "state", "parle")
 }
 
-// LimitFrom reads $PARLE_LIMIT in whole seconds, else DefaultLimit.
+// LimitFrom reads $PARLE_LIMIT_MS in whole milliseconds, else DefaultLimit.
+// A set $PARLE_LIMIT, the old name in seconds, is refused.
 func LimitFrom(getenv func(string) string) (time.Duration, error) {
-	v := getenv("PARLE_LIMIT")
+	return spanFrom(getenv, "PARLE_LIMIT_MS", "PARLE_LIMIT", DefaultLimit)
+}
+
+// maxSettingMS is the largest count of milliseconds a time setting can hold.
+const maxSettingMS = math.MaxInt64 / int64(time.Millisecond)
+
+// spanFrom reads the time setting name in whole milliseconds, else fallback.
+// It refuses a set old name, which held seconds, and never reads it as
+// milliseconds, so no saved setting changes its meaning in silence. An empty
+// setting counts as unset, as for every other parle setting.
+func spanFrom(getenv func(string) string, name, old string, fallback time.Duration) (time.Duration, error) {
+	if v := getenv(old); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if !plainDigits(v) || err != nil || n <= 0 || n > maxSettingMS/1000 {
+			return 0, fmt.Errorf("%s is no longer read; unset it and set %s in whole milliseconds", old, name)
+		}
+		return 0, fmt.Errorf("%s is no longer read; unset it and set %s=%d, the same time in milliseconds", old, name, n*1000)
+	}
+	v := getenv(name)
 	if v == "" {
-		return DefaultLimit, nil
+		return fallback, nil
 	}
-	n, err := strconv.Atoi(v)
+	if !plainDigits(v) {
+		return 0, fmt.Errorf("%s %q is not a positive whole number of milliseconds; fix or unset it", name, v)
+	}
+	// ParseInt gives the largest value for digits past its range.
+	n, err := strconv.ParseInt(v, 10, 64)
+	if n > maxSettingMS {
+		return 0, fmt.Errorf("%s %q is too large; set at most %d or unset it", name, v, maxSettingMS)
+	}
 	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("PARLE_LIMIT %q is not a positive whole number of seconds; fix or unset it", v)
+		return 0, fmt.Errorf("%s %q is not a positive whole number of milliseconds; fix or unset it", name, v)
 	}
-	return time.Duration(n) * time.Second, nil
+	return time.Duration(n) * time.Millisecond, nil
+}
+
+// plainDigits reports whether s holds only the digits 0 to 9: no sign, no
+// comma, and no space.
+func plainDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // EffortFrom reads $PARLE_EFFORT, else DefaultEffort.
@@ -312,17 +349,10 @@ func AsksFrom(getenv func(string) string) (int, error) {
 	return n, nil
 }
 
-// WindowFrom reads $PARLE_WINDOW in whole seconds, else DefaultWindow.
+// WindowFrom reads $PARLE_WINDOW_MS in whole milliseconds, else
+// DefaultWindow. A set $PARLE_WINDOW, the old name in seconds, is refused.
 func WindowFrom(getenv func(string) string) (time.Duration, error) {
-	v := getenv("PARLE_WINDOW")
-	if v == "" {
-		return DefaultWindow, nil
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n <= 0 || n > math.MaxInt64/int64(time.Second) {
-		return 0, fmt.Errorf("PARLE_WINDOW %q is not a positive whole number of seconds; fix or unset it", v)
-	}
-	return time.Duration(n) * time.Second, nil
+	return spanFrom(getenv, "PARLE_WINDOW_MS", "PARLE_WINDOW", DefaultWindow)
 }
 
 func (cfg Config) asks() int {
@@ -400,31 +430,15 @@ func writeBudget(dir string, b budget) error {
 	return nil
 }
 
-// span prints a length as whole minutes when it is one, else as seconds.
-func span(d time.Duration) string {
-	if d%time.Minute == 0 {
-		return fmt.Sprintf("%dm", d/time.Minute)
-	}
-	return fmt.Sprintf("%ds", d/time.Second)
-}
-
-// left prints the time left: whole minutes, or seconds under one minute.
-func left(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	if d >= time.Minute {
-		return fmt.Sprintf("%dm", d/time.Minute)
-	}
-	return fmt.Sprintf("%ds", d/time.Second)
-}
-
-// took prints an elapsed time in whole seconds, such as 45s or 12m4s.
+// took prints a time span as minutes and seconds to the millisecond, such as
+// 1m 56.258s or 0m 0.042s. Every time span that parle prints has this form.
+// Minutes never turn into hours, and a negative span prints as zero.
 func took(d time.Duration) string {
 	if d < 0 {
 		d = 0
 	}
-	return d.Round(time.Second).String()
+	ms := d.Round(time.Millisecond).Milliseconds()
+	return fmt.Sprintf("%dm %d.%03ds", ms/60000, ms%60000/1000, ms%1000)
 }
 
 // The fixed lines of the request header. checkHeader looks for each one, so
@@ -914,7 +928,7 @@ func (c *capture) stage(scratch string) error {
 const reminder = "parle: address every point: apply it, explain the disagreement, or bring it to your user as a decision; " +
 	"ask again only to send revisions or clarify a finding; finish with one report to your user that attributes " +
 	"the reviewer's final answer and lists every unresolved finding. Give the count for each label and the time since the first ask in the first sentence, " +
-	"such as \"Claude found 0 High, 2 Medium, 1 Low in 2m13s.\" " +
+	"such as \"Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.\" " +
 	"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed. " +
 	"If you left a finding open or disagreed, give the reason on that line. Then run parle end."
 
@@ -1032,6 +1046,9 @@ type askSpec struct {
 	shared *capture
 	// started, when set, learns that a reviewer CLI started.
 	started *bool
+	// began is when the ask or compare work started. Only the command's first
+	// reviewer call carries it, so only that call records setup_ms.
+	began time.Time
 }
 
 func checkAskArgs(reviewer, model string) error {
@@ -1056,6 +1073,7 @@ func checkAskArgs(reviewer, model string) error {
 // ctx stops the reviewer, and the ask then neither falls back nor retires
 // the session.
 func Ask(ctx context.Context, cfg Config, caller Caller, reviewer, model, requestPath, answerPath string, files ...string) error {
+	began := cfg.now()
 	if err := checkAskArgs(reviewer, model); err != nil {
 		return err
 	}
@@ -1066,19 +1084,20 @@ func Ask(ctx context.Context, cfg Config, caller Caller, reviewer, model, reques
 	if _, err := cfg.checkNewAnswer(answerPath); err != nil {
 		return err
 	}
-	return cfg.ask(ctx, caller, reviewer, model, request, answerPath, nil, files)
+	return cfg.ask(ctx, caller, reviewer, model, request, answerPath, nil, files, began)
 }
 
 // AskStream is Ask with the request given as bytes and the answer written to
 // out, which then carries nothing else.
 func AskStream(ctx context.Context, cfg Config, caller Caller, reviewer, model string, request []byte, out io.Writer, files ...string) error {
+	began := cfg.now()
 	if err := checkAskArgs(reviewer, model); err != nil {
 		return err
 	}
 	if len(bytes.TrimSpace(request)) == 0 {
 		return errors.New("the request is empty; pass REQUEST ANSWER")
 	}
-	return cfg.ask(ctx, caller, reviewer, model, request, "", out, files)
+	return cfg.ask(ctx, caller, reviewer, model, request, "", out, files, began)
 }
 
 // answerFile is where every ask keeps the caller's answer until parle copies
@@ -1133,7 +1152,7 @@ func (cfg Config) CheckBase() error {
 // answer file; parle then copies it to out, when out is set, or publishes it
 // to answerPath. When publication fails, the answer file stays for the
 // caller to read with parle answer before ask, end, or sweep clears it.
-func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer, files []string) error {
+func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer, files []string, began time.Time) error {
 	if err := cfg.CheckBase(); err != nil {
 		return err
 	}
@@ -1192,7 +1211,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		return &LimitError{Reason: fmt.Sprintf("%d of %d asks used", b.Asks, maxAsks)}
 	}
 	deadline := b.First.Add(window)
-	windowReason := span(window) + " since the first ask"
+	windowReason := took(window) + " since the first ask"
 	if !now.Before(deadline) {
 		return &LimitError{Reason: windowReason}
 	}
@@ -1221,7 +1240,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	spec := askSpec{
 		ctx: ctx, dir: dir, reviewer: reviewer, model: model, shared: shared,
 		request: request, sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
-		deadline: deadline, windowReason: windowReason,
+		deadline: deadline, windowReason: windowReason, began: began,
 		// A fallback's second reviewer finds the count already saved, so the
 		// record is never rewritten once it holds this ask.
 		countAsk: func() error {
@@ -1248,7 +1267,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	}
 	done := cfg.now()
 	cfg.note("parle: answered by %s; call %d of %d took %s; %s since the first ask, %s left\n",
-		who, counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), left(deadline.Sub(done)))
+		who, counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), took(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
 	cfg.reportMemory(memory)
 	answer, err := os.ReadFile(staged)
@@ -1329,7 +1348,7 @@ func (cfg Config) review(ctx context.Context, shared *capture, untilDeadline tim
 		return nil, &LimitError{Reason: windowReason}
 	}
 	return nil, fmt.Errorf("building the diff of the working tree passed its %s limit; "+
-		"commit, stash, or ignore the work that this review does not cover", span(limit))
+		"commit, stash, or ignore the work that this review does not cover", took(limit))
 }
 
 // buildGrace is how long a stopped build of the diff may take to remove its
@@ -1378,7 +1397,9 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 		return other, &LimitError{Reason: spec.windowReason}
 	}
 	cfg.note("parle: %s failed its first ask (%v); asking a fresh %s session instead\n", other, err, own)
-	spec.reviewer, spec.fallback = own, true
+	// The wait for this second reviewer holds the failed session's retirement,
+	// so it is not setup time.
+	spec.reviewer, spec.fallback, spec.began = own, true, time.Time{}
 	_, err = askOnce(cfg, caller, spec)
 	return own, err
 }
@@ -1397,6 +1418,7 @@ type Comparison struct {
 // when ctx is cancelled, still retiring each started session. Both reviewers
 // see one capture of the named files, taken before the first review.
 func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherModel, requestPath, outDir string, files ...string) (Comparison, error) {
+	began := cfg.now()
 	own, other := caller.Type, otherType(caller.Type)
 	for _, m := range []string{ownModel, otherModel} {
 		if err := CheckModel(m); err != nil {
@@ -1444,10 +1466,16 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 	payload := cfg.withHeader(caller, shared.files, request)
 	sum := sha256.Sum256(request)
 	var errs []error
-	for _, side := range sides {
+	for i, side := range sides {
 		if ctx.Err() != nil {
 			errs = append(errs, fmt.Errorf("comparison cancelled before the %s review", side.label))
 			break
+		}
+		// The second side's wait holds the first session's retirement, so only
+		// the first side records setup time.
+		var sideBegan time.Time
+		if i == 0 {
+			sideBegan = began
 		}
 		dir := filepath.Join(cfg.StateRoot, caller.key()+compareMark+cmp.ID+"-"+side.label)
 		// The side's answer waits beside its folder, so retiring the folder
@@ -1455,7 +1483,7 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 		staged := dir + answerSuffix
 		spec := askSpec{ctx: ctx, dir: dir, reviewer: side.reviewer, model: side.model, shared: shared,
 			request: payload, sum: sum,
-			answer: staged, choice: choiceCompare, comparisonID: cmp.ID}
+			answer: staged, choice: choiceCompare, comparisonID: cmp.ID, began: sideBegan}
 		if err := os.Mkdir(dir, 0700); err != nil {
 			errs = append(errs, fmt.Errorf("create %s comparison session: %w", side.label, err))
 			continue
@@ -1550,7 +1578,8 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 	if spec.reviewer == "codex" && id == "" {
 		id = recoverCodexID(dir)
 	}
-	bin, err := cfg.pinBinary(spec.ctx, who, dir, spec.reviewer, id != "")
+	resumed := id != ""
+	bin, version, err := cfg.pinBinary(spec.ctx, who, dir, spec.reviewer, resumed)
 	if err != nil {
 		return false, err
 	}
@@ -1612,6 +1641,20 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 		ComparisonID:   spec.comparisonID,
 		Error:          clip(res.reason, maxRecordedError),
 		Effort:         cfg.effort(),
+
+		TimeToRequestMS: res.timeToRequest,
+		APIMS:           res.api,
+		Turns:           res.turns,
+		FirstEventMS:    res.firstEvent,
+		Commands:        res.commands,
+		CLIVersion:      version,
+	}
+	if !spec.began.IsZero() {
+		setup := start.Sub(spec.began).Milliseconds()
+		rec.SetupMS = &setup
+	}
+	if res.started {
+		rec.Resumed = &resumed
 	}
 	if err := appendExchange(cfg.StateRoot, rec); err != nil && res.err == nil {
 		return res.started, err
@@ -1621,43 +1664,43 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 
 // pinBinary resolves the reviewer CLI through PATH and probes its version. A
 // new session records both in dir; a resumed one must match that record, so
-// a session never moves to another binary. It returns the path to run. A
-// cancelled ctx stops the probe.
-func (cfg Config) pinBinary(ctx context.Context, who, dir, reviewer string, resumed bool) (string, error) {
+// a session never moves to another binary. It returns the path to run and
+// the version line the probe printed. A cancelled ctx stops the probe.
+func (cfg Config) pinBinary(ctx context.Context, who, dir, reviewer string, resumed bool) (bin, version string, _ error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	found, err := exec.LookPath(reviewer)
 	if err != nil {
-		return "", fmt.Errorf("%s is not on PATH: %w; install it or pass the other REVIEWER", reviewer, err)
+		return "", "", fmt.Errorf("%s is not on PATH: %w; install it or pass the other REVIEWER", reviewer, err)
 	}
-	bin, err := filepath.Abs(found)
+	bin, err = filepath.Abs(found)
 	if err != nil {
-		return "", fmt.Errorf("resolve the %s path %s: %w", reviewer, found, err)
+		return "", "", fmt.Errorf("resolve the %s path %s: %w", reviewer, found, err)
 	}
 	if strings.ContainsAny(bin, "\r\n") {
-		return "", fmt.Errorf("the %s path %q holds a line break; install %s at a plain path", reviewer, bin, reviewer)
+		return "", "", fmt.Errorf("the %s path %q holds a line break; install %s at a plain path", reviewer, bin, reviewer)
 	}
-	version, err := probeVersion(ctx, bin, cfg.probeTimeout())
+	version, err = probeVersion(ctx, bin, cfg.probeTimeout())
 	if err != nil {
-		return "", fmt.Errorf("check the %s CLI: %v; repair or reinstall %s, then ask again", reviewer, err, reviewer)
+		return "", "", fmt.Errorf("check the %s CLI: %v; repair or reinstall %s, then ask again", reviewer, err, reviewer)
 	}
 	if !resumed {
 		if err := os.WriteFile(filepath.Join(dir, pinFile), []byte(bin+"\n"+version+"\n"), 0o600); err != nil {
-			return "", fmt.Errorf("record the %s binary: %w", reviewer, err)
+			return "", "", fmt.Errorf("record the %s binary: %w", reviewer, err)
 		}
-		return bin, nil
+		return bin, version, nil
 	}
 	pinned, pinnedVersion, ok := readPin(dir)
 	if !ok {
-		return "", fmt.Errorf("%s's %s session has no record of the binary that started it; run parle end %s and ask again",
+		return "", "", fmt.Errorf("%s's %s session has no record of the binary that started it; run parle end %s and ask again",
 			who, reviewer, who)
 	}
 	if pinned != bin || pinnedVersion != version {
-		return "", fmt.Errorf("%s's %s session started with %s (%s), but PATH now gives %s (%s); run parle end %s and ask again",
+		return "", "", fmt.Errorf("%s's %s session started with %s (%s), but PATH now gives %s (%s); run parle end %s and ask again",
 			who, reviewer, pinned, pinnedVersion, bin, version, who)
 	}
-	return bin, nil
+	return bin, version, nil
 }
 
 // readPin reads the binary path and version a session recorded.
