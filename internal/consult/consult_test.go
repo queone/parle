@@ -135,7 +135,7 @@ type fakeEnv struct {
 
 // newFakeEnv puts fake claude and codex binaries first on PATH and returns a
 // config whose state lives in a temporary folder.
-func newFakeEnv(t *testing.T) *fakeEnv {
+func newFakeEnv(t testing.TB) *fakeEnv {
 	t.Helper()
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
@@ -206,7 +206,7 @@ func (e *fakeEnv) answer() string {
 // lastAnswer returns the path that answer handed out last.
 func (e *fakeEnv) lastAnswer() string { return e.last }
 
-func (e *fakeEnv) call(t *testing.T, agent string, n int) (args []string, cwd string) {
+func (e *fakeEnv) call(t testing.TB, agent string, n int) (args []string, cwd string) {
 	t.Helper()
 	base := filepath.Join(e.log, agent+"-"+string(rune('0'+n)))
 	data, err := os.ReadFile(base + ".args")
@@ -258,7 +258,7 @@ func assertScratchCall(t *testing.T, e *fakeEnv, caller Caller, cwd string) {
 }
 
 // sawFiles returns the files a reviewer call found in its scratch folder.
-func (e *fakeEnv) sawFiles(t *testing.T, agent string, n int) []string {
+func (e *fakeEnv) sawFiles(t testing.TB, agent string, n int) []string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(e.log, fmt.Sprintf("%s-%d.files", agent, n)))
 	if err != nil {
@@ -273,7 +273,7 @@ func (e *fakeEnv) sawFiles(t *testing.T, agent string, n int) []string {
 }
 
 // sawContent returns the bytes a reviewer call found at one staged path.
-func (e *fakeEnv) sawContent(t *testing.T, agent string, n int, staged string) string {
+func (e *fakeEnv) sawContent(t testing.TB, agent string, n int, staged string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(e.log, fmt.Sprintf("%s-%d.staged", agent, n), staged))
 	if err != nil {

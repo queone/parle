@@ -11,9 +11,10 @@ Highest IE number used: 29
 - IE29: Make each `parle ask` answer as close to real time as it can, and make an exchange start and end fast.
   Measure first: split one ask into parle's work before the reviewer starts, the reviewer CLI's start, the
   model's turns, and parle's work after the answer. The first step shipped: each line of `exchanges.jsonl`
-  now holds parle's setup time, the CLI's start, and the count of turns or commands. Still to measure, with
-  fake reviewers: the time after the answer, the time of `parle end`, and each local step. Then read the
-  new fields from real asks before choosing an area. On 2026-12-14 the exchange records held about 280 asks:
+  now holds parle's setup time, the CLI's start, and the count of turns or commands. The local measurements
+  in `benchmarks/local-exchange.md` cover first and resumed asks, work after the answer and `parle end`
+  with fake reviewers. Next, read the new fields from real asks before choosing an area.
+  On 2026-12-14 the exchange records held about 280 asks:
   the median was 81 seconds for Codex at `high` and 115 seconds for Claude Opus at `high`, and the one
   Claude ask at `low` took 7 seconds. Then explore four areas, in this order.
   First, the fastest model and effort pair for each reviewer type, measured on the frozen benchmark, and

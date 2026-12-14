@@ -2,6 +2,22 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.28.1
+
+Added:
+- A Go benchmark measures local work during the first ask, a resumed ask and `parle end` with
+  fake reviewers. The timing hooks stay off in normal use.
+- `benchmarks/local-exchange.md` records 21 exchanges per reviewer and file case. Median work after
+  the reviewer returned took less than 1 ms. Scanning a 64 KiB file for secrets took about 5 ms.
+- Median cleanup took about 1.2 ms with the Claude script and 8.5 to 8.7 ms with the Codex script.
+
+Deferred:
+- Read the timing fields from real asks before choosing what to speed up.
+
+Risks:
+- Each sample used fresh scripts. The first version check took 75 to 80 ms. Script timings cannot
+  predict how long an installed reviewer takes to report its version or archive a session.
+
 ## v0.28.0
 
 Added:

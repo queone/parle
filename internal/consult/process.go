@@ -36,11 +36,21 @@ func OwnerPID() int {
 // file when needed. held reports that another open file already holds it.
 // The OS drops the lock when its process exits.
 func lockFile(path string) (release func(), held bool, _ error) {
+	return stepObserver{}.lockFile(path)
+}
+
+func (s stepObserver) flock(fd, how int) error {
+	s.begin("lock")
+	defer s.end()
+	return syscall.Flock(fd, how)
+}
+
+func (s stepObserver) lockFile(path string) (release func(), held bool, _ error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, false, fmt.Errorf("open lock %s: %w", path, err)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := s.flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, true, nil
