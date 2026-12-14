@@ -40,8 +40,8 @@ model, tokens, and time.
 - `plan.md`: prioritized roadmap and approved direction
 - `history.md`: per-release record of product changes, decisions, and risks, written during Package
 - `build.sh`: self-contained build / release-prep / release script (Bash 5.0+, no external tools)
-- `govna/ac-template.md`: acceptance-criteria template for new work
-- `govna/build-release.md`: build, test, and release rules
+- `gavel/ac-template.md`: acceptance-criteria template for new work
+- `gavel/build-release.md`: build, test, and release rules
 - `internal/consult/review.go`: the diff builder of `ask -d`
 - `internal/consult/memory.go`: the memory report of `ask -d`
 
@@ -193,7 +193,7 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 
 ## Architecture Notes
 
-- parle is a separate tool. Govna and parle each work alone, and both, either, or neither is a normal state.
+- parle runs independently of any governance framework.
 - A governance framework owns who may start an exchange and how its answer is used. parle owns the exchange
   mechanics: caller detection, the request header with its fixed review rules, the exchange budget, the lock,
   and the guidance it prints. parle owns the review rules, so every review asks for the same rigor. A

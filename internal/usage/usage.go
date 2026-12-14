@@ -1,5 +1,5 @@
 // Package usage renders a utility's help page in the layout that
-// govna/development-guidelines.md ## CLI Usage Formatting sets.
+// gavel/development-guidelines.md ## CLI Usage Formatting sets.
 package usage
 
 import (

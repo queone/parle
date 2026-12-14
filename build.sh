@@ -30,13 +30,13 @@ _build_probe_dir=''
 
 # A color sequence is emitted only when color is both enabled (NO_COLOR unset, TERM != dumb, stdout a TTY) and 256-color capable (COLORTERM
 # truecolor/24bit, or TERM containing 256color). Computed once. The TTY signal
-# is injectable via GOVNA_FORCE_TTY (1/0) for tests, since no PTY is used.
+# is injectable via GAVEL_FORCE_TTY (1/0) for tests, since no PTY is used.
 _color_init() {
   _color_on=1
   [ -n "${NO_COLOR:-}" ] && _color_on=0
   [ "${TERM:-}" = "dumb" ] && _color_on=0
-  if [ -n "${GOVNA_FORCE_TTY:-}" ]; then
-    [ "${GOVNA_FORCE_TTY}" = "1" ] || _color_on=0
+  if [ -n "${GAVEL_FORCE_TTY:-}" ]; then
+    [ "${GAVEL_FORCE_TTY}" = "1" ] || _color_on=0
   elif [ ! -t 1 ]; then
     _color_on=0
   fi
@@ -256,14 +256,14 @@ EOF
     printf '\n%s\n' "$(yel7 '==> Validate programVersion declarations')"
     local ver
     for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-      ver=$(_utility_version 'build: ' "cmd/$target/main.go") || return 1
+      ver=$(_extract_program_version "cmd/$target/main.go" 'build: ') || return 1
       install_versions+=("$ver")
       printf '    %s: programVersion = %s\n' "$(cya4 "cmd/$target")" "$(grn3 "\"$ver\"")"
     done
   fi
 
   _build_install_temps=()
-  _build_owned_dir=$(mktemp -d "$(_tmp_root)/govna-go-build.XXXXXX") || {
+  _build_owned_dir=$(mktemp -d "$(_tmp_root)/gavel-go-build.XXXXXX") || {
     printf 'build: create owned temporary directory failed\n' >&2
     return 1
   }
@@ -441,23 +441,69 @@ EOF
   trap - EXIT HUP INT TERM
 }
 
-_extract_program_version() { # $1=main.go path -> version or empty
-  [ -f "$1" ] || { printf ''; return 0; }
-  local v
-  v=$(awk '
-    match($0, /^[ \t]*const[ \t]+programVersion[ \t]*(string[ \t]*)?=[ \t]*"[^"]*"/) {
-      s = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", s); sub(/".*/, "", s)
-      print s; exit
-    }' "$1")
-  if [ -n "$v" ]; then printf '%s' "$v"; return 0; fi
-  v=$(awk '
-    /const[ \t]*\(/ { ingroup=1 }
-    ingroup && match($0, /programVersion[ \t]*(string[ \t]*)?=[ \t]*"[^"]*"/) {
-      s = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", s); sub(/".*/, "", s)
-      print s; exit
+# Read the version constant without invoking Go during prep. Track its byte
+# offset so replacement cannot touch examples or similarly named constants.
+_extract_program_version() { # path [diagnostic prefix] [position]
+  local info count offset version
+  info=$(LC_ALL=C awk '
+    function token(t, pos) {
+      if (t == "const") { state = "const"; return }
+      if (t == "(") {
+        if (state == "const") group = 1
+        parens++
+      }
+      if (t == ")") {
+        if (group && parens == 1) { finish(); group = 0 }
+        parens--
+      }
+      if (t == ";") { finish(); return }
+      if ((state == "const" || (group && state == "" && parens == 1)) && t == "programVersion") {
+        count++; state = "name"
+      } else if (state == "name" && t == "string") state = "typed"
+      else if ((state == "name" || state == "typed") && t == "=") state = "value"
+      else if (state == "value" && t ~ /^"/) {
+        state = "literal"
+        if (count == 1) { offset = pos; value = substr(t, 2, length(t)-2) }
+      } else state = "other"
     }
-    ingroup && /\)/ { ingroup=0 }' "$1")
-  printf '%s' "$v"
+    function finish() {
+      if (count == 1 && state == "literal") valid = 1
+      state = ""
+    }
+    {
+      line = $0
+      bytes += length(line) + 1
+      while (length(line)) {
+        if (endmark != "") {
+          i = index(line, endmark)
+          if (!i) break
+          line = substr(line, i + length(endmark)); endmark = ""
+          continue
+        }
+        if (sub(/^[ \t\r]+/, "", line)) continue
+        if (line ~ /^\/\//) break
+        if (sub(/^\/\*/, "", line)) { endmark = "*/"; continue }
+        if (sub(/^\140/, "", line)) { token("raw"); endmark = "\140"; continue }
+        # Consume a whole identifier, quoted string, rune or punctuation mark.
+        match(line, /^[[:alnum:]_\200-\377]+|^"([^"\\]|\\.)*"|^\047([^\047\\]|\\.)*\047|^./)
+        token(substr(line, 1, RLENGTH), bytes - length(line))
+        line = substr(line, RLENGTH+1)
+      }
+      finish()
+    }
+    END { print count+0 ":" offset+0 ":" (valid ? value : "") }
+  ' "$1") || return 1
+  count=${info%%:*}
+  info=${info#*:}
+  offset=${info%%:*}
+  version=${info#*:}
+  if [ "$count" -ne 1 ] || ! _is_strict_stable_semver "$version"; then
+    printf '%s%s: declare one const programVersion as MAJOR.MINOR.PATCH with no leading zeroes, prerelease, or build metadata; found %d declaration(s), value %s\n' \
+      "${2:-}" "$1" "$count" "$(_go_quote "$version")" >&2
+    return 1
+  fi
+  if [ "${3:-}" = position ]; then printf '%s ' "$offset"; fi
+  printf '%s' "$version"
 }
 
 _readme_usage_line() { # $1=README path -> first line of the first text fence after the first "### Usage" heading, or empty
@@ -475,13 +521,14 @@ _readme_usage_version() { # $1=README path $2=utility ID -> version from "<utili
 }
 
 _is_strict_stable_semver() { # $1=version -> success when MAJOR.MINOR.PATCH
-  printf '%s' "$1" | LC_ALL=C grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  local LC_ALL=C part='(0|[1-9][0-9]*)'
+  [[ $1 =~ ^$part\.$part\.$part$ ]]
 }
 
 _validate_utility_version_output() { # $1=binary $2=utility ID $3=declared version
   local binary="$1" utility_id="$2" declared="$3" probe_root probe_dir rc actual
   probe_root="${_build_owned_dir:-$(_tmp_root)}"
-  probe_dir=$(mktemp -d "$probe_root/govna-version.XXXXXX") || {
+  probe_dir=$(mktemp -d "$probe_root/gavel-version.XXXXXX") || {
     printf 'utility %s: create version probe workspace: check temporary-directory permissions and retry\n' "$utility_id" >&2
     return 1
   }
@@ -552,7 +599,7 @@ _validate_utility_help_output() { # $1=binary $2=utility ID $3=declared version
     return 1
   fi
   probe_root="${_build_owned_dir:-$(_tmp_root)}"
-  probe_dir=$(mktemp -d "$probe_root/govna-help.XXXXXX") || {
+  probe_dir=$(mktemp -d "$probe_root/gavel-help.XXXXXX") || {
     printf 'utility %s: create help probe workspace: check temporary-directory permissions and retry\n' "$utility_id" >&2
     return 1
   }
@@ -658,7 +705,7 @@ _install_validated_utility() { # $1=compiled $2=destination $3=utility ID
     printf 'utility %s: installed destination must be absent or a regular file: %s\n' "$utility_id" "$output" >&2
     return 1
   fi
-  install_tmp=$(mktemp "$(dirname "$output")/.govna-install-$utility_id.XXXXXX") || {
+  install_tmp=$(mktemp "$(dirname "$output")/.gavel-install-$utility_id.XXXXXX") || {
     printf 'utility %s: create adjacent installation staging file failed: %s\n' "$utility_id" "$(dirname "$output")" >&2
     return 1
   }
@@ -677,7 +724,7 @@ _sandbox_cache_writable() { # $1=dir
   local dir="$1" rc=0
   case "$dir" in /*) ;; *) return 1 ;; esac
   mkdir -p -- "$dir" 2>/dev/null || return 1
-  _build_probe_dir=$(mktemp -d "$dir/.govna-probe.XXXXXX" 2>/dev/null) || { _build_probe_dir=''; return 1; }
+  _build_probe_dir=$(mktemp -d "$dir/.gavel-probe.XXXXXX" 2>/dev/null) || { _build_probe_dir=''; return 1; }
   { : >"$_build_probe_dir/probe"; } 2>/dev/null || rc=1
   rm -rf -- "$_build_probe_dir" 2>/dev/null || rc=1
   [ "$rc" -ne 0 ] || _build_probe_dir=''
@@ -849,7 +896,7 @@ rel_run() {
   local tag="$1" message="$2" rc=0 cleanup_rc=0 temp_root
   _build_install_temps=()
   temp_root=$(_release_temp_root release) || return 1
-  _build_owned_dir=$(mktemp -d "$temp_root/govna-go-release.XXXXXX") || {
+  _build_owned_dir=$(mktemp -d "$temp_root/gavel-go-release.XXXXXX") || {
     _failure 'release: create invocation-owned temporary directory failed'
     return 1
   }
@@ -897,12 +944,11 @@ _release_validate_prepared() { # $1=tag $2=message
     _failure "release: tag $tag already exists"
     return 1
   fi
-  _prep_detect_version_targets "$root"
-  _prep_validate_multi_utility_versions "$root" || return 1
+  _prep_detect_version_targets "$root" release || return 1
   while IFS="$(printf '\t')" read -r path kind; do
     [ -n "$path" ] || continue
     case "$kind" in
-    programVersion) actual=$(_extract_program_version "$path") ;;
+    programVersion) actual=$(_extract_program_version "$path") || return 1 ;;
     readmeUsage) actual=$(_readme_usage_version "$path" "$(basename "$(dirname "$path")")") ;;
     *) actual='' ;;
     esac
@@ -970,9 +1016,9 @@ $sorted
 EOF
 
   printf '\n%s\n' "$(yel7 '==> Validate release utility declarations')"
-  _prep_detect_version_targets "$PWD"
+  _prep_detect_version_targets "$PWD" release || return 1
   for target in "${targets[@]}"; do
-    version=$(_utility_version 'release: ' "cmd/$target/main.go") || return 1
+    version=$(_extract_program_version "cmd/$target/main.go" 'release: ') || return 1
     if printf '%s\n' "$_prep_vtargets" | cut -f1 | grep -Fxq "$PWD/cmd/$target/main.go" && [ "$version" != "$release_version" ]; then
       _failure "release: prep-changed utility $target version $version does not match $release_version"
       return 1
@@ -1061,7 +1107,7 @@ EOF
 prep_run() {
   local dry="$1" version="$2" message="$3" rc=0 cleanup_rc=0 temp_root
   temp_root=$(_release_temp_root prep) || return 1
-  _prep_owned_dir=$(mktemp -d "$temp_root/govna-go-prep.XXXXXX") || {
+  _prep_owned_dir=$(mktemp -d "$temp_root/gavel-go-prep.XXXXXX") || {
     printf 'prep: create invocation-owned temporary directory failed\n' >&2
     return 1
   }
@@ -1111,8 +1157,7 @@ _prep_run_inner() {
 
   # Phase 3: detect version targets (+ warning). Called directly (not in a
   # command substitution) so the _prep_warning/_prep_vtargets globals propagate.
-  _prep_detect_version_targets "$root"
-  _prep_validate_multi_utility_versions "$root" || return 1
+  _prep_detect_version_targets "$root" prep || return 1
   local vtargets="$_prep_vtargets"
   [ -n "$_prep_warning" ] && printf '%s\n' "$_prep_warning"
   _prep_validate_version_plan "$vtargets" "$vstripped" || return 1
@@ -1223,8 +1268,8 @@ _prep_validate_module_major() { # $1=root $2=version (vMAJOR.MINOR.PATCH)
   return 1
 }
 
-# _prep_detect_version_targets ROOT — prints "path<TAB>kind" lines; sets
-# _prep_warning. Reproduces the primary-cmd convention.
+# Validate every utility before selecting which versions prep may change.
+# Set _prep_vtargets and _prep_warning for the caller.
 _prep_detect_version_targets() {
   local root="$1"
   _prep_warning=''
@@ -1238,9 +1283,8 @@ _prep_detect_version_targets() {
     name=$(basename "$d")
     mainp="$root/cmd/$name/main.go"
     [ -f "$mainp" ] || continue
-    if grep -Eq 'programVersion[[:space:]]*(string[[:space:]]*)?=[[:space:]]*"[^"]*"' "$mainp"; then
-      pv+=("$mainp")
-    fi
+    _extract_program_version "$mainp" "$2: " >/dev/null || return 1
+    pv+=("$mainp")
   done
 
   local primary='' secondaries=() p
@@ -1295,40 +1339,6 @@ _prep_detect_version_targets() {
   fi
 }
 
-_count_program_version_declarations() { # $1=main.go path -> declaration count
-  awk '
-    /^[[:space:]]*const[[:space:]]+programVersion[[:space:]]*(string[[:space:]]*)?=/ { count++ }
-    /const[[:space:]]*\(/ { grouped=1; next }
-    grouped && /programVersion[[:space:]]*(string[[:space:]]*)?=/ { count++ }
-    grouped && /^[[:space:]]*\)/ { grouped=0 }
-    END { print count+0 }' "$1"
-}
-
-# _utility_version prints the one strict programVersion that a main.go
-# declares, or fails with the reason.
-_utility_version() { # $1=message prefix $2=main.go path
-  local count version
-  count=$(_count_program_version_declarations "$2")
-  version=$(_extract_program_version "$2")
-  if [ "$count" -ne 1 ] || ! _is_strict_stable_semver "$version"; then
-    printf '%s%s: declare one const programVersion as MAJOR.MINOR.PATCH with no leading zeroes, prerelease, or build metadata; found %d declaration(s), value %s\n' \
-      "$1" "$2" "$count" "$(_go_quote "$version")" >&2
-    return 1
-  fi
-  printf '%s' "$version"
-}
-
-_prep_validate_multi_utility_versions() { # $1=root
-  local root="$1" cmd_dir count=0
-  for cmd_dir in "$root"/cmd/*/; do
-    [ -f "$cmd_dir/main.go" ] && count=$((count + 1))
-  done
-  [ "$count" -gt 1 ] || return 0
-  for cmd_dir in "$root"/cmd/*/; do
-    [ ! -f "$cmd_dir/main.go" ] || _utility_version 'prep: ' "${cmd_dir}main.go" >/dev/null || return 1
-  done
-}
-
 _prep_validate_readme_usage() { # $1=root $2=targets $3=requested version
   local root="$1" targets="$2" requested="$3" path kind uname readme current line tab
   tab=$(printf '\t')
@@ -1360,7 +1370,7 @@ _prep_validate_version_plan() { # $1=targets $2=requested version
     [ -n "$path" ] || continue
     case "$kind" in
     programVersion)
-      current=$(_utility_version 'prep: ' "$path") || return 1
+      current=$(_extract_program_version "$path" 'prep: ') || return 1
       ;;
     readmeUsage) current=$(_readme_usage_version "$path" "$(basename "$(dirname "$path")")") ;;
     *)
@@ -1418,7 +1428,7 @@ _prep_verify_version_targets() { # vtargets version
   while IFS="$tab" read -r path kind; do
     [ -n "$path" ] || continue
     case "$kind" in
-    programVersion) actual=$(_extract_program_version "$path") ;;
+    programVersion) actual=$(_extract_program_version "$path") || return 1 ;;
     readmeUsage) actual=$(_readme_usage_version "$path" "$(basename "$(dirname "$path")")") ;;
     *) actual='' ;;
     esac
@@ -1463,22 +1473,22 @@ _prep_apply_version_bump() { # $1=path $2=kind $3=vstripped
     _prep_apply_readme_usage "$path" "$v"
     return
   fi
-  local pat
-  case "$kind" in
-  programVersion) pat='(programVersion[[:space:]]*(string[[:space:]]*)?=[[:space:]]*)"[^"]*"' ;;
-  *)
+  if [ "$kind" != programVersion ]; then
     _prep_bump_err="unknown version target kind: $kind"
     return 1
-    ;;
-  esac
-  if ! grep -Eq "$pat" "$path"; then
-    _prep_bump_err="no version constant matched in $path"
-    return 1
   fi
-  local tmp
-  tmp=$(mktemp "$(_tmp_root)/prep-bump.XXXXXX")
-  if ! sed -E "s/$pat/\\1\"$v\"/g" "$path" >"$tmp"; then
-    rm -f "$tmp"; _prep_bump_err="sed failed on $path"; return 1
+  local info offset old tmp
+  info=$(_extract_program_version "$path" 'prep: ' position) || {
+    _prep_bump_err="cannot locate the version literal"; return 1
+  }
+  offset=${info%% *}
+  old=${info#* }
+  tmp=$(mktemp "$(_tmp_root)/prep-bump.XXXXXX") || {
+    _prep_bump_err="cannot create temporary file"; return 1
+  }
+  if ! { head -c "$offset" "$path" && printf '%s' "$v" &&
+    tail -c "+$((offset + ${#old} + 1))" "$path"; } >"$tmp"; then
+    rm -f "$tmp"; _prep_bump_err="version rewrite failed on $path"; return 1
   fi
   if ! cat "$tmp" 2>/dev/null >"$path"; then rm -f "$tmp"; _prep_bump_err="write failed: $path"; return 1; fi
   rm -f "$tmp"
@@ -1618,19 +1628,19 @@ _children_fail() {
   printf 'build: %s\n' "$1" >&2
 }
 
-# _children_validate checks govna/children.txt: the govna-children-v1 header,
+# _children_validate checks gavel/children.txt: the gavel-children-v1 header,
 # a final newline, and unique, byte-sorted, slash-normalized relative paths.
 _children_validate() { # $1=registry
   local registry="$1" first=1 previous='' entry rest part named
   if [ ! -s "$registry" ] || [ -n "$(tail -c 1 "$registry")" ]; then
-    _children_fail "$registry: require the govna-children-v1 header and a final newline"
+    _children_fail "$registry: require the gavel-children-v1 header and a final newline"
     return 1
   fi
   while IFS= read -r entry; do
     if [ "$first" -eq 1 ]; then
       first=0
-      [ "$entry" = govna-children-v1 ] || {
-        _children_fail "$registry: first line must be govna-children-v1"
+      [ "$entry" = gavel-children-v1 ] || {
+        _children_fail "$registry: first line must be gavel-children-v1"
         return 1
       }
       continue
@@ -1681,7 +1691,7 @@ _children_run_build() { # $1=child directory
 # parent build. The arguments name the stack's build tooling, which must match
 # the child's copy byte for byte.
 _build_children() { # $@=tooling paths
-  local registry='govna/children.txt'
+  local registry='gavel/children.txt'
   [ -e "$registry" ] || return 0
   _children_validate "$registry" || return 1
   local parent child entry file first=1 entries=()
@@ -1729,10 +1739,10 @@ _build_children() { # $@=tooling paths
 }
 
 # _children_dirs prints "<entry><TAB><directory>" for each declared child,
-# after validating govna/children.txt. A missing child folder fails, since an
+# after validating gavel/children.txt. A missing child folder fails, since an
 # override into it could not be matched.
 _children_dirs() { # $1=build|prep|release
-  local registry='govna/children.txt' entry dir first=1
+  local registry='gavel/children.txt' entry dir first=1
   [ -e "$registry" ] || return 0
   _children_validate "$registry" || return 1
   while IFS= read -r entry; do
@@ -1789,15 +1799,15 @@ EOF
 # Flags bare AC, AT, and IE identifiers in governed Markdown outside the places
 # that the AGENTS.md bare-identifier rules allow. Governed Markdown is the root
 # AGENTS.md, README.md, arch.md, plan.md, history.md, and CHANGELOG.md, plus
-# every Markdown file under govna/. A link counts by its own path. Every other
+# every Markdown file under gavel/. A link counts by its own path. Every other
 # Markdown file is outside the scan. A child repository gets no allowance, as
 # its parent's AGENTS.md requires. Part numbers are not scanned because canon
 # defines no written form for them.
 
-# _bare_id_is_child succeeds when AGENTS.md is the Govna child pointer, whose
+# _bare_id_is_child succeeds when AGENTS.md is the gavel child pointer, whose
 # sentence sits under the heading; a quote of it lower down does not count.
 _bare_id_is_child() {
-  [ -f AGENTS.md ] && head -n 3 AGENTS.md | LC_ALL=C grep -q '^This repository is a Govna child repository\.'
+  [ -f AGENTS.md ] && head -n 3 AGENTS.md | LC_ALL=C grep -q '^This repository is a gavel child repository\.'
 }
 
 # _list_files prints each tracked or unignored path that matches the glob,
@@ -1815,14 +1825,14 @@ _list_files() { # $1=glob
 # _bare_id_scan prints one "<path>:<line>: bare identifier <ID>; ..." line per
 # finding in the current repository and fails only when a file cannot be read.
 _bare_id_scan() {
-  local child=0 rel ac_doc='^govna/ac[0-9]+-[^/]+\.md$' files=()
+  local child=0 rel ac_doc='^gavel/ac[0-9]+-[^/]+\.md$' files=()
   if _bare_id_is_child; then child=1; fi
   while IFS= read -r -d '' rel; do
     rel="${rel#./}"
     [ -f "$rel" ] || continue
     case "$rel" in tests/fixtures/* | testdata/* | */testdata/*) continue ;; esac
     case "$rel" in
-      AGENTS.md | README.md | arch.md | plan.md | history.md | CHANGELOG.md | govna/*) ;;
+      AGENTS.md | README.md | arch.md | plan.md | history.md | CHANGELOG.md | gavel/*) ;;
       *) continue ;;
     esac
     if [ "$child" -eq 0 ]; then
@@ -1856,7 +1866,7 @@ _bare_id_scan() {
       plan = 0
       if (!child) {
         line = strip_historical(line)
-        template = (path == "govna/ac-template.md")
+        template = (path == "gavel/ac-template.md")
         plan = (path == "plan.md")
       }
       rest = line
@@ -1877,7 +1887,7 @@ _bare_id_scan() {
 
 # _bare_id_check runs the scan as one build or prep step and fails on a finding.
 _bare_id_check() {
-  local findings count places='identifiers belong only in CHANGELOG.md and govna/ac<N>-<slug>.md, AC and AT also in govna/ac-template.md, IE also in plan.md'
+  local findings count places='identifiers belong only in CHANGELOG.md and gavel/ac<N>-<slug>.md, AC and AT also in gavel/ac-template.md, IE also in plan.md'
   printf '%s\n' "$(yel7 '==> Check markdown for bare AC, AT, and IE identifiers')"
   findings=$(_bare_id_scan) || {
     printf 'bare identifier scan: reading Markdown failed; make every listed Markdown file readable and retry\n' >&2
@@ -1973,7 +1983,7 @@ _plan_scan() {
         sub(/^[ \t]*/, "", rest)
         sub(/^[-*+] /, "", rest)
         sub(/^IE[0-9]+: /, "", rest)
-        if (index(rest, " ") && rest !~ /^→ govna\/ac[0-9]+-[^ ]+\.md$/)
+        if (index(rest, " ") && rest !~ /^→ gavel\/ac[0-9]+-[^ ]+\.md$/)
           problem(FNR, "line has " chars " characters; wrap it at a space within 110 characters")
       }
       if ($0 ~ /→[ \t]*$/) problem(FNR, "line ends with →; keep → and its pointer path on one line")
@@ -2173,7 +2183,7 @@ _prep_apply_changelog_insert() { # $1=path $2=vstripped $3=message
 # --- end CHANGELOG checks ---
 
 # --- AC cleanup (one fragment in every build script) ---
-# Parses AC references from the release message, selects one govna/ac<N>-*.md
+# Parses AC references from the release message, selects one gavel/ac<N>-*.md
 # file per reference, and deletes the selected files. A function that fails
 # prints why and returns non-zero.
 
@@ -2184,11 +2194,11 @@ _prep_parse_ac_refs() { # $1=message -> sorted unique AC numbers, one per line
     LC_ALL=C grep -oE '(^|[^A-Za-z0-9_])AC[0-9]+([^A-Za-z0-9_]|$)' | LC_ALL=C tr -cd '0-9\n' | LC_ALL=C sort -n -u || true
 }
 
-_prep_find_ac_files() { # $1=root $2=acnums -> sorted govna/ac<N>-*.md paths
+_prep_find_ac_files() { # $1=root $2=acnums -> sorted gavel/ac<N>-*.md paths
   local root="$1" acnums="$2"
   [ -n "$acnums" ] || return 0
   local f name num
-  for f in "$root"/govna/ac*.md; do
+  for f in "$root"/gavel/ac*.md; do
     [ -f "$f" ] || continue
     name=$(basename "$f")
     [ "$name" = "ac-template.md" ] && continue
@@ -2215,7 +2225,7 @@ _prep_validate_ac_selection() { # $1=root $2=acnums $3=acfiles
 $acfiles
 EOF
     if [ "$count" -ne 1 ]; then
-      printf 'prep: AC%s must select exactly one govna/ac%s-*.md file; found %d\n' "$number" "$number" "$count" >&2
+      printf 'prep: AC%s must select exactly one gavel/ac%s-*.md file; found %d\n' "$number" "$number" "$count" >&2
       return 1
     fi
   done <<EOF
@@ -2726,7 +2736,7 @@ main() {
     return $?
   fi
 
-  if [ "$#" -ge 1 ] && printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+  if [[ ${1:-} == v*.*.* ]]; then
     rel_main "$@"
     return $?
   fi
@@ -2843,7 +2853,7 @@ rel_main() {
     ;;
   esac
   if [ "$tag" != "v${tag#v}" ] || ! _is_strict_stable_semver "${tag#v}"; then
-    printf 'release tag must match strict vMAJOR.MINOR.PATCH: %s\n' "$(_go_quote "$tag")" >&2
+    printf 'unsupported argument %s; release tag must match strict vMAJOR.MINOR.PATCH\n' "$(_go_quote "$tag")" >&2
     return 2
   fi
   _validate_release_message release "$message" || return 2

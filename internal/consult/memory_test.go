@@ -1469,6 +1469,7 @@ func TestMemoryLinesUsePlainWords(t *testing.T) {
 	}
 	// A file's own name is printed as it is.
 	c := newMemEnv(t)
+	c.put("gavel-director-consult.md", "x")
 	c.put("govna-director-consult.md", "x")
-	wantListed(t, c.ask(), "govna-director-consult.md")
+	wantListed(t, c.ask(), "gavel-director-consult.md", "govna-director-consult.md")
 }

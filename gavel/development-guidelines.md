@@ -42,7 +42,9 @@ Keep repo-specific practices in `## Project Practices`; the shared text above it
 ## Go Practices
 
 - Add single-line godoc comments to exported functions in shared Go packages.
-- Declare a non-empty `const programVersion` string literal in every installable `cmd/<name>/main.go`.
+- In each installable `cmd/<name>/main.go`, declare one constant `programVersion` on its own
+  line, alone or in a `const` group. Use a double-quoted `"MAJOR.MINOR.PATCH"` literal with three
+  decimal numbers and no leading zeroes. The explicit `string` type is optional.
 - Raise a secondary utility's `programVersion` in the change that alters its behavior; prep sets the primary's.
 - Bump the `go.mod` `go` directive and the `staticcheck` pin together, after the `staticcheck` release notes name the new Go version.
 - Scan all `.go` and `.go.tmpl` files for stale import paths after a module rename.

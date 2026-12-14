@@ -680,7 +680,15 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 }
 
 // frameworkWord finds a governance-framework word in user-facing text.
-var frameworkWord = regexp.MustCompile(`(?i)govna|\bconsult|\bdirector\b|project rules`)
+var frameworkWord = regexp.MustCompile(`(?i)gavel|govna|\bconsult|\bdirector\b|project rules`)
+
+func TestFrameworkWordMatchesBothNames(t *testing.T) {
+	for _, name := range []string{"GaVeL", "GoVnA"} {
+		if !frameworkWord.MatchString(name) {
+			t.Errorf("framework check missed %q", name)
+		}
+	}
+}
 
 func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 	e := newCmdEnv(t)

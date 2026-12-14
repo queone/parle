@@ -2,6 +2,12 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.27.1
+
+Changed:
+- Tests now check that generated text omits both Gavel and Govna.
+- The memory report test checks that file names containing either name stay intact.
+
 ## v0.27.0
 
 Added:
