@@ -2,6 +2,13 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.28.2
+
+Changed:
+- `plan.md` now treats reviewer speed and parle's local performance as separate goals. The plan
+  calls for a reviewer CLI audit, local benchmarks, storage and language comparisons, and checks
+  for performance regressions. The commands and defaults are unchanged.
+
 ## v0.28.1
 
 Added:

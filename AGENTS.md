@@ -1,8 +1,9 @@
 # AGENTS.md
 
-`gavel` v0.16.0 owns the text above `## Project Rules` in `AGENTS.md`, the text above
-`## Project Practices` in guides, and all of `build.sh`. Update these only with `gavel update`.
-Report faults in the `gavel` repository. Edit local sections below those headings here.
+`gavel` v0.20.0 owns the text above `## Project Rules` in `AGENTS.md`, the text above
+`## Project Practices` in guides, and all of `build.sh` and `gavel/ac-template.md`.
+Update these only with `gavel update`. Report faults in the `gavel` repository.
+Edit local sections below those headings here.
 
 ## Roles
 
@@ -71,7 +72,8 @@ Report faults in the `gavel` repository. Edit local sections below those heading
   Director can make.
 - Name each follow-up idea in the report; write it to `plan.md` only when the Director says so.
 - Record the approval, the finished work, and the open items in an AC's Status section, so a new session can continue.
-- End the report of a finished change by naming the release batch, then `Package` or `rel` as the next step.
+- Name the release batch in the report of a finished change, and end each reply with
+  `Awaiting Package or rel.` while that change waits for release.
 - Stop after the report for the Director's review.
 
 ## Approvals And Git

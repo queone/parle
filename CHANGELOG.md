@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.28.2 | AC36 Update gavel to v0.20.0 and expand the IE29 performance plan |
 | 0.28.1 | AC34 Benchmark local work during first asks, resumed asks and cleanup |
 | 0.28.0 | AC32 AC33 Record ask timings and use millisecond precision for limits and output |
 | 0.27.1 | AC31 Move project guides to gavel v0.16.0 and check both framework names |

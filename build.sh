@@ -1105,6 +1105,7 @@ EOF
 
 # prep_run DRY VERSION MESSAGE.
 prep_run() {
+  _prep_check_changelog_link CHANGELOG.md || { _failure "prep: $_prep_cl_err"; return 1; }
   local dry="$1" version="$2" message="$3" rc=0 cleanup_rc=0 temp_root
   temp_root=$(_release_temp_root prep) || return 1
   _prep_owned_dir=$(mktemp -d "$temp_root/gavel-go-prep.XXXXXX") || {
@@ -1147,6 +1148,7 @@ _prep_run_inner() {
   _children_check_overrides prep || return 1
 
   # Phase 2: validate git state and the Go module major version.
+  local _prep_base
   _prep_validate_git_state "$root" "$version" || return 1
   _prep_validate_module_major "$root" "$version" || return 1
 
@@ -1230,8 +1232,10 @@ EOF
 }
 
 _prep_validate_git_state() { # $1=root $2=version
+  local prep_branch
+  _ensure_git_repo prep && _checked_head prep prep_branch _prep_base allow-detached || return 1
   (
-    cd "$1" && _ensure_git_repo prep && _require_release_branch prep || exit 1
+    cd "$1" || exit 1
     if git rev-parse -q --verify "refs/tags/$2" >/dev/null 2>&1; then
       printf 'prep: tag %s already exists\n' "$2" >&2
       exit 1
@@ -1795,7 +1799,7 @@ EOF
 
 # --- end child repositories ---
 
-# --- bare identifier scan (identical in every build script) ---
+# --- bare identifier scan ---
 # Flags bare AC, AT, and IE identifiers in governed Markdown outside the places
 # that the AGENTS.md bare-identifier rules allow. Governed Markdown is the root
 # AGENTS.md, README.md, arch.md, plan.md, history.md, and CHANGELOG.md, plus
@@ -1807,7 +1811,7 @@ EOF
 # _bare_id_is_child succeeds when AGENTS.md is the gavel child pointer, whose
 # sentence sits under the heading; a quote of it lower down does not count.
 _bare_id_is_child() {
-  [ -f AGENTS.md ] && head -n 3 AGENTS.md | LC_ALL=C grep -q '^This repository is a gavel child repository\.'
+  [ -f AGENTS.md ] && head -n 3 AGENTS.md | LC_ALL=C grep '^This repository is a gavel child repository\.' >/dev/null
 }
 
 # _list_files prints each tracked or unignored path that matches the glob,
@@ -2145,6 +2149,14 @@ _validate_changelog_release_row() { # $1=path $2=version $3=message
   }
 }
 
+# Check before prep creates any files, then again in case a build replaced the log.
+_prep_check_changelog_link() {
+  if [ -L "$1" ]; then
+    _prep_cl_err="$1 is a symbolic link; use a regular file for CHANGELOG.md"
+    return 1
+  fi
+}
+
 # _changelog_prep_check fails before any prep write when path is missing,
 # breaks the shape, or has a row whose first cell is the version.
 _changelog_prep_check() { # $1=path $2=vstripped
@@ -2166,6 +2178,7 @@ _changelog_prep_check() { # $1=path $2=vstripped
 
 _prep_apply_changelog_insert() { # $1=path $2=vstripped $3=message
   local path="$1" v="$2" msg="$3"
+  _prep_check_changelog_link "$path" || return 1
   _validate_changelog_shape "$path" || return 1
   local tmp row
   tmp=$(mktemp "$(_tmp_root)/prep-cl.XXXXXX")
@@ -2206,7 +2219,7 @@ _prep_find_ac_files() { # $1=root $2=acnums -> sorted gavel/ac<N>-*.md paths
     ac[0-9]*-*.md) num=$(printf '%s' "$name" | sed -E 's/^ac([0-9]+)-.*/\1/') ;;
     *) continue ;;
     esac
-    if printf '%s\n' "$acnums" | grep -qx "$num"; then
+    if grep -qx "$num" <<< "$acnums"; then
       printf '%s\n' "$f"
     fi
   done | LC_ALL=C sort
@@ -2255,8 +2268,7 @@ EOF
 # only verified HEAD. Prep compares the paths it changed with the ones it
 # planned. Each stack defines _release_stack_validate,
 # _release_stack_sequence, _release_stack_after_commit, _release_stack_tag,
-# _release_validate_prepared, _rel_choose_branch_push, _prep_apply_version_bump
-# for its version targets, and _failure.
+# _release_validate_prepared, _rel_choose_branch_push and _failure.
 
 _git_err=''
 _rel_tag_for_recovery=''
@@ -2340,41 +2352,92 @@ _recovery_error() {
   esac
 }
 
-_rel_refuse_detached_head() {
-  git symbolic-ref -q HEAD >/dev/null 2>&1 && return 0
-  _failure 'release: HEAD is detached; check out the release branch and rerun the release command'
-  return 1
+# Require an independent check for a missing ref. An empty directory listing
+# alone can also mean that Git could not enumerate a branch directory.
+_branch_ref_is_missing() {
+  local rc=0 path
+  git show-ref --exists "$1" 2>/dev/null || rc=$?
+  case "$rc" in
+    2) return 0 ;;
+    129) ;; # Older Git does not recognize --exists.
+    *) return 1 ;;
+  esac
+
+  # On older Git, check the named ref directly, including packed refs.
+  # Do not treat a broken loose ref or an inaccessible path as absent.
+  rc=0
+  git show-ref --verify --quiet "$1" 2>/dev/null || rc=$?
+  (( rc == 1 )) || return 1
+  path=$(git rev-parse --git-path "$1") || return 1
+  [[ -n $path && ! -e $path && ! -L $path ]] || return 1
+  while [[ $path == */* ]]; do
+    path=${path%/*}
+    [[ -e $path || -L $path ]] || continue
+    [[ -d $path && -x $path ]] || return 1
+    break
+  done
 }
 
-# _require_release_branch refuses a branch other than the release branch:
-# origin's default branch when Git records one, else main. A detached HEAD
-# passes here; release refuses it on its own.
-_require_release_branch() { # $1=prefix
-  local branch want
-  branch=$(git symbolic-ref -q --short HEAD 2>/dev/null) || return 0
-  want=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || want=origin/main
-  want=${want#origin/}
-  [ "$branch" = "$want" ] && return 0
-  _failure "$1: branch $branch is not the release branch $want; check out $want and rerun"
-  return 1
-}
+# Check branch policy and return both parts of HEAD. Go prep also accepts
+# a detached commit. Release always requires an attached branch.
+_checked_head() { # $1=prefix $2=branch variable $3=commit variable [$4=allow-detached]
+  local -n branch_ref=$2 commit_id=$3
+  local rc=0 branch want listed
+  branch_ref=$(git symbolic-ref -q HEAD 2>/dev/null) || rc=$?
+  if (( rc == 1 )); then
+    if [ "${4:-}" != allow-detached ]; then
+      _failure "$1: HEAD is detached; check out the release branch and rerun the $1 command"
+      return 1
+    fi
+  elif (( rc != 0 )) || [[ $branch_ref != refs/heads/* ]]; then
+    _failure "$1: cannot read the current branch"
+    return 1
+  else
+    branch=${branch_ref#refs/heads/}
+    want=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || rc=$?
+    case "$rc" in
+      0) want=${want#refs/remotes/origin/} ;;
+      1) want=main ;;
+      *) _failure "$1: cannot read the default branch for origin"; return 1 ;;
+    esac
+    if [ "$branch" != "$want" ]; then
+      _failure "$1: branch $branch is not the release branch $want; check out $want and rerun"
+      return 1
+    fi
+  fi
 
-_head_is_unborn() {
-  local ref
-  ref=$(git symbolic-ref -q HEAD 2>/dev/null) || return 1
-  ! git rev-parse -q --verify "$ref" >/dev/null 2>&1
+  # Resolve HEAD independently of the listing. Only a quiet missing revision,
+  # an empty listing and a confirmed absent branch can mean a first commit.
+  rc=0
+  commit_id=$(git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null) || rc=$?
+  if [ -n "$branch_ref" ]; then
+    if ! listed=$(git for-each-ref --format='%(objectname)' -- "$branch_ref"); then
+      _failure "$1: cannot read HEAD"
+      return 1
+    fi
+    if (( rc == 1 )) && [ -z "$commit_id$listed" ] && _branch_ref_is_missing "$branch_ref"; then
+      return 0
+    fi
+    if [ "$listed" != "$commit_id" ]; then
+      _failure "$1: cannot read HEAD consistently with $branch_ref"
+      return 1
+    fi
+  fi
+  if (( rc != 0 )) || [ -z "$commit_id" ]; then
+    _failure "$1: cannot read HEAD"
+    return 1
+  fi
 }
 
 _empty_tree() {
   git hash-object -t tree /dev/null 2>/dev/null
 }
 
-_capture_worktree_tree() { # $1=temporary index path $2=error prefix (optional)
-  local index="$1" prefix="${2:-release}" tree
+_capture_worktree_tree() { # $1=index path $2=error prefix $3=checked commit, empty before the first commit
+  local index="$1" prefix="$2" base="$3" tree
   rm -f -- "$index"
-  # A repository with no commits starts from an empty temporary index.
-  if ! _head_is_unborn; then
-    GIT_INDEX_FILE="$index" git read-tree HEAD >/dev/null 2>&1 || {
+  if [ -n "$base" ]; then
+    GIT_INDEX_FILE="$index" git read-tree "$base" >/dev/null 2>&1 || {
       _failure "$prefix: initialize temporary candidate index failed"
       return 1
     }
@@ -2391,7 +2454,7 @@ _capture_worktree_tree() { # $1=temporary index path $2=error prefix (optional)
 }
 
 _verify_release_commit() { # $1=approved tree $2=message
-  local approved_tree="$1" message="$2" committed_tree
+  local approved_tree="$1" message="$2" committed_tree status
   committed_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || {
     _failure 'release: resolve committed tree failed'
     return 1
@@ -2404,7 +2467,11 @@ _verify_release_commit() { # $1=approved tree $2=message
     _failure 'release: new commit message differs from the approved release message'
     return 1
   }
-  [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
+  status=$(git status --porcelain --untracked-files=all 2>/dev/null) || {
+    _failure 'release: cannot read Git status after commit'
+    return 1
+  }
+  [ -z "$status" ] || {
     _failure 'release: working tree is not clean after commit'
     return 1
   }
@@ -2415,28 +2482,27 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
   _rel_tag_for_recovery="$tag"
 
   _release_stack_validate "$tag" "$message" || return 1
-  _rel_refuse_detached_head || return 1
-  _require_release_branch release || return 1
+  local approved_branch current_branch current_head
+  _checked_head release approved_branch approved_head || return 1
   _rel_choose_branch_push
   _release_validate_prepared "$tag" "$message" || return 1
-  candidate_tree=$(_capture_worktree_tree "$_release_core_dir/candidate.index") || return 1
+  candidate_tree=$(_capture_worktree_tree "$_release_core_dir/candidate.index" release "$approved_head") || return 1
   status=$(git status --porcelain --untracked-files=all 2>/dev/null) || {
     _failure 'release: inspect index and working tree failed'
     return 1
   }
   # A repository with no commits has no HEAD: the release creates the first
   # commit, so the candidate is compared with the empty tree and never retried.
-  if _head_is_unborn; then
+  if [ -z "$approved_head" ]; then
     base_tree=$(_empty_tree) || {
       _failure 'release: resolve the empty tree failed; check the Git installation and retry'
       return 1
     }
   else
-    approved_head=$(git rev-parse HEAD 2>/dev/null) || {
-      _failure 'release: resolve HEAD failed'
+    base_tree=$(git rev-parse "$approved_head^{tree}" 2>/dev/null) || {
+      _failure 'release: cannot read the tree at HEAD'
       return 1
     }
-    base_tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) || base_tree=''
   fi
   if [ -n "$approved_head" ] && [ -z "$status" ]; then
     if [ "$(git show -s --format=%B HEAD 2>/dev/null)" != "$message" ]; then
@@ -2504,14 +2570,24 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
     ;;
   esac
 
+  _checked_head release current_branch current_head || return 1
+  if [ "$current_branch" != "$approved_branch" ]; then
+    _failure 'release: branch changed after approval'
+    return 1
+  fi
+  if [ "$current_head" != "$approved_head" ]; then
+    _failure 'release: HEAD changed after approval'
+    return 1
+  fi
+
   local current_tree completed=''
   if [ "$retry" -eq 1 ]; then
-    [ -z "$(git status --porcelain --untracked-files=all 2>/dev/null)" ] || {
-      _failure 'release: retry tree changed after approval'
+    status=$(git status --porcelain --untracked-files=all 2>/dev/null) || {
+      _failure 'release: cannot read Git status on retry'
       return 1
     }
-    [ "$(git rev-parse HEAD 2>/dev/null)" = "$approved_head" ] || {
-      _failure 'release: retry HEAD changed after approval'
+    [ -z "$status" ] || {
+      _failure 'release: retry tree changed after approval'
       return 1
     }
     [ "$(git show -s --format=%B HEAD 2>/dev/null)" = "$message" ] || {
@@ -2521,7 +2597,7 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
     _release_validate_prepared "$tag" "$message" || return 1
     completed='git commit (retry)'
   else
-    current_tree=$(_capture_worktree_tree "$_release_core_dir/recheck.index") || return 1
+    current_tree=$(_capture_worktree_tree "$_release_core_dir/recheck.index" release "$current_head") || return 1
     [ "$current_tree" = "$candidate_tree" ] || {
       _failure 'release: candidate tree changed after approval; nothing was staged'
       return 1
@@ -2635,42 +2711,48 @@ EOF
 # _prep_plan_begin captures the tree before prep's first write and lists the
 # paths prep must change.
 _prep_plan_begin() { # root vtargets ctargets acfiles
-  _prep_before_tree=$(_capture_worktree_tree "$_prep_owned_dir/before.index" prep) || return 1
+  _prep_before_tree=$(_capture_worktree_tree "$_prep_owned_dir/before.index" prep "$_prep_base") || return 1
   _prep_required_paths=$(_prep_expected_paths "$1" "$2" "$3" "$4")
 }
 
-# _prep_check_planned_paths fails unless the changed paths are the required
-# ones plus any path that matches a pattern in optional.
-_prep_check_planned_paths() { # before after required optional(newline-separated patterns)
-  local before="$1" after="$2" required="$3" optional="$4" actual path pattern allowed bad=0
-  actual=$(git diff --name-only "$before" "$after" 2>/dev/null) || {
+# The planned lists use one path per line. Git can report any filename,
+# including a newline. Never split a Git path or interpret it as a pattern.
+_prep_has_path() {
+  local wanted="$1" path
+  shift
+  for path in "$@"; do
+    [ "$path" = "$wanted" ] && return 0
+  done
+  return 1
+}
+
+_prep_check_planned_paths() { # before after required optional (literal paths, one per line)
+  local before="$1" after="$2" required="$3" optional="$4" path pattern allowed bad=0
+  local names="$_prep_owned_dir/changed-paths"
+  local -a actual=() planned=()
+  # Keep the NUL separators and check the exit status even after partial output.
+  git diff --no-renames --name-only -z "$before" "$after" >"$names" 2>/dev/null || {
     printf 'prep: compare planned and resulting trees failed\n' >&2
     return 1
   }
-  while IFS= read -r path; do
+  mapfile -d '' -t actual <"$names" || return 1
+  mapfile -t planned <<< "$required" || return 1
+  for path in "${planned[@]}"; do
     [ -n "$path" ] || continue
-    printf '%s\n' "$actual" | grep -Fqx -- "$path" || bad=1
-  done <<EOF
-$required
-EOF
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    printf '%s\n' "$required" | grep -Fqx -- "$path" && continue
+    _prep_has_path "$path" "${actual[@]}" || bad=1
+  done
+  for path in "${actual[@]}"; do
+    _prep_has_path "$path" "${planned[@]}" && continue
     allowed=0
     while IFS= read -r pattern; do
       [ -n "$pattern" ] || continue
-      # shellcheck disable=SC2053 # pattern is a glob on purpose
-      [[ "$path" == $pattern ]] && allowed=1
-    done <<EOF
-$optional
-EOF
+      [ "$path" = "$pattern" ] && allowed=1
+    done <<< "$optional"
     [ "$allowed" -eq 1 ] || bad=1
-  done <<EOF
-$actual
-EOF
+  done
   if [ "$bad" -ne 0 ]; then
-    printf 'prep: resulting paths differ from the planned transformations\nplanned:\n%s\nresult:\n%s\n' \
-      "$required" "$actual" >&2
+    printf 'prep: resulting paths differ from the planned transformations\nplanned:\n%s\nresult:\n' "$required" >&2
+    printf '%q\n' "${actual[@]}" >&2
     return 1
   fi
 }
@@ -2679,7 +2761,7 @@ EOF
 # post-change build, then checks the changed paths, the CHANGELOG rows, and
 # the AC deletions.
 _prep_plan_verify() { # ctargets version message acfiles optional
-  _prep_after_tree=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep) || return 1
+  _prep_after_tree=$(_capture_worktree_tree "$_prep_owned_dir/after.index" prep "$_prep_base") || return 1
   _prep_check_planned_paths "$_prep_before_tree" "$_prep_after_tree" "$_prep_required_paths" "$5" || return 1
   _prep_verify_shared_result "$1" "$2" "$3" "$4"
 }
