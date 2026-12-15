@@ -20,28 +20,26 @@ Highest IE number used: 30
     Cancel serial merges. Defer parallel trials and further model benchmarks.
     Earlier working reviews on 2026-12-14 had high-effort medians of 81 s for Codex and 115 s for
     Claude Opus. One low-effort Claude review took 7 s. Codex averaged about 718,000 input tokens.
-    The tasks differed. Earlier work measured setup, reuse and cleanup. The scripted local
-    timings omit executable startup and actual parent discovery. Installed binary costs can differ.
-    See `benchmarks/local-exchange.md` for the measured boundaries.
-  - First, extend the existing local baseline and profile Go in the same pass. Use a few repeatable
-    offline workloads for cold and warm executable startup, first and resumed asks, and cleanup.
-    Include actual parent and binary discovery, small and many attachments, and a realistic diff.
-    Align boundaries across real and simulated runs. Separate local CPU and filesystem work from
-    subprocess waits. Record absolute time, allocation and peak memory with workload and machine.
-    Add contention, recovery or larger cases when they distinguish concrete alternatives.
-    Profile masking, copies, launches and version checks before optimizing. Test the simplest
-    promising change against the same workload and correctness checks.
-  - Decide storage alongside Go profiling. Trace durable shared state, locks, restart recovery
-    and invocation-only buffers. Measure capture and staging before proposing bounded memory
-    for small masked snapshots and disk spill for large files and diffs. Account for concurrent
-    callers. Preserve identical inputs on fallback and comparison. Report a recommendation before
-    an architectural change. Require measured benefits for a new format, database or daemon.
+    The tasks differed.
+  - The local baseline, Go profiles and storage investigation are complete. Reuse the offline
+    workloads and measurement boundaries in `benchmarks/local-exchange.md`. Keep file-based
+    session state, locks and masked snapshots. Revisit bounded memory only if frequent many-file
+    reviews justify the measured savings and the added memory across callers.
+  - First, combine the Git root queries and fetch both process fields with one ps call per ancestor.
+    On the measured host these saved 4.89 ms per eligible diff and 2.30 ms per two-level walk.
+    Check each gain separately. Preserve Git path and error handling, process ownership and the
+    existing PID shortcut on supported systems.
+  - Then optimize Go masking scans. Masking took 4.7-4.8 ms per 64 KiB on the measured fixtures.
+    Use the profiles to target redundant scans. Require byte-for-byte identical output for clean
+    and sensitive inputs, and measure absolute time and allocations against the existing code.
   - Next, combine the reviewer CLI audit and delivery work. Inventory both installed versions of
     Claude and Codex through nested help, configuration schemas and documentation. Inspect every
     supported command, subcommand, flag, environment variable and configuration option affecting
     performance. Record defaults, interactions, likely effects, tradeoffs, coverage gaps and which
     options warrant a test. Cover startup, authentication, configuration loading, system prompts,
     context, caching, tools, reasoning, service tiers, streaming, persistence, reuse and telemetry.
+    Investigate faster reviewer identity checks. Installed version probes took 9-11 ms each.
+    Require equivalent binary and version checks when resuming a session.
     Use actual working reviews to identify waste. Pick a targeted comparison only if it could
     change delivery or launch behavior, such as embedding a small diff or using a warm reviewer.
     Count reads where observable. Keep Claude turns and Codex commands distinct. Check useful

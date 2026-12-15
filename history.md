@@ -2,6 +2,25 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.29.1
+
+Added:
+- Offline tests and profiles measure command startup, process discovery, reviewer version checks,
+  masking, attachment staging, Git diff generation and session storage. Reproduction commands
+  and results are in `benchmarks/local-exchange.md`.
+
+Decisions:
+- Keep file-based state and masked snapshots. Keeping one 64 KiB snapshot in memory saved
+  0.54 ms for one staging pass. Revisit this choice if reviews often stage many small files.
+- The performance plan prioritizes combining Git root queries and process field queries.
+  On the measured Mac, these saved 4.89 ms per eligible diff and 2.30 ms per two-level process
+  lookup. Go masking comes next. The reviewer CLI audit will look for faster identity checks.
+
+Risks:
+- Query comparisons used a fixed order on one host. Cache and order can affect the timings.
+- The snapshot tests preloaded the inputs. Their peak memory figures cannot establish the
+  added memory that concurrent production callers would use.
+
 ## v0.29.0
 
 Added:

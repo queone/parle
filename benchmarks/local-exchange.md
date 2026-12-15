@@ -114,3 +114,248 @@ did not run. Medians need not add up. No time is a pass or fail threshold.
 | archive | - | - | 3.445 | 3.410 |
 | cleanup | 0.968 | 1.016 | 1.113 | 1.234 |
 | other | 0.197 | 0.207 | 0.200 | 0.211 |
+
+## Executable, Go and storage baseline
+
+Measured December 14, 2026, on an Apple M4 Pro, Darwin arm64, macOS 27.2.1, APFS,
+Go 1.27.5 and Git 2.56.1. Production revision `7f6942e`, prebuilt `parle v0.29.0`.
+All asks used a private Claude shell stand-in at requested high effort. Installed reviewer
+programs received only `--version`. Tests used private temp fixtures. No network service
+or model response is part of a timing. The earlier script-based results above remain separate.
+
+### Executable and process discovery
+
+Each cell is milliseconds. First is the first observation in this series. The next three
+columns summarize six more observations. Every command launches a fresh process. State and
+scripts survive between asks. End removes the session and registered answer folder. The next
+pair starts a fresh exchange using the same scripts. OS cache state was uncontrolled.
+
+| Operation | First | Repeated median | Min | Max |
+|---|---:|---:|---:|---:|
+| claude version | 13.267 | 10.355 | 9.712 | 10.832 |
+| codex version | 9.099 | 9.016 | 8.722 | 9.509 |
+| startup | 3.841 | 3.557 | 3.111 | 3.785 |
+| first ask | 93.050 | 24.987 | 23.834 | 26.166 |
+| resumed ask | 24.169 | 24.452 | 23.400 | 26.129 |
+| end | 4.669 | 4.881 | 4.632 | 5.303 |
+| first ask reviewer interval | 13.000 | 13.000 | 12.000 | 13.000 |
+| first ask outside interval | 80.050 | 12.169 | 11.834 | 13.166 |
+| resumed ask reviewer interval | 13.000 | 13.000 | 12.000 | 14.000 |
+| resumed ask outside interval | 11.169 | 11.512 | 10.931 | 12.129 |
+
+Times include launch through exit, output collection and file-form delivery. Setup, version
+probes of the installed programs and post-run checks are outside the CLI timers. Stand-in
+version checks remain inside ask. The child-facing interval comes from `duration_ms` in
+each exchange, truncated to whole milliseconds. It includes launch, wait, parsing and
+some Go bookkeeping. Subtract it per observation. The remainder is an approximation of
+local time outside that interval, including executable startup. Do not add startup to it.
+The earlier in-process `call` timer has narrower boundaries. The file-form asks here, like
+the earlier plain asks, deliver a small request and write the answer. A single slow first
+ask or probe cannot establish a cold-cache penalty. In particular, the stand-in script
+was newly written before the first ask.
+
+The installed version lines were Claude 2.1.347 and Codex 0.177.4. One PATH lookup each
+took 0.097 and 0.010 ms respectively. Those observations are distinct from launching
+the version commands and from the earlier 75-80 ms first check of a new script.
+
+Seven controlled parent walks had a shell between the worker and a known `codex-parent`.
+Three real `ps` calls get command, parent PID, then command. All three returned usable
+results on each measured diagnostic walk. A shell wrapper checking/logging each call
+inflated the median to 75.518 ms. To exclude silent partial failures, the unwrapped
+fixture times the three production queries directly and checks each result. This took
+6.333 ms (5.671-7.300). Asking for both fields per hop took 3.918 ms (3.700-4.353)
+and returned the same PID. Median paired saving was 2.301 ms (1.763-3.005).
+The PID shortcut took about 17 ns per lookup including its assertion (seven batches of
+10,000). The separate owner start-time check still costs
+about 2.3 ms in the earlier resumed runs. The CLI table uses that shortcut.
+
+### Go, filesystem and Git costs
+
+- Five unprofiled groups of 12 operations masked the same 65,536-byte fixture. Median
+  clean time was 4.703 ms (4.667-4.842), 68,478 B/op, 5 allocs/op. One synthetic token
+  took 4.835 ms (4.770-4.866), 68,878 B/op, 8 allocs/op. Output lengths were 65,536
+  and 65,519 bytes, respectively. Matching and producing a separate output are included.
+- Separate 500-operation CPU and allocation runs isolated the clean masker by call stack.
+  Of 2.21 CPU seconds sampled, 1.15 s accumulated on the AWS secret assignment search
+  and 0.98 s on the token scan. The first is about 2.3 ms of sampled CPU per invocation.
+  Buffer growth accounted for 86.8% of sampled allocation bytes. Allocation churn is
+  distinct from peak or retained memory.
+- Sixteen 4 KiB files contained the same total 64 KiB of clean text. Seven actual
+  `captureFiles` runs took 7.182 ms (6.616-7.843), including 5.113 ms of masking
+  (4.902-6.019). Staging took another 1.603 ms (1.523-1.881). Capture includes input
+  checks and reads, masking, a locked private directory and its file writes. Stage opens
+  those files and creates exclusive scratch copies. These are wall intervals containing
+  Go, filesystem and OS cache work, not physical disk service times.
+- A disposable repository changes one line of an 18,432-byte configuration file and adds
+  a 41-byte file with a synthetic token. Both diff sides go through the production masking
+  path before rendering. Seven runs produced the expected masked 354-byte patch using
+  11 directly counted Git calls. Building and capturing it took 60.425 ms (58.097-61.988).
+  Staging took 0.237 ms (0.216-0.357). Storing the same finished diff again in a fresh
+  capture took 0.261 ms (0.239-0.315). Even removing that entire store and stage saves
+  under 0.7 ms in these observations, and a real reviewer still needs its scratch copy.
+- A separate five-run diagnostic used Git Trace2 events. The sum of 11 Git process
+  lifetimes measured internally by Git was 15.774 ms median (15.094-16.030). This
+  excludes launch before Git's clock starts and can overlap Go work with `cat-file`.
+  Tracing via a wrapper disturbed overall time. Subtracting this figure from the
+  untraced wall time would misattribute the difference to Go or the filesystem.
+- In the same repository, two ordinary root discovery queries took 9.447 ms median,
+  versus 4.619 ms when `rev-parse` returned both answers. Across seven matched pairs,
+  the saving was 4.885 ms (4.080-5.289). Test command setup and fixture creation were
+  outside the timers. This is the regular in-worktree path, without a production change.
+- Updating and rereading the small JSON exchange budget on a warm filesystem took
+  0.055 ms median (0.048-0.059; five groups of 100). A second nonblocking acquisition
+  of a held lock, including opening and closing its file, took 0.019 ms (0.018-0.022).
+  The earlier uncontended timer covers the flock syscall alone. It is not a like-for-like
+  contention delta. The earlier cleanup rows also isolate file retirement from Codex
+  archive and version subprocesses. The executable end figure above includes startup.
+
+Separate resource profiles used 400 iterations for the token fixture and 40 repetitions
+of actual capture and diff generation. Filtering parent-process stacks to `maskSecrets`,
+`Config.captureFiles` and `Config.buildReview` excludes test setup and child processes.
+Per operation the token fixture used about 4.0 ms sampled CPU and 68 kB sampled allocations,
+many-file capture 7.0 ms and 315 kB, and diff generation 6.5 ms and 534 kB. These are
+sampling estimates from independent runs. They need not reconcile with individual wall times.
+
+Peak RSS medians from five fresh macOS test processes each were 6.36 MiB for an empty
+test run, 8.45 MiB for clean masking, 8.52 MiB for token masking, 8.00 MiB for many-file
+capture and staging, and 9.52 MiB for the diff fixture. These include harness and fixture
+setup. The corresponding observed ranges were 6.30-6.52, 8.27-8.58, 8.47-8.59, 7.95-8.06
+and 9.36-9.91 MiB. Isolating the production stacks in profiles and running each process
+separately avoids charging fixture allocations to the operations. RSS itself is a whole-run metric.
+
+### Bounded snapshots
+
+A first bound for a many-file ask is the non-masking part of capture plus staging,
+roughly 3.7 ms using median components. Some of that work is mandatory. This bound
+justified a small comparison using pre-masked buffers, one private scratch and one
+request-wide logical byte allowance. Zero uses the existing disk add/stage path.
+A full fit hands immutable bytes to the scratch writer. Overflow uses the same private
+disk path. Each variant includes removing the private capture. Build inputs, masking
+and source path validation are outside this storage-only microbenchmark. Scratch is
+recreated at each stage. The fixture retains all prepared source buffers in every case.
+
+| Files, 64 KiB total | Allowance KiB | Stages per capture | Median ms | Range ms | B/op | Allocs/op |
+|---:|---:|---:|---:|---|---:|---:|
+| 1 | 0 | 1 | 0.849 | 0.803 to 0.929 | 57254 | 241 |
+| 1 | 0 | 2 | 1.181 | 1.156 to 1.259 | 96146 | 290 |
+| 1 | 64 | 1 | 0.311 | 0.303 to 0.344 | 5811 | 43 |
+| 1 | 64 | 2 | 0.631 | 0.615 to 0.681 | 11467 | 87 |
+| 16 | 0 | 1 | 3.897 | 3.845 to 3.901 | 584275 | 596 |
+| 16 | 0 | 2 | 6.288 | 5.836 to 6.673 | 1135606 | 859 |
+| 16 | 32 | 1 | 3.052 | 2.970 to 3.251 | 311114 | 483 |
+| 16 | 32 | 2 | 5.206 | 4.845 to 6.353 | 596895 | 706 |
+| 16 | 64 | 1 | 1.718 | 1.651 to 1.753 | 21882 | 185 |
+| 16 | 64 | 2 | 3.469 | 3.381 to 4.837 | 41474 | 368 |
+
+Values are medians of five groups of 12. One stage models an ordinary ask. Two stages
+model reuse of a single capture on fallback or comparison. In-memory handoff saved
+0.538 ms for one file or 2.180 ms for sixteen at one stage, and 0.550 or 2.819 ms
+at two stages. These are differences of medians. The mixed case saved 0.845 ms
+at one stage. The 32 and 64 KiB settings exercise the boundary. Neither is a
+recommended production limit.
+
+For a retained file, source inspection gives one avoided temporary-file write plus
+one avoided temporary-file read per stage. With 16 retained files at one stage this
+removes 16 payload writes and 16 reads of 4 KiB each. Scratch still needs 16 writes.
+With two stages, the avoided reads double, but the avoided writes stay at 16. These
+are payload operations and logical bytes, not traced kernel calls or device I/O.
+At 32 KiB exactly eight files fit. The budget test covers exact fit, overflow and
+mutation of the original before two staging passes.
+
+Peak resident memory on macOS, five fresh matched test processes per storage case,
+one operation, 16 files and one stage: disk median 9.33 MiB (9.11-9.53), half fit
+9.00 MiB (8.92-9.50), full fit 8.80 MiB (8.66-9.06). These are whole-process high
+water marks including runtime and fixture setup. The small differences do not measure
+the incremental peak cost of retaining snapshots in production. Both variants keep the input
+buffers alive, including the disk control. The full-fit fixture holds references to 64 KiB of already allocated
+payload. Ten simultaneous such requests would retain 640 KiB of logical snapshots,
+plus metadata, slice capacity, in-flight reads, mask expansion, diff construction and
+Go runtime overhead. A production cap must account for those costs or bound them separately.
+
+### Engineering decisions
+
+Priorities below weigh absolute time per affected operation against implementation and
+ongoing maintenance. Figures cover different command paths and must not be summed.
+
+| Rank | Candidate | Potential saving on this host | Complexity / maintenance | Decision |
+|---:|---|---|---|---|
+| 1 | Combine Git root queries | 4.885 ms measured per eligible diff | Low-medium / low | Pursue first. Preserve bare, nested and replaced-tree checks, path parsing and failure behavior. |
+| 2 | Fetch both process fields per hop | 2.301 ms measured on the two-level walk. No saving on the PID shortcut. | Low-medium / low | Pursue with tests for spaces in process paths, missing parents and each supported OS. |
+| 3 | Narrow masking scans in Go | 4.7-4.8 ms total per 64 KiB is the ceiling. The AWS scan alone used about 2.3 ms CPU on clean text. | Medium / medium-high | Test a necessary-condition fast path and byte-for-byte equivalence on all secret formats. The achievable gain is unknown and depends on input. |
+| 4 | Keep small masked snapshots in memory | 0.538 ms for one file or 2.180 ms for sixteen, one stage. Up to 2.819 ms in the two-stage cases. | Medium-high / medium | Retain disk for now. Revisit if actual work frequently stages many small files. |
+| 5 | Reduce startup work | 3.56 ms repeated startup reference, only part potentially recoverable | Unclear / unclear | No specific removable work identified. Recheck only if a profile points to it. |
+| 6 | Change session storage or locks | About 0.055 ms per budget round trip and 0.019 ms per held-lock refusal | High / high for a new backend | Keep the current format and OS locks. |
+
+Repeated installed version checks cost about 9-11 ms each, more than an individual
+candidate above. Skipping them would break resumed-session binary/version checks.
+The full time is an upper bound for an equivalent faster identity check, not an
+achievable saving established here. Keep the probes. During the planned CLI audit,
+look for an equally reliable, supported check. A permanent daemon solely to avoid
+startup or probes would add lifecycle, coordination and recovery costs.
+
+Keep reviewer IDs, model choices, binary/version pins, budgets, process ownership,
+folder claims, pending retirement and undelivered answers on disk across invocations.
+Keep cross-process locks beside the state they protect. Keep exchange history in
+`exchanges.jsonl` and the last delivered memory scan in `memory.json`. Scratch files
+must exist for the reviewer. Retain request construction, parsed answers and transient
+calculations in invocation memory. Closing or killing a process releases OS locks.
+A later sweep can reclaim unlocked stale capture/diff folders. Losing an in-memory
+snapshot on exit cannot replace the durable record required for answer recovery.
+
+**Storage recommendation:** keep the current file-based architecture. Before adopting
+any future hybrid, demonstrate real many-file demand and an aggregate memory bound,
+including slice capacity and file counts. Preserve file-size limits, path and duplicate
+checks (including filesystem aliases), masking, exclusive writes, cleanup and identical
+snapshot bytes on fallback and both comparison sides. This prototype exercises timing,
+byte preservation and spilling. It is not a replacement for those production controls.
+
+The strongest later Rust question is masking throughput after optimizing Go. Use the
+same clean and sensitive bytes and correctness cases if a material Go CPU cost remains.
+Git, version checks and process lookup are dominated by external calls or include OS
+costs that a language change alone cannot remove. No production change is proposed here
+without a matching correctness test and a repeat of the affected measurement.
+
+### Reproduce the offline measurements
+
+Use the same filesystem, an installed Git 2.45 or newer and a comparable host. Run
+serially from the repository root. The query comparisons run the original form first in each
+pair. Their results establish candidates on this fixture, with possible order and cache effects.
+Use a private temporary directory for the test
+binary and profiles. For the CLI run, point at a prebuilt production binary from the
+revision being compared. Only `--version` is sent to installed reviewers. Every ask
+is explicitly directed to the stand-in in the test's private PATH.
+
+```sh
+work=$(mktemp -d)
+export GOCACHE="${TMPDIR:?}/go-build-focused"
+go test -c -o "$work/local.test" ./internal/consult
+testbin="$work/local.test"
+PARLE_PROFILE_CLI="$(command -v parle)" "$testbin" -test.run '^TestLocalExecutable$' -test.v
+"$testbin" -test.run '^TestLocal(MaskFixture|Snapshot)$' -test.v
+"$testbin" -test.run '^TestLocal(OwnerChain|DiffAndLock|ManyAttachments)$' -test.count=7 -test.v
+PARLE_PROFILE_GIT_TIMES=1 "$testbin" -test.run '^TestLocalDiffAndLock$' -test.count=5 -test.v
+"$testbin" -test.run '^$' -test.bench '^BenchmarkLocal(Mask|Snapshot)$' -test.benchtime=12x -test.count=5
+"$testbin" -test.run '^$' -test.bench '^BenchmarkLocalBudget$' -test.benchtime=100x -test.count=5 -test.benchmem
+"$testbin" -test.run '^$' -test.bench '^BenchmarkLocalMask$/token=false' -test.benchtime=500x -test.cpuprofile="$work/cpu"
+"$testbin" -test.run '^$' -test.bench '^BenchmarkLocalMask$/token=false' -test.benchtime=500x -test.memprofile="$work/alloc"
+go tool pprof -list='consult.maskCredentials$' "$testbin" "$work/cpu"
+go tool pprof -alloc_space -focus='consult.maskSecrets' -top "$testbin" "$work/alloc"
+for repeat in 1 2 3 4 5; do
+  for budget in 0 32768 65536; do
+    /usr/bin/time -l "$testbin" -test.run '^$' -test.bench "^BenchmarkLocalSnapshot$/^files=16$/^budget=$budget$/^stages=1$" -test.benchtime=1x
+  done
+done
+```
+
+For the additional resources, repeat the two mask profile commands with `token=true`
+and `-test.benchtime=400x`. Profile `-test.run '^TestLocal(ManyAttachments|DiffAndLock)$'`
+with `-test.count=40` and no benchmark selector. Collect CPU and allocation profiles
+separately, setting `-test.memprofilerate=1024` for the allocation run. Use `pprof -top
+-cum -focus=Config.captureFiles` or `Config.buildReview` on those profiles. Divide cumulative
+samples by 40. For the additional RSS series repeat `/usr/bin/time -l` five times for
+each single test, an empty test selection and each single mask benchmark with one iteration.
+
+Check PASS, fixture assertions and any SKIP or unavailable messages before using rows.
+The unwrapped ancestor walk needs permission to run real `ps`. A restricted host can
+run the remaining cases. RSS flags and units above apply to macOS. Profiling and RSS
+runs are separate from latency samples. Keep private paths and raw profiles local.
