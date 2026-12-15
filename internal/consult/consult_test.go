@@ -988,6 +988,57 @@ func TestStartTimeWithSystemPS(t *testing.T) {
 	}
 }
 
+// With the system ps, OwnerPID walks past a nonmatching shell to the nearest
+// ancestor named codex. The test binary reruns itself as that ancestor.
+func TestOwnerPIDWithSystemPS(t *testing.T) {
+	const name = "TestOwnerPIDWithSystemPS"
+	passed := "--- PASS: " + name
+	run := func(cmd *exec.Cmd) {
+		t.Helper()
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), passed) {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	switch pid := os.Getenv("PARLE_TEST_PARENT_PID"); pid {
+	case "parent":
+		// The ancestor runs the worker through a shell named sh.
+		t.Setenv("PARLE_TEST_PARENT_PID", strconv.Itoa(os.Getpid()))
+		run(exec.Command("/bin/sh", "-c", `"$1" -test.run "^$2$" -test.v; exit $?`, "sh", os.Getenv("PARLE_TEST_WORKER"), name))
+		return
+	case "":
+	default:
+		want, err := strconv.Atoi(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := OwnerPID(); got != want {
+			t.Fatalf("owner %d, want %d", got, want)
+		}
+		return
+	}
+	if StartTime(os.Getpid()) == "" {
+		t.Skip("system ps unavailable")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(t.TempDir(), "codex-parent")
+	if err := os.WriteFile(parent, image, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PARLE_TEST_PARENT_PID", "parent")
+	t.Setenv("PARLE_TEST_WORKER", exe)
+	t.Setenv("CLAUDE_PID", "")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	run(exec.Command(parent, "-test.run", "^"+name+"$", "-test.v"))
+}
+
 // removeCLI takes a fake CLI off PATH.
 func (e *fakeEnv) removeCLI(t *testing.T, name string) {
 	t.Helper()
@@ -5762,5 +5813,104 @@ func TestAnAskLeavesOldExchangeLinesUnchanged(t *testing.T) {
 	}
 	if recs := exchangeMaps(t, e.cfg.StateRoot); len(recs) != 2 {
 		t.Errorf("exchanges.jsonl holds %d lines, want the old one and the new one", len(recs))
+	}
+}
+
+// Two asks and end, for each reviewer with and without a file, leave exactly
+// the expected files, exchange record keys and output lines.
+func TestAskAndEndLeaveExpectedState(t *testing.T) {
+	for _, reviewer := range []string{"claude", "codex"} {
+		for _, file := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/file=%t", reviewer, file), func(t *testing.T) {
+				checkAskAndEndState(t, reviewer, file)
+			})
+		}
+	}
+}
+
+func checkAskAndEndState(t *testing.T, reviewer string, file bool) {
+	e := newFakeEnv(t)
+	cfg := e.cfg
+	caller := Caller{Type: otherType(reviewer), ID: "local-test"}
+	t.Setenv("CLAUDE_PID", strconv.Itoa(os.Getpid()))
+	cfg.OwnerPID = OwnerPID
+	var out, notes bytes.Buffer
+	cfg.Stdout, cfg.Stderr = &out, &notes
+	found := false
+	cfg.StartTime = func(pid int) string {
+		stamp := StartTime(pid)
+		found = found || stamp != "" && pid == os.Getpid()
+		return stamp
+	}
+	var files []string
+	const name = "sample.txt"
+	if file {
+		if err := os.WriteFile(filepath.Join(e.work, name), []byte(strings.Repeat("a line of text.\n", 4096)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files = []string{name}
+	}
+	dir := cfg.callerDir(caller)
+	for i := range 2 {
+		answer := e.answer()
+		if err := Ask(context.Background(), cfg, caller, reviewer, "", e.request, answer, files...); err != nil {
+			t.Fatal(err)
+		}
+		if data, err := os.ReadFile(answer); err != nil || string(data) != reviewer+" answer" {
+			t.Fatalf("ask %d: answer %q, %v", i, data, err)
+		}
+		want := []string{budgetFile, foldersFile, idFile, logFile, pidFile, pinFile, reviewerFile, scratchDir}
+		if reviewer == "codex" {
+			want = append(want, eventsFile)
+		}
+		// The start time is saved only after a successful lookup.
+		if found {
+			want = append(want, pidStartFile)
+		}
+		checkFolderFiles(t, dir, want...)
+		checkFolderFiles(t, cfg.StateRoot, caller.key(), caller.key()+lockSuffix, exchangesFile)
+	}
+	if err := End(cfg, caller, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir, e.out} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("expected removal of %s: %v", path, err)
+		}
+	}
+	if strings.Count(notes.String(), "parle: answered by "+reviewer) != 2 || strings.Count(notes.String(), "\n") != 4 ||
+		strings.Count(out.String(), "\n") != 3 || !strings.Contains(out.String(), "and used 2 asks") {
+		t.Fatalf("stdout %q, stderr %q", &out, &notes)
+	}
+	checkFolderFiles(t, cfg.StateRoot, caller.key()+lockSuffix, exchangesFile)
+	want := strings.Fields("caller choice cli_version duration_ms effort exit_code input_tokens kind output_tokens request_sha256 requested_model resumed reviewer setup_ms time")
+	if reviewer == "claude" {
+		want = append(want, "model")
+	} else {
+		want = append(want, "commands", "first_event_ms")
+	}
+	slices.Sort(want)
+	lines := strings.Split(readTrim(filepath.Join(cfg.StateRoot, exchangesFile)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected two records, got %d", len(lines))
+	}
+	for _, line := range lines {
+		var record map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line), &record); err != nil || !slices.Equal(slices.Sorted(maps.Keys(record)), want) {
+			t.Fatalf("unexpected exchange fields: %s, %v", line, err)
+		}
+	}
+}
+
+func checkFolderFiles(t *testing.T, root string, want ...string) {
+	t.Helper()
+	files, err := os.ReadDir(root)
+	var got []string
+	for _, f := range files {
+		got = append(got, f.Name())
+	}
+	slices.Sort(want)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("state in %s: %v, %v, want %v", root, got, err, want)
 	}
 }

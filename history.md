@@ -2,6 +2,26 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.29.5
+
+Changed:
+- The file-lock helpers are plain functions. Their behavior is unchanged, including the refusal
+  of a lock that another caller holds.
+- The former fuzz seeds are fixed masking tests with exact output and counts, recorded while the
+  reference masker still existed. New tests also cover 64 KiB inputs, the owner lookup through
+  the real `ps`, and the files and exchange record keys that two asks and `end` leave.
+- `benchmarks/local-exchange.md` keeps every measurement. Its commands need a checkout of the
+  `v0.29.4` tag.
+
+Removed:
+- The performance idea and its two remaining items leave `plan.md`.
+- The step timing hooks, the local profiling tests and benchmarks, the reference masker and the
+  fuzz comparison. They served only the performance work.
+
+Decisions:
+- Keep each check that tests behavior. Drop checks that only measure speed or call counts.
+- Keep the masking correctness tests and the 5 s limit on 1 MiB. They guard security and hangs.
+
 ## v0.29.4
 
 Added:

@@ -547,9 +547,7 @@ func (cfg Config) cleanFolder(path string, expected *folderID, claims map[fileKe
 	if claims[id.key()] {
 		return errors.New("another caller still claims this folder")
 	}
-	cfg.steps.begin("lock")
 	err = unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	cfg.steps.end()
 	if err != nil {
 		return fmt.Errorf("folder is in use: %w", err)
 	}

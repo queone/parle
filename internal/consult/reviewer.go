@@ -159,8 +159,6 @@ type result struct {
 // no longer than PARLE_LIMIT_MS, the deadline wins and ends the call with a
 // *LimitError.
 func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, started bool, _ error) {
-	c.cfg.steps.begin("call")
-	defer c.cfg.steps.end()
 	limit, byDeadline := c.cfg.limit(), false
 	if !c.deadline.IsZero() {
 		if rem := c.deadline.Sub(c.cfg.now()); rem <= limit {
@@ -197,9 +195,7 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, 
 		defer c.watch.stop()
 	}
 	if c.afterStart != nil {
-		c.cfg.steps.begin("budget")
 		err := c.afterStart()
-		c.cfg.steps.end()
 		if err != nil {
 			cancel()
 			_ = cmd.Wait()
@@ -260,9 +256,7 @@ func (c reviewerCall) claude() result {
 	}
 	var out bytes.Buffer
 	res.exitCode, res.started, res.err = c.run("claude", args, &out)
-	c.cfg.steps.begin("parse")
 	parsed, perr := parseClaudeResult(out.Bytes())
-	c.cfg.steps.end()
 	res.model, res.inputTokens, res.outputTokens = parsed.model, parsed.inputTokens, parsed.outputTokens
 	res.timeToRequest, res.api, res.turns = parsed.timeToRequest, parsed.api, parsed.turns
 	if parsed.isError && strings.TrimSpace(parsed.text) != "" {
@@ -282,8 +276,6 @@ func (c reviewerCall) claude() result {
 		res.err = perr
 		return res
 	}
-	c.cfg.steps.begin("save")
-	defer c.cfg.steps.end()
 	if err := os.WriteFile(c.answer, []byte(parsed.text), 0o600); err != nil {
 		res.err = fmt.Errorf("write answer %s: %w", c.answer, err)
 	}
@@ -396,12 +388,10 @@ func (c reviewerCall) codex() result {
 	res.firstEvent = c.watch.elapsed()
 	events.Close()
 	var parsed codexEvents
-	c.cfg.steps.begin("parse")
 	if saved, err := os.Open(filepath.Join(c.dir, eventsFile)); err == nil {
 		parsed = parseCodexEvents(saved)
 		saved.Close()
 	}
-	c.cfg.steps.end()
 	res.inputTokens, res.outputTokens = parsed.inputTokens, parsed.outputTokens
 	res.commands = parsed.commands
 	if res.id == "" {
@@ -638,8 +628,6 @@ func tempFolders() []string {
 }
 
 func (cfg Config) probeVersion(ctx context.Context, bin string) (string, error) {
-	cfg.steps.begin("version")
-	defer cfg.steps.end()
 	return probeVersion(ctx, bin, cfg.probeTimeout())
 }
 
@@ -671,8 +659,6 @@ func probeVersion(parent context.Context, bin string, limit time.Duration) (stri
 
 // archiveCodex archives one Codex session through the pinned codex binary.
 func (cfg Config) archiveCodex(bin, id string) error {
-	cfg.steps.begin("archive")
-	defer cfg.steps.end()
 	ctx, cancel := context.WithTimeout(context.Background(), archiveLimit)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "archive", id).CombinedOutput()

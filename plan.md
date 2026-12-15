@@ -8,10 +8,6 @@ Highest IE number used: 32
 
 ### Open
 
-- IE29: Improve reviewer and local performance.
-  - Evaluate Rust against optimized Go and document the decision.
-  - Protect demonstrated performance gains against regressions.
-
 - IE31: Report the model that each reviewer actually used in the review summary, in place of
   "unknown model".
   - Apply this to every reviewer and every caller alike. The type of the calling agent must have

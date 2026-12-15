@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/queone/parle/internal/consult/testdata/maskref"
 )
 
 func TestMaskCredentialFormats(t *testing.T) {
@@ -52,8 +50,9 @@ func TestMaskCredentialFormats(t *testing.T) {
 func checkMask(t *testing.T, original, want string, counts maskCounts) {
 	t.Helper()
 	input := []byte(original)
-	got, actual := compareMaskers(t, input)
-	if string(got) != want || !maps.Equal(actual, counts) {
+	got, actual := maskSecrets(input)
+	// maps.Equal treats a nil map as empty; the masker always returns a map.
+	if string(got) != want || actual == nil || !maps.Equal(actual, counts) {
 		t.Fatalf("maskSecrets(%q) = %q, %v; want %q, %v", original, got, actual, want, counts)
 	}
 	if len(got) > 0 {
@@ -64,43 +63,68 @@ func checkMask(t *testing.T, original, want string, counts maskCounts) {
 	}
 }
 
-// Use independent input slices so an in-place write cannot affect the oracle.
-func compareMaskers(t *testing.T, input []byte) ([]byte, maskCounts) {
-	t.Helper()
-	original := bytes.Clone(input)
-	want, counts := maskref.MaskSecrets(original)
-	got, actual := maskSecrets(input)
-	if !bytes.Equal(original, input) || !bytes.Equal(got, want) || (got == nil) != (want == nil) ||
-		actual == nil || !maps.Equal(actual, counts) {
-		t.Fatalf("mask mismatch on %d input bytes: output lengths %d/%d, counts %v/%v",
-			len(input), len(got), len(want), actual, counts)
-	}
-	return got, actual
-}
-
-func FuzzMaskEquivalence(f *testing.F) {
+// The former fuzz seeds, with the output recorded from the masker in v0.29.4.
+func TestMaskEdgeCases(t *testing.T) {
 	value := strings.Repeat("Q", 40)
 	key := "ghp_" + value
 	aws := "AKIA" + value[:16]
 	google := "AIza" + value[:35]
-	for _, seed := range []string{
-		"", "plain text: a = b", "\x00\xff\xc2" + key + "\xfe\x00",
-		"TF_VAR_awſ_seCret_aCcEss_KEy='" + value + "'",
-		"ſecretACCeſſKey=" + value, "SecretAcCesSKey=" + value, "Secreta ccessKey=" + value,
-		"sk-ant-aws_secret_access_key=" + value,
-		"SecretAccessKey='" + value + "'" + key, "SecretAccessKey=\"" + value + "'",
-		aws + "x." + key, google + "_." + aws, aws + "," + google,
-		"-----BEGIN PRIVATE KEY-----\nbody\n-----END PRIVATE KEY-----" + key,
-		"-----BEGIN RSA PRIVATE KEY-----\\r\\n" + key + "\\n-----END EC PRIVATE KEY-----",
-		"sk_live_" + value + " / xoxb-" + value + " / github_pat_" + value,
+	redact := func(kind string) string { return "[REDACTED:" + kind + "]" }
+	for _, tc := range []struct {
+		in, out string
+		counts  maskCounts
+	}{
+		{"", "", nil},
+		{"plain text: a = b", "plain text: a = b", nil},
+		{"\x00\xff\xc2" + key + "\xfe\x00", "\x00\xff\xc2" + redact("github-token") + "\xfe\x00", maskCounts{"github-token": 1}},
+		// ſ is the long s and K the Kelvin sign; both fold to ASCII letters.
+		{"TF_VAR_awſ_seCret_aCcEss_KEy='" + value + "'", "TF_VAR_awſ_seCret_aCcEss_KEy='" + redact("aws-secret") + "'",
+			maskCounts{"aws-secret": 1}},
+		{"ſecretACCeſſKey=" + value, "ſecretACCeſſKey=" + redact("aws-secret"), maskCounts{"aws-secret": 1}},
+		{"SecretAcCesSKey=" + value, "SecretAcCesSKey=" + redact("aws-secret"), maskCounts{"aws-secret": 1}},
+		{"Secreta ccessKey=" + value, "Secreta ccessKey=" + value, nil},
+		{"sk-ant-aws_secret_access_key=" + value, redact("anthropic-key") + "=" + redact("aws-secret"),
+			maskCounts{"anthropic-key": 1, "aws-secret": 1}},
+		{"SecretAccessKey='" + value + "'" + key, "SecretAccessKey='" + redact("aws-secret") + "'" + redact("github-token"),
+			maskCounts{"aws-secret": 1, "github-token": 1}},
+		{"SecretAccessKey=\"" + value + "'", "SecretAccessKey=\"" + value + "'", nil},
+		{aws + "x." + key, aws + "x." + redact("github-token"), maskCounts{"github-token": 1}},
+		{google + "_." + aws, google + "_." + redact("aws-key"), maskCounts{"aws-key": 1}},
+		{aws + "," + google, redact("aws-key") + "," + redact("google-api-key"), maskCounts{"aws-key": 1, "google-api-key": 1}},
+		{"-----BEGIN PRIVATE KEY-----\nbody\n-----END PRIVATE KEY-----" + key,
+			"-----BEGIN PRIVATE KEY-----\n" + redact("private-key") + "\n-----END PRIVATE KEY-----" + key, maskCounts{"private-key": 1}},
+		{"-----BEGIN RSA PRIVATE KEY-----\\r\\n" + key + "\\n-----END EC PRIVATE KEY-----",
+			"-----BEGIN RSA PRIVATE KEY-----\\r\\n" + redact("private-key") + "\\n", maskCounts{"private-key": 1}},
+		{"sk_live_" + value + " / xoxb-" + value + " / github_pat_" + value,
+			redact("stripe-key") + " / " + redact("slack-token") + " / " + redact("github-token"),
+			maskCounts{"stripe-key": 1, "slack-token": 1, "github-token": 1}},
 	} {
-		f.Add([]byte(seed))
+		checkMask(t, tc.in, tc.out, tc.counts)
 	}
-	// Exercise all byte values on both sides of a candidate in the permanent corpus.
+	// An AWS key between two copies of one byte is masked unless that byte
+	// can continue an identifier.
+	const joins = "-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz"
 	for i := range 256 {
-		f.Add(append(append([]byte{byte(i)}, aws...), byte(i)))
+		b := string([]byte{byte(i)})
+		if strings.Contains(joins, b) {
+			checkMask(t, b+aws+b, b+aws+b, nil)
+		} else {
+			checkMask(t, b+aws+b, b+redact("aws-key")+b, maskCounts{"aws-key": 1})
+		}
 	}
-	f.Fuzz(func(t *testing.T, data []byte) { compareMaskers(t, data) })
+}
+
+// Source lines that hold credential-like words but no credential mask
+// nothing, at the start, end or throughout 64 KiB; one long token masks once.
+func TestMaskLongInputs(t *testing.T) {
+	line := "  endpoint_url := config.Get(\"api_url\"); // sk-test and ghp_short\n"
+	source := strings.Repeat(line, (65536+len(line)-1)/len(line))[:65536]
+	late := source[:len(source)-len(" // success")] + " // success"
+	for _, text := range []string{source, late, strings.Repeat(" A g r s x", 64)} {
+		checkMask(t, text, text, nil)
+	}
+	token := "sk-proj-" + strings.Repeat("q", 65536-len("sk-proj-"))
+	checkMask(t, token, "[REDACTED:openai-key]", maskCounts{"openai-key": 1})
 }
 
 func TestMaskResultOwnership(t *testing.T) {

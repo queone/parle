@@ -14,7 +14,10 @@ for the Codex script, including its version check and archive.
 
 ## Repeat the run
 
-Run from the repository root with Go and permission to use `ps`. This run used Go 1.27.5
+The profiling tests, benchmarks and reference masker in this file were removed after `v0.29.4`.
+Run every command in this file from the repository root of a checkout of the `v0.29.4` tag.
+
+Run with Go and permission to use `ps`. This run used Go 1.27.5
 on an Apple M4 Pro, macOS 27.2.1, arm64.
 
 ```sh
@@ -309,8 +312,6 @@ checks (including filesystem aliases), masking, exclusive writes, cleanup and id
 snapshot bytes on fallback and both comparison sides. This prototype exercises timing,
 byte preservation and spilling. It is not a replacement for those production controls.
 
-The strongest later Rust question is masking throughput after optimizing Go. Use the
-same clean and sensitive bytes and correctness cases if a material Go CPU cost remains.
 Git, version checks and process lookup are dominated by external calls or include OS
 costs that a language change alone cannot remove. No production change is proposed here
 without a matching correctness test and a repeat of the affected measurement.
@@ -419,7 +420,7 @@ Measured December 14, 2026 on the same Apple M4 Pro, arm64, APFS, macOS 27.2.1, 
 The reference is the masker in `v0.29.2` (`4b26864`), identical to the one in the earlier
 profile (`7f6942e`, blob `6a668ce5`). The earlier medians were 4.703 ms clean and 4.835 ms
 with one token. The new comparison measures both versions with identical warm-up and process
-boundaries. The optimized Go implementation and the fixtures below are the baseline for Rust.
+boundaries.
 
 The first five inputs contain 65,536 bytes. Clean and single reuse the original text, with zero matches
 and one GitHub token respectively. Source repeats configuration code with separators, ordinary
@@ -448,8 +449,8 @@ decimal MB/s. Twelve timed masks followed one untimed warm-up in each fresh proc
 All 36 final pairs improved. For source, old-first and Go-first groups saved median 4.475 and
 4.543 ms. For mixed, they saved 4.455 and 4.369 ms. Late saved 2.195 and 2.335 ms.
 These are local masker timings on synthetic inputs. The frequency and position of ordinary
-words containing "cc" affect the gain on real source. Use late as well as source and mixed
-when comparing Rust. None of these numbers measures reviewer response time.
+words containing "cc" affect the gain on real source. None of these numbers measures reviewer
+response time.
 
 | Input | Old / Go bytes per mask | Old / Go allocs per mask | Old / Go peak MiB | Peak change |
 |---|---:|---:|---:|---:|

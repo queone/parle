@@ -202,8 +202,6 @@ type Config struct {
 	// StartTime returns a process's start time, or "" when unknown.
 	StartTime func(pid int) string
 
-	// Tests replace these; the zero value uses the real one.
-	steps stepObserver
 	// TempRoots lists the folders that parle folders may sit below.
 	TempRoots []string
 	// home is the home folder, which no temp root may be or contain.
@@ -239,21 +237,6 @@ type Config struct {
 	// device replaces the device that holds a file.
 	device func(fs.FileInfo) uint64
 }
-
-// stepObserver marks nested intervals for the local benchmark. An empty name
-// closes the last interval. Leave the normal budget clock independent of it.
-type stepObserver struct {
-	now    func() time.Time
-	record func(string, time.Time)
-}
-
-func (s stepObserver) begin(name string) {
-	if s.record != nil {
-		s.record(name, s.now())
-	}
-}
-
-func (s stepObserver) end() { s.begin("") }
 
 // homeDir is the home folder, or "" when unknown.
 func (cfg Config) homeDir() string {
@@ -590,9 +573,7 @@ func (cfg Config) withHeader(c Caller, files []sharedFile, raw []byte) []byte {
 // that the caller named, the header lists what parle built itself and what it
 // left out, and says so when the reviewer does not see all of the work.
 func (cfg Config) withReview(c Caller, files []sharedFile, built *review, raw []byte) []byte {
-	cfg.steps.begin("request mask")
 	masked, counts := maskSecrets(raw)
-	cfg.steps.end()
 	var reports []string
 	report := func(source string, counts maskCounts) {
 		var kinds []string
@@ -749,7 +730,7 @@ func (cfg Config) lockTemp(dir *os.File) error {
 	if cfg.tempLock != nil {
 		return cfg.tempLock(dir)
 	}
-	return cfg.steps.flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	return syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 }
 
 // add puts a file that parle built into the capture, at its staged path, so
@@ -783,8 +764,6 @@ func (cfg Config) captureFiles(names []string) (_ *capture, err error) {
 	if len(names) == 0 {
 		return &capture{}, nil
 	}
-	cfg.steps.begin("capture")
-	defer cfg.steps.end()
 	if contains(cfg.StateRoot, os.TempDir()) {
 		return nil, fmt.Errorf("the temp folder %s is inside parle's state folder %s, where retirement could remove shared files; "+
 			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", os.TempDir(), cfg.StateRoot)
@@ -877,9 +856,7 @@ func (cfg Config) copyNamed(f *sharedFile, dst string, earlier []sharedFile) err
 	if err != nil {
 		return err
 	}
-	cfg.steps.begin("file mask")
 	masked, counts := maskSecrets(data)
-	cfg.steps.end()
 	f.counts = counts
 	return copyExclusive(bytes.NewReader(masked), dst, func() error {
 		for _, prev := range earlier {
@@ -979,7 +956,7 @@ func (cfg Config) lock(c Caller) (release func(), _ error) {
 	if err := os.Chmod(cfg.StateRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("restrict state folder %s: %w", cfg.StateRoot, err)
 	}
-	release, held, err := cfg.steps.lockFile(filepath.Join(cfg.StateRoot, c.key()+lockSuffix))
+	release, held, err := lockFile(filepath.Join(cfg.StateRoot, c.key()+lockSuffix))
 	if err != nil {
 		return nil, err
 	}
@@ -1211,11 +1188,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	if err != nil {
 		return err
 	}
-	defer func() {
-		cfg.steps.begin("cleanup")
-		shared.remove()
-		cfg.steps.end()
-	}()
+	defer func() { shared.remove() }()
 	staged := cfg.answerFile(caller)
 	if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove the old answer file %s: %w", staged, err)
@@ -1223,9 +1196,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	keep := false
 	defer func() {
 		if !keep {
-			cfg.steps.begin("cleanup")
 			os.Remove(staged)
-			cfg.steps.end()
 		}
 	}()
 	dir := cfg.callerDir(caller)
@@ -1308,9 +1279,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		return nil
 	}
 	cfg.hookAt("before-publish", answerPath)
-	cfg.steps.begin("publish")
 	err = cfg.publish(answerPath, answer, claim.ID)
-	cfg.steps.end()
 	if err != nil {
 		keep = true
 		return fmt.Errorf("%w; the answer is kept in %s; run parle answer %s:%s before the next ask, end, or retiring sweep", err, staged, caller.Type, caller.ID)
@@ -1620,13 +1589,9 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 	if err := writeLine(filepath.Join(dir, reviewerFile), spec.reviewer); err != nil {
 		return false, fmt.Errorf("record reviewer: %w", err)
 	}
-	cfg.steps.begin("owner")
 	cfg.recordOwner(dir)
-	cfg.steps.end()
 	scratch := filepath.Join(dir, scratchDir)
-	cfg.steps.begin("stage")
 	err = spec.shared.stage(scratch)
-	cfg.steps.end()
 	if err != nil {
 		return false, err
 	}
@@ -1697,9 +1662,7 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 	if res.started {
 		rec.Resumed = &resumed
 	}
-	cfg.steps.begin("log")
 	err = appendExchange(cfg.StateRoot, rec)
-	cfg.steps.end()
 	if err != nil && res.err == nil {
 		return res.started, err
 	}
@@ -1826,7 +1789,7 @@ func End(cfg Config, caller Caller, keep bool) error {
 			return fmt.Errorf("open state folder %s: %w", dir, err)
 		}
 		defer active.Close()
-		if err := cfg.steps.flock(int(active.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if err := syscall.Flock(int(active.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			return fmt.Errorf("another parle call is using %s; retry after it finishes", dir)
 		}
 		// Holding both locks, an answer file is one a killed ask left behind.
@@ -2188,7 +2151,7 @@ func (cfg Config) withFolderLock(fn func() error) error {
 	defer dir.Close()
 	for {
 		cfg.hookAt("waiting-folder-lock", cfg.StateRoot)
-		err = cfg.steps.flock(int(dir.Fd()), syscall.LOCK_EX)
+		err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX)
 		if !errors.Is(err, syscall.EINTR) {
 			break
 		}
@@ -2360,8 +2323,6 @@ func (cfg Config) absent(path string) bool {
 }
 
 func (cfg Config) retireFolders(dir string, keep bool, retained map[fileKey]bool) error {
-	cfg.steps.begin("cleanup")
-	defer cfg.steps.end()
 	// A malformed record stops retirement before any Codex archive runs.
 	if _, err := readClaims(dir); err != nil {
 		return err
