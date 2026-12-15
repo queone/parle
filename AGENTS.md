@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`gavel` v0.20.0 owns the text above `## Project Rules` in `AGENTS.md`, the text above
+`gavel` v0.33.1 owns the text above `## Project Rules` in `AGENTS.md`, the text above
 `## Project Practices` in guides, and all of `build.sh` and `gavel/ac-template.md`.
 Update these only with `gavel update`. Report faults in the `gavel` repository.
 Edit local sections below those headings here.
@@ -51,7 +51,8 @@ Edit local sections below those headings here.
 - Preserve unrelated local changes.
 - Include tests in the same pass as every code change.
 - Write each test of a fix so that it fails without the fix.
-- Update affected docs in the same pass.
+- Update affected docs in the same pass. Keep `README.md` to what a new user needs to start; put edge cases
+  and detailed behavior in an `arch.md` Behavior section.
 - Use repository-relative paths in committed files, never a path under a home folder.
 - Run `./build.sh --markdown` to validate when every file changed since the last commit is a Markdown file.
 - Otherwise, skip the build when the last full build passed and each later edit is to the active AC file.
@@ -102,8 +103,7 @@ Edit local sections below those headings here.
 - Stop when a required check fails, a before-release test has not passed, or a Director decision is open.
 - Before `./build.sh prep` runs, write the release's `history.md` section in plain words, with each
   after-release test under Risks, and report each after-release test.
-- Before prep, match the message's AC references to the batch; in Rust, Swift, and DOC, then run
-  `./build.sh fit "<message>"`.
+- Before prep, check that the release message names every AC in the batch and no other.
 - Remove an idea from `plan.md` in the release that ships it.
 - Treat the release request as approval for prep to remove those AC files.
 - Before the release, list every changed path, new folders' files too, and stop on any path outside the

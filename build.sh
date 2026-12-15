@@ -525,6 +525,62 @@ _is_strict_stable_semver() { # $1=version -> success when MAJOR.MINOR.PATCH
   [[ $1 =~ ^$part\.$part\.$part$ ]]
 }
 
+# --- version probe deadline ---
+# The caller owns stdout, stderr and the adjacent status file in build scratch.
+# Return the utility's own exit status separately from a probe failure.
+_run_version_probe() { # status variable, utility, binary, stdout, stderr, working directory
+  local -n utility_status=$1
+  local name=$2 binary=$3 stdout=$4 stderr=$5 cwd=$6
+  local result="$stdout.status" group='' interrupted='' sig handler saved='' monitor=0 outcome=''
+  for sig in HUP INT TERM; do
+    handler=$(trap -p "$sig")
+    saved+="${handler:-trap - $sig}"$'\n'
+    trap "interrupted=$sig;"' [[ -z $group ]] || kill -KILL -- "-$group" 2>/dev/null || :' "$sig"
+  done
+
+  # Job control gives just this asynchronous job a private process group.
+  # Its leader owns the timed read, so losing the build cannot disarm the deadline.
+  [[ $- != *m* ]] || monitor=1
+  set -m
+  (
+    set +m
+    local code
+    if IFS= read -r -t 5 code < <(
+      local rc=0
+      (cd -- "$cwd" && exec "$binary" --version) </dev/null >"$stdout" 2>"$stderr" || rc=$?
+      printf '%s\n' "$rc"
+    ); then
+      wait
+      printf '%s\n' "$code"
+    elif (( $? > 128 )); then
+      printf 'timeout\n'
+    fi
+    # A finished utility can also leave children holding the output files.
+    kill -KILL -- "-$BASHPID"
+  ) >"$result" &
+  group=$!
+  (( monitor )) || set +m
+  if [[ -n $interrupted ]]; then kill -KILL -- "-$group" 2>/dev/null || :; fi
+  wait "$group" 2>/dev/null || :
+  if [[ -n $interrupted ]]; then wait "$group" 2>/dev/null || :; fi
+  group=''
+  if [[ -z $interrupted ]]; then IFS= read -r outcome <"$result" || :; fi
+  rm -f -- "$result"
+  # Each signal goes directly from our handler to its original disposition.
+  eval "$saved"
+  if [[ -n $interrupted ]]; then
+    kill -s "$interrupted" "$BASHPID"
+    return 1
+  fi
+
+  case "$outcome" in
+    timeout) _failure "utility $name: --version timed out after 5 seconds"; return 1 ;;
+    ''|*[!0-9]*) _failure "utility $name: --version probe failed to report its status"; return 1 ;;
+  esac
+  utility_status=$outcome
+}
+# --- end version probe deadline ---
+
 _validate_utility_version_output() { # $1=binary $2=utility ID $3=declared version
   local binary="$1" utility_id="$2" declared="$3" probe_root probe_dir rc actual
   probe_root="${_build_owned_dir:-$(_tmp_root)}"
@@ -534,7 +590,10 @@ _validate_utility_version_output() { # $1=binary $2=utility ID $3=declared versi
   }
   printf '%s v%s\n' "$utility_id" "$declared" >"$probe_dir/expected"
   rc=0
-  "$binary" --version >"$probe_dir/stdout" 2>"$probe_dir/stderr" || rc=$?
+  if ! _run_version_probe rc "$utility_id" "$binary" "$probe_dir/stdout" "$probe_dir/stderr" .; then
+    rm -rf "$probe_dir"
+    return 1
+  fi
   if [ "$rc" -ne 0 ]; then
     printf 'utility %s: --version failed with exit status %d; implement --version to print %s\n' \
       "$utility_id" "$rc" "$utility_id v$declared" >&2
@@ -660,7 +719,7 @@ _validate_utility_help_output() { # $1=binary $2=utility ID $3=declared version
       Options) rank=2; seen_options=1 ;;
       Examples) rank=4 ;;
       Usage | Overview | Notes)
-        _help_probe_fail "$utility_id" "heading $line: Usage appears once; Overview and Notes belong in the README" "$probe_dir"
+        _help_probe_fail "$utility_id" "heading $line: Usage appears once; Overview belongs in the README and Notes in arch.md Behavior" "$probe_dir"
         return 1
         ;;
       *)
@@ -872,8 +931,8 @@ _release_stack_sequence() {
   if _release_has_utilities; then
     printf '%s\n' '- validate every utility declaration'
     printf '%s\n' '- compile each utility once from clean committed HEAD'
-    printf '%s\n' '- validate every compiled utility version and provenance'
-    printf '%s\n' '- atomically install every validated utility and recheck it'
+    printf '%s\n' '- validate version, help and provenance for every compiled utility'
+    printf '%s\n' '- atomically install every validated utility'
   else
     printf '%s\n' '- release the library from its tag; compile and install no utility'
   fi
@@ -1231,6 +1290,169 @@ EOF
   _prep_emit_package_report "$version" "$message"
 }
 
+# --- clean-tag prep (one fragment in every build script) ---
+# Keep Git diagnostics out of the data. A warning may mean Git omitted a ref
+# or a path even though the command succeeded.
+_prep_tag_read() { # output variable, operation, git arguments...
+  local -n result=$1
+  local operation="$2"
+  shift 2
+  if ! result=$(git "$@" 2>"$tag_errors") || [[ -s $tag_errors ]]; then
+    cat "$tag_errors" >&2
+    _failure "prep: cannot read $operation; check the references and repository access"
+    return 1
+  fi
+}
+
+# mapfile can report success after a short read. Require the final marker.
+_prep_tag_rows() {
+  if ! mapfile -t rows <<<"$1"$'\n.' || (( ${#rows[@]} < 2 )) || [[ ${rows[-1]} != . ]]; then
+    _failure "prep: cannot read $2; check temporary storage"
+    return 1
+  fi
+  unset 'rows[-1]'
+}
+
+# Some Git versions silently skip inaccessible loose refs. Check the common
+# tag directory as well as the Git listing. Older Git echoes unknown options.
+_prep_check_tag_store() {
+  local format root path other
+  _prep_tag_read format 'reference format' rev-parse --show-ref-format || return 1
+  case "$format" in
+    reftable)
+      # The ordinary iterator omits dangling symbolic tags. Git's connectivity
+      # check sees them even though reftable has no loose files to inspect.
+      local diagnostics
+      if ! git fsck --connectivity-only --no-reflogs --no-dangling --no-progress >"$tag_errors" 2>&1 ||
+        ! diagnostics=$(<"$tag_errors"); then
+        cat "$tag_errors" >&2
+        _failure 'prep: cannot read tag references; check the references and repository access'
+        return 1
+      fi
+      # Another worktree may be unborn even when the current one has commits.
+      if [[ -n $diagnostics ]]; then
+        _prep_tag_rows "$diagnostics" 'tag references' || return 1
+        for other in "${rows[@]}"; do
+          case "$other" in
+            'notice: worktrees/'?*'/HEAD points to an unborn branch ('*')'|\
+            'notice: main-worktree/HEAD points to an unborn branch ('*')') continue ;;
+            'notice: HEAD points to an unborn branch '*|'notice: No default references')
+              [[ -z $head ]] && continue ;;
+          esac
+          _failure "prep: cannot read tag references: $other; check the references and repository access"
+          return 1
+        done
+      fi
+      return 0 ;;
+    files|--show-ref-format) ;;
+    *) _failure "prep: cannot read reference format: $format"; return 1 ;;
+  esac
+  _prep_tag_read root 'tag directory' rev-parse --git-path refs/tags || return 1
+  [[ -n $root ]] || { _failure 'prep: cannot read tag directory'; return 1; }
+  if [[ ! -e $root && ! -L $root && -x ${root%/*} ]]; then return 0; fi
+  shopt -s nullglob globstar
+  for path in "$root" "$root"/**/*; do
+    if [[ -d $path ]]; then
+      [[ -r $path && -x $path ]] && continue
+    elif [[ $path != "$root" && -f $path && -r $path ]]; then
+      [[ $path == *.lock || -n ${listed_tags[${path#"$root"/}]+yes} ]] && continue
+      # macOS can expose a different Unicode spelling of the same tag.
+      for other in "${tags[@]}"; do
+        [[ $path -ef "$root/$other" ]] && continue 2
+      done
+    fi
+    _failure "prep: cannot read tag path $path; check the reference and access permissions"
+    return 1
+  done
+}
+
+# Compare only with the already verified HEAD. Resolve all tag targets in one
+# batch. ^{} peels nested annotations without requiring a commit target.
+_prep_refuse_nothing() {
+  (
+    local head="$1" temp tag_errors name refs oid ref targets='' objects type status
+    local -a tags=() rows=() ids=()
+    local -A listed_tags=()
+    local -x LC_ALL=C GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1
+    for name in "${!GIT_TRACE@}"; do unset "$name"; done
+    # Override Trace2 targets configured outside the repository as well.
+    export GIT_TRACE2=0 GIT_TRACE2_EVENT=0 GIT_TRACE2_PERF=0
+    temp=$(_release_temp_root prep) || return 1
+    tag_errors=$(mktemp "$temp/gavel-tag-check.XXXXXX") || {
+      _failure 'prep: cannot create temporary file for Git diagnostics'
+      return 1
+    }
+    trap 'rm -f -- "$tag_errors"' EXIT
+
+    _prep_tag_read refs 'tags' for-each-ref --sort=refname --format='%(objectname) %(refname)' refs/tags/ || return 1
+    if [[ -n $refs ]]; then
+      _prep_tag_rows "$refs" 'tag listing' || return 1
+      local row
+      for row in "${rows[@]}"; do
+        oid=${row%% *}
+        ref=${row#* }
+        if [[ ! $oid =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || $ref != refs/tags/?* ]]; then
+          _failure "prep: cannot read tag listing: $ref; check the references"
+          return 1
+        fi
+        name=${ref#refs/tags/}
+        tags+=("$name")
+        ids+=("$oid")
+        listed_tags["$name"]=1
+        targets+="$oid^{}"$'\n'
+      done
+    fi
+    if (( ! ${#tags[@]} )); then
+      _prep_check_tag_store
+      return $?
+    fi
+
+    local i=0 match=''
+    if ! _prep_tag_read objects 'tag targets' cat-file --batch-check='%(objectname) %(objecttype)' <<<"${targets%$'\n'}"; then
+      # A broken annotation can make Git report only an object ID.
+      for i in "${!ids[@]}"; do
+        if ! git cat-file -t "${ids[i]}^{}" >/dev/null 2>&1; then
+          _failure "prep: cannot read tag target refs/tags/${tags[i]}; check the reference and its object"
+          break
+        fi
+      done
+      return 1
+    fi
+    _prep_tag_rows "$objects" 'tag targets' || return 1
+    if (( ${#rows[@]} != ${#tags[@]} )); then
+      _failure 'prep: cannot read tag targets; check the references and temporary storage'
+      return 1
+    fi
+    for row in "${rows[@]}"; do
+      oid=${row%% *}
+      type=${row#* }
+      if [[ ! $oid =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ || ! $type =~ ^(commit|tree|blob)$ ]]; then
+        _failure "prep: cannot read tag target refs/tags/${tags[i]}; check the reference and its object"
+        return 1
+      fi
+      if [[ $type == commit && $oid == "$head" && -z $match ]]; then match=${tags[i]}; fi
+      (( i += 1 ))
+    done
+    _prep_check_tag_store || return 1
+    [[ -n $match ]] || return 0
+    _prep_tag_read status 'working tree status' status --porcelain --untracked-files=normal || return 1
+    if [[ -n $status ]]; then
+      local record='^(\?\?|[MTADRCU][ MTADRCU]| [MTADRCU]) .+'
+      _prep_tag_rows "$status" 'working tree status' || return 1
+      for row in "${rows[@]}"; do
+        if [[ ! $row =~ $record ]]; then
+          _failure 'prep: cannot read working tree status; check Git porcelain output'
+          return 1
+        fi
+      done
+      return 0
+    fi
+    _failure "prep: nothing to release: HEAD is at $match and working tree is clean"
+    return 1
+  )
+}
+# --- end clean-tag prep ---
+
 _prep_validate_git_state() { # $1=root $2=version
   local prep_branch
   _ensure_git_repo prep && _checked_head prep prep_branch _prep_base allow-detached || return 1
@@ -1240,11 +1462,7 @@ _prep_validate_git_state() { # $1=root $2=version
       printf 'prep: tag %s already exists\n' "$2" >&2
       exit 1
     fi
-    latest=$(git describe --tags --abbrev=0 2>/dev/null) || exit 0
-    [ "$(git rev-parse HEAD 2>/dev/null)" = "$(git rev-parse "$latest^{commit}" 2>/dev/null)" ] || exit 0
-    [ -z "$(git status --porcelain 2>/dev/null)" ] || exit 0
-    printf 'prep: nothing to release: HEAD is at %s and working tree is clean\n' "$latest" >&2
-    exit 1
+    _prep_refuse_nothing "$_prep_base"
   )
 }
 
@@ -1814,12 +2032,37 @@ _bare_id_is_child() {
   [ -f AGENTS.md ] && head -n 3 AGENTS.md | LC_ALL=C grep '^This repository is a gavel child repository\.' >/dev/null
 }
 
+# _markdown_git streams paths untouched. Git can warn about an incomplete
+# listing and still exit zero. Keep traces visible on their original channel.
+_markdown_git() {
+  (
+    local paths line failed=0
+    # Let Bash allocate a descriptor above the ones Git accepts for tracing.
+    exec {paths}>&1 || return 1
+    LC_ALL=C GIT_OPTIONAL_LOCKS=0 git "$@" 2>&1 >&"$paths" | {
+      while IFS= read -r line || [ -n "$line" ]; do
+        printf '%s\n' "$line" >&2
+        case "$line" in warning:* | error:* | fatal:*) failed=1 ;; esac
+      done
+      [ "$failed" -eq 0 ]
+    }
+  )
+}
+
 # _list_files prints each tracked or unignored path that matches the glob,
 # NUL-delimited. Outside a Git work tree it lists every match under the current
 # directory except in .git, node_modules, and vendor.
 _list_files() { # $1=glob
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git ls-files -z --cached --others --exclude-standard -- "$1"
+    if [ "$1" = '*.md' ]; then
+      # Do not ask Git to open unrelated trees, including fixture directories.
+      GIT_LITERAL_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 _markdown_git \
+        ls-files -z --cached --others --exclude-standard -- \
+        AGENTS.md README.md arch.md plan.md history.md CHANGELOG.md ':(glob)gavel/**/*.md' \
+        ':(exclude,glob)*.md/**' ':(exclude,glob)gavel/**/testdata' ':(exclude,glob)gavel/**/testdata/**'
+    else
+      git ls-files -z --cached --others --exclude-standard -- "$1"
+    fi
   else
     find . \( -name .git -o -name node_modules -o -name vendor \) -prune -o \
       -name "$1" -type f -print0
@@ -1827,13 +2070,13 @@ _list_files() { # $1=glob
 }
 
 # _bare_id_scan prints one "<path>:<line>: bare identifier <ID>; ..." line per
-# finding in the current repository and fails only when a file cannot be read.
+# finding in the current repository and fails if listing or reading files fails.
 _bare_id_scan() {
   local child=0 rel ac_doc='^gavel/ac[0-9]+-[^/]+\.md$' files=()
+  local parent failed=0
   if _bare_id_is_child; then child=1; fi
   while IFS= read -r -d '' rel; do
     rel="${rel#./}"
-    [ -f "$rel" ] || continue
     case "$rel" in tests/fixtures/* | testdata/* | */testdata/*) continue ;; esac
     case "$rel" in
       AGENTS.md | README.md | arch.md | plan.md | history.md | CHANGELOG.md | gavel/*) ;;
@@ -1843,8 +2086,28 @@ _bare_id_scan() {
       [ "$rel" != CHANGELOG.md ] || continue
       if [[ "$rel" =~ $ac_doc ]]; then continue; fi
     fi
-    files+=("./$rel")
+    if [ -f "$rel" ]; then
+      files+=("./$rel")
+      continue
+    fi
+    # A deleted file is fine. The index can also name a tracked file below
+    # an ignored directory that Git never tried to open.
+    parent="$rel"
+    while [[ $parent == */* ]]; do
+      parent="${parent%/*}"
+      if [ -d "$parent" ] && [ ! -x "$parent" ]; then
+        printf 'bare identifier scan: cannot access directory %s\n' "$parent" >&2
+        failed=1
+        break
+      fi
+    done
   done < <(_list_files '*.md')
+  # A failed producer or an unterminated final path also looks like EOF.
+  wait "$!" || failed=1
+  if [ "$failed" -ne 0 ] || [ -n "$rel" ]; then
+    printf 'bare identifier scan: listing Markdown files failed; check access and retry\n' >&2
+    return 1
+  fi
   [ "${#files[@]}" -gt 0 ] || return 0
   LC_ALL=C awk -v child="$child" '
     function strip_historical(s,   out, i, rest, j) {
@@ -1886,17 +2149,17 @@ _bare_id_scan() {
         if (plan && id ~ /^IE/) continue
         printf "%s:%d: bare identifier %s; use plain words or a placeholder such as AC<N>\n", path, FNR, id
       }
-    }' "${files[@]}"
+    }' "${files[@]}" || {
+    printf 'bare identifier scan: reading Markdown failed; make every listed Markdown file readable and retry\n' >&2
+    return 1
+  }
 }
 
 # _bare_id_check runs the scan as one build or prep step and fails on a finding.
 _bare_id_check() {
   local findings count places='identifiers belong only in CHANGELOG.md and gavel/ac<N>-<slug>.md, AC and AT also in gavel/ac-template.md, IE also in plan.md'
   printf '%s\n' "$(yel7 '==> Check markdown for bare AC, AT, and IE identifiers')"
-  findings=$(_bare_id_scan) || {
-    printf 'bare identifier scan: reading Markdown failed; make every listed Markdown file readable and retry\n' >&2
-    return 1
-  }
+  findings=$(_bare_id_scan) || return 1
   if [ -n "$findings" ]; then
     printf '%s\n' "$findings" | sed 's/^/    /'
     count=$(printf '%s\n' "$findings" | LC_ALL=C wc -l | tr -d ' ')
@@ -2543,11 +2806,11 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
     printf '%s\n' '- reuse the displayed clean HEAD commit'
   else
     printf '%s\n' '- git add -A and verify the staged tree'
-    printf -- '- git commit -m %s and verify the committed tree\n' "$(_go_quote "$message")"
+    printf -- '- git commit --cleanup=verbatim -m %s and verify the committed tree\n' "$(_go_quote "$message")"
   fi
   _release_stack_sequence
   if [ "$_rel_tag_annotate" -eq 1 ]; then
-    printf -- '- git tag -a %s -m %s\n' "$tag" "$(_go_quote "$message")"
+    printf -- '- git tag -a %s -m %s --cleanup=verbatim\n' "$tag" "$(_shell_quote "$message")"
   else
     printf '%s\n' "- git tag $tag"
   fi
@@ -2608,7 +2871,7 @@ _release_core_run() { # $1=tag $2=message; needs _release_core_dir
       _failure 'release: staged tree differs from the approved candidate; inspect the index before retrying'
       return 1
     }
-    _rel_step 'git commit' "$completed" commit -m "$message" || return 1
+    _rel_step 'git commit' "$completed" commit --cleanup=verbatim -m "$message" || return 1
     completed='git add, git commit'
     _verify_release_commit "$candidate_tree" "$message" || {
       local undo='git update-ref -d HEAD'
@@ -2830,10 +3093,11 @@ main() {
 # untracked path, or every listed path when HEAD does not exist yet.
 _markdown_change_set() {
   if git rev-parse -q --verify HEAD >/dev/null 2>&1; then
-    git -c core.quotePath=false diff --name-only --no-renames HEAD -- || return 1
-    git -c core.quotePath=false ls-files -o --exclude-standard || return 1
+    # This read-only diff never writes converted content.
+    _markdown_git -c core.quotePath=false -c core.safecrlf=false diff --name-only --no-renames HEAD -- || return 1
+    _markdown_git -c core.quotePath=false ls-files -o --exclude-standard || return 1
   else
-    git -c core.quotePath=false ls-files -co --exclude-standard || return 1
+    _markdown_git -c core.quotePath=false ls-files -co --exclude-standard || return 1
   fi
 }
 
@@ -2843,7 +3107,7 @@ _markdown_only_check() {
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
     { printf 'build: --markdown needs a Git work tree; run ./build.sh\n' >&2; return 1; }
   changes=$(_markdown_change_set) ||
-    { printf 'build: --markdown could not list the changed files; run ./build.sh\n' >&2; return 1; }
+    { printf 'build: --markdown could not list the changed files; check Git diagnostics and file access, then retry\n' >&2; return 1; }
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     case "$path" in

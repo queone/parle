@@ -2,6 +2,16 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.31.1
+
+Changed:
+- The shared build and governance files move to gavel v0.33.1. `parle` commands and defaults are
+  unchanged.
+
+Risks:
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.31.1` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.31.0
 
 Added:
