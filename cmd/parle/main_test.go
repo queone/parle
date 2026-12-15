@@ -92,7 +92,7 @@ func TestScreenLayout(t *testing.T) {
 	check(guide, 92, "Writing a request", "Reviewing a plan", "Reviewing a change", "Running parle", "Handling the answer")
 	_, body, _ := strings.Cut(help, "\n\n")
 	check(body, 101, "Usage", "Commands", "Options", "Environment", "Examples")
-	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report.", "For example,\n    Claude found"} {
+	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report.", "For example,\n    codex"} {
 		if !strings.Contains(guide, part) {
 			t.Errorf("guide lacks paragraph layout %q", part)
 		}
@@ -668,9 +668,9 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	if code != 0 || out != "codex answer" {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "parle: answered by codex; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
-		!strings.Contains(errOut, "Give the count for each label and the time since the first ask in the first sentence") ||
-		!strings.Contains(errOut, "Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.") || strings.Contains(errOut, "2m13s") ||
+	if !strings.Contains(errOut, "parle: answered by codex; model unknown; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
+		!strings.Contains(errOut, "Start with REVIEWER MODEL EFFORT reported") ||
+		!strings.Contains(errOut, "Use 'reported no findings' only for a complete review") ||
 		strings.Contains(errOut, "PARLE_") || strings.Contains(errOut, "econds") ||
 		!strings.Contains(errOut, "Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.") {
 		t.Errorf("stderr lacks the answer guidance: %q", errOut)
@@ -803,9 +803,9 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Each later round requires a High finding.",
 		"If the last round still finds a High, stop and ask in that report whether to continue.",
 		"List every unresolved finding.", "Then run parle end.",
-		"In the first sentence, name the final reviewer, give the",
-		"count for each label and include the time since the first ask.",
-		"Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.",
+		"codex gpt-6.3-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s\n    on its final review.",
+		"codex gpt-6.3-astra high reported no findings in 2m 20.677s\n    on its final review.",
+		"Identify requested-only settings in the next sentence.",
 		"Count unlabeled findings separately. Never guess a label.",
 		"Use one line per finding. Say what was wrong and what changed.",
 		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",

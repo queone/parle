@@ -1,0 +1,12 @@
+{
+  "final_agent_message": "1. **F3 [Medium] - Release can push an unverified commit.**\n   `internal/canon/assets/build-scan/release-core.sh:263-275`\n   The tag guard compares the tag with the current `HEAD`.\n   If `HEAD` advances after verification but before tagging, both can identify the same unapproved commit.\n   Capture the verified commit ID and require both references to match it before pushing.\n   Add a regression that advances `HEAD` in `_release_stack_after_commit` and requires refusal before push.\n\n2. **F4 [Medium] - Failed cleanliness checks can allow a release.**\n   `internal/canon/assets/build-scan/release-core.sh:143-146,235-238`\n   Both checks treat empty `git status` output as clean, even when the command fails.\n   A failed inspection can therefore permit tagging and pushing.\n   Check the exit status explicitly before accepting empty output.\n   Add regressions for failed inspections after commit and during retry.\n\n3. **F5 [Medium] - Rename detection can hide an unplanned deletion.**\n   `internal/canon/assets/build-scan/release-core.sh:510-531`\n   `git diff --name-only` can report only the destination of a detected rename.\n   Moving an unrelated tracked file to an optional lockfile path can therefore pass prep.\n   Use `git diff --no-renames --name-only` and add a regression covering that move.\n\n4. **F6 [Low] - First-commit retries can display an empty file list.**\n   `internal/canon/assets/build-scan/release-core.sh:190-192`\n   `internal/buildtest/release_core_test.go:365-368`\n   `git diff-tree` omits root commit changes without `--root`.\n   The retry test checks the reuse message but misses the empty review list.\n   Add `--root` and assert that the unborn retry displays a known candidate file.\n\n**F1 and F2 are resolved as originally reported.**\nThe temporary-root correction covers all five stacks, including Go's wrappers and Rust's validation token.\nThe five adversarial regressions exercise their specific guards and prohibit push attempts.\n\nAll four new findings are implementation-only fixes under the existing safety requirements.\nI recommend correcting them before Ratify.\nNo settled Director decision needs reopening.\n\nThis was a read-only source and diff review.\nI did not repeat validation.",
+  "failure_events": [],
+  "turn_completed_usage": {
+    "input_tokens": 513851,
+    "cached_input_tokens": 467923,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1856,
+    "reasoning_output_tokens": 97
+  },
+  "command_events": 52
+}

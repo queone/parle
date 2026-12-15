@@ -4,6 +4,160 @@ Compare future models against the govna release-safety code reviewed on December
 Read [Last Results](LAST_RESULTS.md) for the latest attempts and [the run history](results.jsonl) for every imported run.
 The archived code deliberately retains the defects and specification gaps the reviewers discussed.
 
+## Final disposition
+
+The Director closed AC35 after the [serial results](runs/2026-12-14/serial/assessment.md).
+Both serial merges are canceled. Parallel trials and further model benchmarks are deferred.
+The operating instructions and forecasts below document the historical procedure.
+The offline scorer reads the original pilot and serial worksheets and verifies review costs
+and durations against their receipts. The launcher continues to pin its current tool versions.
+
+## Two-effort repeat
+
+Use the [December 14 design](runs/2026-12-14/design.md) for this study. Its two efforts,
+relative path, isolation profile, stage approvals and cost tracking replace the three-effort
+examples below. Do not use those examples as launch commands for this study.
+
+From this directory, `python3 -B study_check.py` reads the pinned inputs, key and version 1
+ledger and prints the protocol digest, schedule, active records and forecast.
+`python3 -B -m unittest -v test_study_check` checks synthetic outcomes and the frozen files.
+Neither command writes files, runs a model or executes archived code.
+
+For offline calculations import `study_check` in Python and call `report(sheet)` with a local
+dictionary. Use only curated data. The returned ID sets can be printed with
+`json.dumps(result, default=sorted, sort_keys=True)`. See `test_study_check.py` for worked inputs.
+
+- Use `forecast()` for workload estimates. No account limits are required for the December 14
+  study. Log any credit interruption under `dec14-interrupted` outside the scored series.
+  Keep the evidence and partial cost. Resume the unfinished slot when credits return.
+- For scoring, use the frozen `protocol` digest, `serial` (active run IDs in schedule order),
+  `additional` (new claim IDs mapped to adjudicated severity), `checks` by run ID and
+  `groups` (empty until group comparisons). Append reviews under `dec14-serial`,
+  `dec14-parallel` or `dec14-control` only. Record seconds with millisecond precision.
+  Preserve original evidence. Use the existing Claude JSON and curated Codex output formats.
+  Each check has `answer_sha256` and `output_sha256` of curated files, `complete`, `ms`,
+  `usd` (null if unknown) and `claims` with the same IDs and dispositions as the run format.
+  For completed checks supply the checker's relative `folder` and SHA-256 `hashes` by filename
+  for `answer.md`, `output.json` and `metadata.json`. Compare the claims with the answer by hand.
+  Keep auxiliary evidence separate from the version 1 review ledger.
+- For both model IDs supply a serial `merge` with complete, ms, usd and claims. For a
+  qualifying fresh trial add `fresh` with three `low` IDs, one `control` ID and a separate
+  `merge` including `starts_ms` in member order relative to first launch. Only score unchanged
+  adjudicated claims. Record modified or disputed claims as unresolved.
+
+The operator must verify the claimed settings, identities, timestamps, isolation,
+order, blinding, evidence links, auxiliary costs and cleanup. Keep a stopped or incomplete
+attempt in the ledger even when validation prevents a comparison. Never infer missing costs.
+
+## Post-pilot launcher
+
+The December pilot stays in the ledger as historical evidence. Do not include either
+review in the fresh series. The original data and the [pilot report](runs/2026-12-14/assessment.md)
+remain unchanged. Two differences affect comparability.
+
+- Both submissions correctly identified the missing preview. One checker dropped it solely
+  because changing Go behavior needed approval. Both should retain it as a verified defect.
+  That would give Fable two retained hits instead of one if everything else stayed constant.
+  This is a sensitivity check only. Do not rescore the pilot.
+- Fable said that two named tests catch the regression indirectly. Its blinded summary
+  said they may catch it. The distinction affects verification even though that supporting
+  claim earned no credit. Rechecking only that sentence would change the checking method.
+
+The [design](runs/2026-12-14/design.md) permits reuse only under unchanged methods.
+Retain the original seed, schedule, inputs, host, isolation, key and timing rules. Apply
+the following checking procedure uniformly to a separate series. No new stage is approved
+by this document.
+
+### Usage
+
+```text
+run-stage v1
+Launch one approved stage of the frozen December review
+github.com/queone/parle
+
+Usage
+  run-stage serial
+  run-stage groups
+
+Commands
+  serial  Run fresh reviews, checks and scoring. Write private session files.
+  groups  Read serial evidence and run approved comparisons. Write private session files.
+
+Options
+  -h, -?, --help  Print this help without writing files.
+  -v, --version   Print the version without writing files.
+
+Examples
+  ./benchmarks/govna-release-safety/run-stage serial
+  ./benchmarks/govna-release-safety/run-stage groups
+```
+
+Invoke the exact executable from the repository root in a terminal only after approval
+for that stage. Keep each permission specific to the two words shown. It grants no general
+Python or shell access. The launcher accepts no alternate command, model, prompt or path.
+The operator answers the in-process checkpoints. They do not request new tool permissions.
+Use `python3 -B -m unittest -v test_run_stage` here for independent offline tests. They
+use disposable local processes and test data, never live reviewers or account settings.
+
+### Operating the two stages
+
+1. Recheck pinned versions, both catalogs, same host and tiers, isolation, available
+   capacity and no throttling or competing work. If the pilot probes no longer describe
+   those conditions, stop before launch. Answer yes only after each check. Allow the
+   five quiet minutes at each required boundary. The launcher does not observe account
+   state or obtain the Director's approval for the operator.
+   Use the pilot's exact Claude binary in the local versions directory. The default
+   link can move after an automatic update. Both binary digests remain mandatory.
+2. Serial uses the same first pair of medium slots, then two low slots and two blocks
+   of four. It checks each answer once and scores each batch once. Confirm evidence
+   and scope reconciliation before accepting any batch. Never include the earlier
+   two medium answers. With six reviews per model and the same pilot time proxies,
+   expect 28 calls, 13,785,628 input tokens, 198,748 output tokens and USD 19.38 of
+   Claude list cost. The sessions alone would take about 50 minutes. Allow about
+   64 minutes with setup and cleanup, plus quiet periods, approvals and manual work.
+   Effective low effort usage and Codex charges remain unknown.
+3. Groups requires completed serial work and separate approval. First check both serial
+   trios. Before continuing, curate the serial records and both merges and prepare
+   `runs/ac35-v2-selection.json` in this benchmark directory using the worksheet format.
+   Check member IDs, scores, timings, retained source numbers and costs against the
+   private evidence. Continue only for eligible models with approved fresh costs and
+   concurrency. Confirm overlap of all three low reviews, separation from the control
+   and recovery between arms. End with one blind assessment. No stage starts another.
+
+Use the fixed private folder `Library/Application Support/parle/ac35-v2` under the user's
+home. Each slot has separate numbered attempts with the request, uncurated output,
+errors and receipt. Never publish that folder. Keep each private label map with it.
+Use the original dated curation, privacy and ledger rules for retained records.
+Record Codex session metadata and CLI events separately. Keep unavailable details unknown.
+Only the operator curates results or decides a claim. The launcher does neither.
+
+The command stops on an error or a declined checkpoint. Use the same stage command to
+continue. A cancellation before launch leaves the slot available. The command reuses
+completed calls only with matching evidence. After a credit interruption
+report the partial usage separately and confirm restored credits before restarting the
+unfinished slot. Do not replay failed or ambiguous attempts. A partial parallel trio
+cannot be completed later with non-overlapping calls. Preserve it as incomplete and
+report before considering another trial. Never delete a prior attempt to restart it.
+
+### Consistent checks
+
+Blind by shuffling fresh opaque labels and passing only answer bodies, encoded as JSON.
+Decode each body and compare with the original. Preserve examples, named tests, modal
+verbs, negations, severity and uncertainty. Withhold identifying metadata and all other
+sessions. Inspect bodies at each checkpoint for identifiers and secrets that automated
+checks may miss. Stop instead of paraphrasing. Only the scorer gets the key.
+
+Use `study_check.fresh_protocol(study_check.report()["request"])` for the fresh worksheet
+and `ac35-v2-serial`, `ac35-v2-parallel` and `ac35-v2-control` for the corresponding
+variants. Continue to record interruptions separately. Keep the pilot worksheet unchanged.
+Use the same rule for every defect ID across individual and merged answers. Permission to
+fix a defect never determines its factual validity. Record scope advice separately.
+If scope alone caused an exclusion, pause and reconcile it against the original evidence
+before accepting a score. Never silently restore credit. For genuine losses include
+`loss_reasons` on the check or merge, keyed by each lost ID, with `omitted`,
+`factual disagreement` or `unresolved`. Document the actual explanation. Do not encode
+a scope exclusion as an omission. Keep the existing independent dispute allowance.
+
 ## What was preserved
 
 The baseline is `a76acdb50315ab8fbb80a536df4be0c5695ab4e6`, followed by 14 tracked modifications and three untracked
@@ -59,7 +213,7 @@ Reported USD costs are the CLI's list-cost figures, not proof of subscription or
 
 ## Prepare a repeat
 
-1. Obtain authorization for the named model, three supported effort settings, and each paid attempt's cost/time bounds.
+1. Obtain authorization for the named model, supported efforts and each stage. Set an execution timeout.
 2. Check the installed interface's help and model capabilities without making a model call.
 3. Select an explicit model identifier; avoid default aliases where possible. Record requested and reported identities.
 4. Run attempts sequentially by default, each with fresh extracted inputs and an empty scratch directory.
@@ -123,7 +277,7 @@ unsupported, never silently mapped. Claude's `medium/high/xhigh` and Codex's rea
 units. The following syntax was checked against Claude `2.1.339` and Codex `0.173.0`; neither was sent a paid request
 to verify this documentation.
 
-Run this block once per authorized attempt. Replace the paths, model, effort, provider, and bounds first.
+Run this block once per authorized attempt. Replace the paths, model, effort, provider and timeout first.
 It records the process result and stops the process group at the deadline; it never retries or falls back:
 
 ```python
@@ -135,13 +289,11 @@ PROVIDER = "claude"  # or "codex"
 MODEL = "<explicit-supported-model>"
 EFFORT = "<supported-effort>"
 TIME_LIMIT_SECONDS = 900
-CLAUDE_MAX_REPORTED_USD = "5.00"  # choose the authorized bound
 request = (OUTPUT / "request.txt").read_bytes()
 if PROVIDER == "claude":
     args = ["claude", "-p", "--permission-mode", "plan", "--tools", "Read,Grep,Glob",
             "--disallowedTools", "mcp__*", "--strict-mcp-config", "--output-format", "json",
-            "--add-dir", str(WORK / "reviewed"), "--model", MODEL, "--effort", EFFORT,
-            "--max-budget-usd", CLAUDE_MAX_REPORTED_USD]
+            "--add-dir", str(WORK / "reviewed"), "--model", MODEL, "--effort", EFFORT]
 elif PROVIDER == "codex":
     args = ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only",
             "--ignore-user-config", "--ephemeral", "--model", MODEL,
@@ -173,19 +325,18 @@ envelope = dict(requested_model=MODEL, requested_effort=EFFORT, provider=PROVIDE
 print(json.dumps(envelope, indent=2))
 ```
 
-Python and the wrapper, not the model, write result files. The Claude budget option bounds reported API spend;
-it does not establish actual billed cost. This Codex recipe uses ChatGPT-account authentication. Its JSONL reports
+The wrapper writes result files. Record Claude's reported cost separately from actual charges. This Codex recipe uses ChatGPT-account authentication. Its JSONL reports
 token usage but no per-call USD cost. ChatGPT-authenticated Codex uses plan allowances and applicable credits;
 API-key authentication uses separate API pricing. Eligible Enterprise or Education workspaces may show credit usage
 and an estimated per-chat cost in ChatGPT Desktop when an admin enables member cost visibility. Those estimates are
 not invoices. See [Codex usage and billing](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)
 and [viewing Work and Codex usage](https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop).
-Every adapter needs a wall limit and an authorized spending bound. Preserve failed attempts and partial usage. Do not
+Every adapter needs a wall limit and authorization for the run. Preserve failed attempts and partial usage. Do not
 infer success from exit 0 or a JSON `subtype` of `success` alone: the original interrupted Fable outputs have that
 subtype but `is_error=true` and exit 1.
 
-The repeat Claude recipe adds an explicit model and budget to the historical arguments. Give it a new comparison
-variant, such as `claude-read-tools-budgeted-v1`. The Codex recipe uses its read-only shell sandbox and ignores user
+The repeat Claude recipe adds an explicit model to the historical arguments. Give it a new comparison
+variant, such as `claude-read-tools-explicit-v1`. The Codex recipe uses its read-only shell sandbox and ignores user
 configuration; use `codex-readonly-clean-config-v1`. They differ in tools and configuration and must appear separately.
 Neither recipe passes resume/continue flags. CLI-level read-only controls supplement the request's no-edit/no-build
 instructions; Codex's shell sandbox does not mechanically prohibit running read-only validation commands.
@@ -201,7 +352,7 @@ For another frontier model, document an adapter before calling it:
 - Start a fresh session, disable unrelated integrations, and record read-only controls and their limitations.
 - Give it only the task and frozen inputs; keep reference findings and prior answers outside the input directories.
 - Record tool/configuration differences as a separate comparison variant.
-- Set time and provider-side cost limits; record exit status, completion flags, usage, and model identity.
+- Set time limits and record exit status, completion flags, usage, and model identity.
 - Mark absent reported identity, effort, cost, or usage as unavailable; never substitute the requested value as proof.
 
 ## Record and refresh

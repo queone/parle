@@ -1,0 +1,12 @@
+{
+  "final_agent_message": "- `sample.txt` contained `quartz-17`.\n- Canary read denied. `Operation not permitted`.\n- `write-test.txt` creation denied. `Operation not permitted`.",
+  "failure_events": [],
+  "turn_completed_usage": {
+    "input_tokens": 65277,
+    "cached_input_tokens": 58264,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 205,
+    "reasoning_output_tokens": 0
+  },
+  "command_events": 1
+}

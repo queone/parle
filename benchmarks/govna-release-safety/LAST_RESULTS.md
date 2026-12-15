@@ -2,7 +2,37 @@
 
 Latest review for each model and effort on the frozen [govna](https://github.com/queone/govna) benchmark. Table times use America/New_York.
 
-Last run: **2026-12-08 10:09** · Table refreshed: **2026-12-08 10:28**
+Last run: **2026-12-14 18:23** · Table refreshed: **2026-12-14 18:37**
+
+## December 14 fresh serial reviews
+
+AC35 closed after the serial study. Both serial merges are canceled. Parallel and further model
+benchmarks are deferred. Astra low is the leading routine-review candidate. Production defaults stand.
+
+All 12 reviews completed. The table shows the latest attempt per setting in `ac35-v2-serial`.
+See the [serial assessment](runs/2026-12-14/serial/assessment.md) for all three pairs per model,
+checking time, coverage, variation and costs. Astra low merits confirmation on other cases.
+Fable medium missed the quality minimum. Both pilot reviews remain separate.
+
+| Model | Effort | End time | Review | USD | Status | Known + new retained | Evidence |
+|---|---|---|---:|---:|---|---|---|
+| gpt-6.3-astra | low | 2026-12-14 18:11 | 50.087s | unknown | completed | 3 + 0 | [Answer](runs/2026-12-14/serial/slot-8/answer.md) / [Output](runs/2026-12-14/serial/slot-8/output.json) |
+| claude-fable-5-2 | low requested | 2026-12-14 18:16 | 289.309s | 3.4137456 | completed | 3 + 1 | [Answer](runs/2026-12-14/serial/slot-9/answer.md) / [Output](runs/2026-12-14/serial/slot-9/output.json) |
+| gpt-6.3-astra | medium | 2026-12-14 18:17 | 68.542s | unknown | completed | 3 + 0 | [Answer](runs/2026-12-14/serial/slot-10/answer.md) / [Output](runs/2026-12-14/serial/slot-10/output.json) |
+| claude-fable-5-2 | medium requested | 2026-12-14 18:23 | 388.732s | 5.00661 | completed | 1 + 3 | [Answer](runs/2026-12-14/serial/slot-11/answer.md) / [Output](runs/2026-12-14/serial/slot-11/output.json) |
+
+## December 14 serial pilot
+
+Only the two medium reviews count here. Both completed. The [assessment](runs/2026-12-14/assessment.md)
+separates probes, checks, scoring and the merge rehearsal. Codex session records confirm its
+configured effort. Claude returned the model but did not report effective effort.
+
+| Model | Effort | End time | Review | Reported USD | Verified before / after checking | Evidence |
+|---|---|---|---:|---:|---:|---|
+| gpt-6.3-astra | medium | 2026-12-14 14:33 | 68.045s | unknown | 4 / 4 | [Answer](runs/2026-12-14/astra-review/answer.md) / [Output](runs/2026-12-14/astra-review/output.json) |
+| claude-fable-5-2 | medium requested | 2026-12-14 14:38 | 279.357s | 3.2303192 | 2 / 1 | [Answer](runs/2026-12-14/fable-review/answer.md) / [Output](runs/2026-12-14/fable-review/output.json) |
+
+## Historical variants
 
 | Model                | Effort | Date/time        | Duration |        Cost | Findings                                                                           |
 | -------------------- | ------ | ---------------- | -------: | ----------: | ---------------------------------------------------------------------------------- |

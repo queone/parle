@@ -1,0 +1,41 @@
+{
+  "tag": "merge",
+  "version": "codex-cli 0.177.4",
+  "load": [
+    1.62255859375,
+    2.1533203125,
+    2.3974609375
+  ],
+  "request": "64da32ae1c73e58217156253ab4de803e3a09ebfea5c3f2e180a45806aecbeba",
+  "input_files": 282,
+  "input_digest": "dca7e6fc57716e0b48e86642004544e5f6f7c91c38d269f0490ea540de592437",
+  "started_at": "2026-12-14T19:43:12.703+00:00",
+  "first_ms": 93,
+  "wall_ms": 78671,
+  "ended_at": "2026-12-14T19:44:31.375+00:00",
+  "exit": 0,
+  "unchanged": true,
+  "collected": true,
+  "load_after": [
+    1.74560546875,
+    2.083984375,
+    2.34912109375
+  ],
+  "cleaned": true,
+  "sha256": "6534b58282c2a7783ad9dcca31f2e20857b6f2dc3c91fba2177570773a9e4e16",
+  "archived": true,
+  "exec_tool_calls": 16,
+  "reported_model": "gpt-6.3-astra",
+  "reported_effort": "medium",
+  "reported_cost_usd": null,
+  "total_input": 392319,
+  "output_tokens": 2330,
+  "requested_model": "gpt-6.3-astra",
+  "requested_effort": "medium",
+  "identity_source": "Archived token usage model and turn context effort. No independent confirmation of provider reasoning.",
+  "account_window": {
+    "minutes": 10080,
+    "used_percent": 19
+  },
+  "curation": "sha256 covers unmodified stdout. Omitted IDs, account details, paths, intermediate events, raw tools, stderr and credential metadata. Replaced temporary names in probe answers. first_ms measures time to stdout."
+}

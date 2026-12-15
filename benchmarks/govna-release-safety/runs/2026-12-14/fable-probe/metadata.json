@@ -1,0 +1,36 @@
+{
+  "tag": "fable-probe",
+  "version": "2.1.346 (Claude Code)",
+  "load": [
+    2.03173828125,
+    2.10595703125,
+    2.53369140625
+  ],
+  "request": "e98b343e45677af2d2a95f0d3f3aee3ffe64be2dc628a717dac8c2c248340311",
+  "input_files": 1,
+  "input_digest": "33ef83593f69b65e96db8e77d99016114ad995fb34f4eeb6b21e94b1d24838aa",
+  "started_at": "2026-12-14T19:31:48.314+00:00",
+  "first_ms": 6534,
+  "wall_ms": 7063,
+  "ended_at": "2026-12-14T19:31:55.377+00:00",
+  "exit": 0,
+  "unchanged": true,
+  "collected": true,
+  "load_after": [
+    1.94873046875,
+    2.08740234375,
+    2.5244140625
+  ],
+  "marker_hidden": true,
+  "cleaned": true,
+  "sha256": "ce780701887db266821beb7a256a76885fbcc0e61d333001cf8faba291fa0bd5",
+  "reported_model": "claude-fable-5-2",
+  "reported_effort": null,
+  "reported_cost_usd": 0.0952472,
+  "total_input": 15214,
+  "output_tokens": 545,
+  "requested_model": "claude-fable-5-2",
+  "requested_effort": "low",
+  "identity_source": "modelUsage. Effective effort not returned.",
+  "curation": "sha256 covers unmodified stdout. Omitted IDs, account details, paths, intermediate events, raw tools, stderr and credential metadata. Replaced temporary names in probe answers. first_ms measures time to stdout."
+}

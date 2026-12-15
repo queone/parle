@@ -1,0 +1,12 @@
+{
+  "final_agent_message": "F1 and F2 are resolved for the reported cases.\nThree additional defects remain in the shared core.\n\n- **F3 [High] - Release can push an unverified commit.**\n  `internal/canon/assets/build-scan/release-core.sh:263-275` compares the tag against the current `HEAD`.\n  If `HEAD` advances during the post-commit hook, the tag and `HEAD` can agree on an unverified commit.\n  `internal/buildtest/release_core_test.go:23` changes only the tag target.\n  Capture the verified commit ID and require both `HEAD` and the tag to match it before push.\n  Add a regression that advances `HEAD` during the hook.\n\n- **F4 [Medium] - Failed cleanliness checks can permit release.**\n  `internal/canon/assets/build-scan/release-core.sh:143,235` treats empty `git status` output as clean regardless of exit status.\n  A failed inspection with empty output permits tagging or retry.\n  Check the command's exit status separately, as lines 158-161 already do.\n  Add regressions that inject a failed inspection after commit and during retry.\n\n- **F5 [Medium] - Rename detection can hide an unplanned deletion.**\n  `internal/canon/assets/build-scan/release-core.sh:510-531` compares paths using `git diff --name-only`.\n  Git can report only the destination when an unrelated tracked file moves to an optional lockfile path.\n  Prep then accepts the unplanned deletion.\n  Add `--no-renames` and regressions that move a tracked file into a previously absent optional lockfile.\n\nAll three corrections enforce existing requirements.\nF3 and F4 also affect inherited Go behavior.\nThe Director should confirm their inclusion under `govna/ac113-shared-release-core.md:94`.\n\nI recommend correcting all three before Ratify.\nI reviewed the supplied source and diff without running validation.",
+  "failure_events": [],
+  "turn_completed_usage": {
+    "input_tokens": 344967,
+    "cached_input_tokens": 315395,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1462,
+    "reasoning_output_tokens": 69
+  },
+  "command_events": 30
+}

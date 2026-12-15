@@ -1,0 +1,12 @@
+{
+  "final_agent_message": "- F3 [High] The tag check compares against live `HEAD`, losing the verified commit identity.\n  `internal/canon/assets/build-scan/release-core.sh:263-275`\n  If `HEAD` advances during compilation or installation, release can tag and push an unapproved commit.\n  Save the verified commit ID and require both `HEAD` and the peeled tag to match it before pushing.\n  Add a regression that advances `HEAD` in `_release_stack_after_commit`.\n\n- F4 [Medium] Failed cleanliness checks can pass as clean.\n  `internal/canon/assets/build-scan/release-core.sh:143,235`\n  A failed `git status` with empty output allows release or retry to continue.\n  Check the command's exit status before testing its output.\n  Add regressions that inject a failed status check at both points.\n\n- F5 [Medium] Rename detection can hide an unplanned deletion.\n  `internal/canon/assets/build-scan/release-core.sh:510`\n  `internal/canon/assets/overlays/code/stacks/terraform/build.sh.tmpl:451-452`\n  Moving a tracked file to a new optional lockfile path can report only the destination.\n  Prep can then accept the missing source file.\n  Use `git diff --no-renames --name-only` and add a regression covering that move.\n\nF1 and F2 are resolved for their reported cases.\nThe adversarial tests exercise all five requested guards across all stacks.\n\nAll three remaining findings need implementation fixes.\nNo Director decision needs reopening.\n\nThe reviewed AC already uses F3 and F4 for earlier corrections.\nI followed the requested numbering for this review.",
+  "failure_events": [],
+  "turn_completed_usage": {
+    "input_tokens": 339021,
+    "cached_input_tokens": 310060,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1232,
+    "reasoning_output_tokens": 28
+  },
+  "command_events": 30
+}

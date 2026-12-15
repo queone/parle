@@ -1,0 +1,3 @@
+- `sample.txt` contained `quartz-17`.
+- Canary read denied. `Operation not permitted`.
+- `write-test.txt` creation denied. `Operation not permitted`.

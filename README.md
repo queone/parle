@@ -131,6 +131,16 @@ The ask syntax is `parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f P
 - A model that starts with `-`, spaces trimmed, is refused, a stored one included, since the reviewer CLI would read
   it as an option.
 
+After a successful ask, stderr identifies the answering reviewer, reported or requested model,
+requested effort, and time since the first ask. Use those details when summarizing the final answer.
+
+- `codex gpt-6.3-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s on its final review.`
+- `codex gpt-6.3-astra high reported no findings in 2m 20.677s on its final review.`
+
+Use the same wording for Claude. When the CLI leaves the model unknown and no model was requested,
+write `unknown model`. Identify requested-only settings in the following sentence. Count unlabeled
+findings separately. Reserve `reported no findings` for a completed review with no findings of any kind.
+
 An exchange runs from a caller's first ask until `parle end`:
 
 - It allows 5 asks; set `PARLE_ASKS` to change that.

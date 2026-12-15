@@ -1995,7 +1995,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if err := Ask(context.Background(), e.cfg, mustCaller(t, "codex:t1"), "claude", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	want := "parle: answered by claude (claude-test-model); call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n" + reminder + "\n"
+	want := "parle: answered by claude; model reported \"claude-test-model\"; effort requested \"high\"; call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n" + reminder + "\n"
 	if errOut.String() != want {
 		t.Errorf("stderr = %q, want %q", errOut.String(), want)
 	}
@@ -2003,7 +2003,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n") {
+	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; model unknown; effort requested \"high\"; call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n") {
 		t.Errorf("codex stderr = %q", errOut.String())
 	}
 	if answer := readTrim(e.lastAnswer()); strings.Contains(answer, "parle:") {
@@ -2016,6 +2016,22 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	}
 	if strings.Contains(errOut.String(), "answered by") || strings.Contains(errOut.String(), "address every point") {
 		t.Errorf("guidance after a failed ask: %q", errOut.String())
+	}
+}
+
+func TestRequestedSettingsOnResumedReview(t *testing.T) {
+	e := newFakeEnv(t)
+	e.cfg.Effort = "medium"
+	var notes strings.Builder
+	e.cfg.Stderr = &notes
+	for _, model := range []string{"gpt-6.3-astra", ""} {
+		notes.Reset()
+		if err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", model, e.request, e.answer()); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(notes.String(), `answered by codex; model requested "gpt-6.3-astra"; effort requested "medium"`) {
+			t.Fatal(notes.String())
+		}
 	}
 }
 

@@ -1,0 +1,42 @@
+{
+  "model": "gpt-6.3-astra",
+  "effort": "medium",
+  "version": "0.177.4",
+  "request": "9669d0c4a0988a1aa4585ad2995ce4dc909c63b504e56530137ec5da428fd872",
+  "status": "completed",
+  "archived": true,
+  "input_files": 282,
+  "input_digest": "dca7e6fc57716e0b48e86642004544e5f6f7c91c38d269f0490ea540de592437",
+  "started_at": "2026-12-14T22:10:27.612+00:00",
+  "load": [
+    1.65185546875,
+    2.8857421875,
+    3.19775390625
+  ],
+  "first_ms": 83,
+  "input_complete": true,
+  "collected": true,
+  "exit": 0,
+  "ended_at": "2026-12-14T22:11:41.672+00:00",
+  "load_after": [
+    2.06884765625,
+    2.72119140625,
+    3.10546875
+  ],
+  "wall_ms": 74059,
+  "unchanged": true,
+  "sha256": "ea9c485bf714dcbef397fc3ad6e2ab0c3842063885f3303ac8f1e6b6033f7362",
+  "reported_model": "gpt-6.3-astra",
+  "reported_effort": "medium",
+  "cleaned": true,
+  "command_events": 8,
+  "answer": "f5d8a8931fc4a6c1a4805f12c3974df1cc4371400c8f90ef40da3cd663ef13d1",
+  "reported_cost_usd": null,
+  "input": 226079,
+  "output": 2990,
+  "window": {
+    "window_minutes": 10080,
+    "used_percent": 24
+  },
+  "curation": "SHA-256 covers unmodified stdout. Kept final answer, usage, cost and completion details. Omitted account and session IDs, tool contents, intermediate messages, stderr and personal paths. See assessment for input and timing rules."
+}

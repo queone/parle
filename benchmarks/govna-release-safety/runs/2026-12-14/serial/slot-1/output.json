@@ -1,0 +1,69 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "**Verdict:** F1 and F2 are both resolved, and I found no regression from either fix and no remaining defect of Medium or higher severity. This is from reading the source and `tracked.patch` only; nothing was run.\n\nNew findings start at F5 rather than F3, because the AC already records its own F3 and F4 (`reviewed/govna/ac113-shared-release-core.md:65-67`).\n\n## Findings\n\n**F5 [Low, Director-owned] — the AC records four Director-approved corrections; the review request names two.**\n- Evidence: `ac113-shared-release-core.md:60-67` lists F1–F4 under \"Review corrections approved by the Director\", and line 134 says \"F1-F4 corrected\". The request says the Director authorized \"both earlier review findings\".\n- Effect: if F3 (Rust token manifests and prep scratch) and F4 (prep refusal cleanup) were not separately approved, the AC overstates its authorization at Ratify.\n- The code for both is sound: `rust/build.sh.tmpl:841`, and `TestPrepRefusalCleansTemporaryState` and `TestRustBuildTokenStaysCurrentWithRepositoryLocalTMPDIR` in `release_core_test.go:146,195`.\n- Correction: the Director confirms F3 and F4, or line 60 is reworded to separate Director-approved from implementer-initiated corrections. No code change.\n\n**F6 [Low, implementation-only] — the worktree-containment assertions can be vacuous on macOS.**\n- Evidence: `release_core_test.go:127-129` and `:179` call `filepath.Rel(dir, owned)` with `dir` taken unresolved from `t.TempDir()`. On macOS that is `/var/folders/...`, while `_release_temp_root` emits physical paths (`/private/var/...`) via `pwd -P`.\n- Effect: a physically resolved path inside the worktree would come out as `../../..` and pass as external. The probe check at line 92 has the same weakness if `$PWD` is logical.\n- The tests still catch a real F1 regression through behavior. In-worktree state contaminates the snapshots, so prep fails with \"resulting paths differ\" (exit 24) and release with \"candidate tree changed\" (exit 25). Only the direct path assertion is weak, and only where the temp directory is symlinked.\n- Correction: resolve `dir` with `filepath.EvalSymlinks` before the `Rel` calls in both tests, and compare against `$(pwd -P)` in the probe.\n\n**Nit, no identifier:** AT9 and AT10 (`ac113-shared-release-core.md:125,129`) use ` - ` where AT1–AT8 and `govna/ac-template.md:45` use ` — `. I did not check whether any tool parses AT lines.\n\n## F1 — resolved\n\n- **Resolver:** `_release_temp_root` (`release-core.sh:282-295`) physically resolves the worktree and each candidate, requires it writable, rejects anything inside the worktree, and falls back to `/tmp` then `/var/tmp`. Relative and symlinked `TMPDIR` are handled by the `cd … && pwd -P`.\n- **Callers:** every wrapper uses it: `_release_core_main` (`:301`), `_prep_owned_open` (`:346`), and Go's `rel_run` and `prep_run` (`go/build.sh.tmpl:1045,1283`, mirrored in root `build.sh:1081,1319`).\n- **Scoping:** each non-Go prep caller declares `local TMPDIR` before `_prep_owned_open` (rust `:1402`, swift `:901`, terraform `:398`, doc `:280`), so the exported external root reaches later `mktemp` users and does not leak past the call.\n- **Before the directory opens:** nothing writes temp files except Rust's `_validation_fingerprints`, which resolves its own external root.\n- **No regression:** dry runs return before `_prep_owned_open`, and the DOC annotated tag (`doc/build.sh.tmpl:17,338`) is unaffected.\n- **Failure paths:** Terraform and DOC return without `_prep_owned_close`; the EXIT trap covers this, and `TestPrepRefusalCleansTemporaryState` exercises it.\n\n## F2 — resolved\n\n- **Guards covered:** `TestReleaseCoreRejectsCorruptedResults` (`release_core_test.go:15-56`) reaches each guard through the real entry point in all five profiles:\n  - staged tree: `release-core.sh:257`\n  - committed tree: `:135`\n  - commit message: `:139`\n  - post-commit cleanliness: `:143`\n  - tag target: `:271`\n- **Not vacuous:** each case requires its own refusal string, so removing a guard either surfaces a different message or reaches the stubbed push, and both fail the test. The staged-tree mutation skips the `GIT_INDEX_FILE` captures, so it hits only the real `git add`.\n- **Bindings:** the parity bindings at `build_test.go:171-175` point at these regressions, and `_release_temp_root` is in the helper list (`:450`).\n\n## Evidence files\n\nThe spec (`canon-spec.md:317-332`, the Rust and Terraform lock bullets, the prep phase 2 wording), the `history.md` v0.90.0 correction, canon 0.128.0 in `canon.go:15`, `metadata.txt` and the baseline, and the `{{RELEASE_CORE}}` wiring all match the AC. The `plan.md` hunk is the unrelated heading move and is untouched by this work.",
+  "usage": {
+    "input_tokens": 20,
+    "cache_creation_input_tokens": 120443,
+    "cache_read_input_tokens": 574786,
+    "output_tokens": 25271,
+    "output_tokens_details": {
+      "thinking_tokens": 17035
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 120443,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 4458,
+        "cache_read_input_tokens": 117944,
+        "cache_creation_input_tokens": 8231,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 8231
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-fable-5-2": {
+      "inputTokens": 20,
+      "outputTokens": 25271,
+      "cacheReadInputTokens": 574786,
+      "cacheCreationInputTokens": 120443,
+      "webSearchRequests": 0,
+      "costUSD": 3.0530452,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 17035,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 120443,
+      "canonicalModel": "claude-fable-5-2",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "total_cost_usd": 3.0530452,
+  "num_turns": 37,
+  "duration_api_ms": 274645,
+  "duration_ms": 275145,
+  "stop_reason": "end_turn",
+  "terminal_reason": "completed",
+  "time_to_request_ms": 267,
+  "first_content_frame_ms": 814,
+  "ttft_ms": 1115,
+  "api_error_status": null,
+  "denied_tools": []
+}

@@ -2,6 +2,30 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.29.0
+
+Added:
+- The reviewer study preserves its pilot, 12 fresh reviews, 12 checks and four scores. The offline
+  scorer checks review times and costs against saved evidence. The launcher distinguishes credit
+  failures from warnings and uses the verified executable for both review and archive.
+
+Changed:
+- The answer line identifies the reviewer, reported or requested model, and requested effort.
+  The guide uses "reported" in final summaries and "no findings" for a completed review with none.
+- The performance plan pairs a small local baseline with Go profiling and storage evaluation,
+  then pairs the reviewer CLI audit with delivery improvements. Profiles guide the Rust decision.
+
+Deferred:
+- Further model benchmarks and parallel trials. The Director canceled the serial merges.
+
+Decisions:
+- Astra 6.3 low leads for routine reviews. It retained three recurring known defects and saved a
+  median 27.202 seconds per checked pair. Production defaults stay unchanged.
+
+Risks:
+- Three pairs on one case limit generalization. Astra low missed one Low that medium found once.
+  Host load rose during the final medium check. Fable medium repeated only one known defect.
+
 ## v0.28.2
 
 Changed:

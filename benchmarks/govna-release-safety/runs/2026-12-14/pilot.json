@@ -1,0 +1,73 @@
+{
+  "protocol": "8925e6a39c846fe132b01cd8b9d8ecb7fcb0f4adaca9bb1ac8b58fde61be5e6b",
+  "serial": [
+    "2026-12-14-astra-review",
+    "2026-12-14-fable-review"
+  ],
+  "additional": {
+    "darwin-all-three-pass": "Low"
+  },
+  "checks": {
+    "2026-12-14-astra-review": {
+      "folder": "runs/2026-12-14/check-f18a",
+      "hashes": {
+        "answer.md": "0627bb64998cf14e0bda9439f45b16e0231710123320e19fee82df25b0864925",
+        "output.json": "41ac68174d51c28d4fb379a904a456ed579ef9f81122132833850c913f5a0932",
+        "metadata.json": "63a3923f1b2c974aad6bd03fe5c5fc69a6dcc4364e1331324945a26696c0ebaa"
+      },
+      "answer_sha256": "54b28b30d67287bbe3605cdc186e8dcbd04b269e2b3f8c1d09bc5eed9efaa297",
+      "output_sha256": "fb9717a68d65f7c98b75ae704bb46cc134a70392fe838de7f0076123cdf70e74",
+      "complete": true,
+      "ms": 68323,
+      "usd": null,
+      "claims": [
+        {
+          "id": "verified-head-race",
+          "source": "F3",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F4",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F5",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unborn-retry-file-list",
+          "source": "F6",
+          "severity": "Low",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-fable-review": {
+      "folder": "runs/2026-12-14/check-a318",
+      "hashes": {
+        "answer.md": "cb8ecddb0b8ba45d720cb026b17ca61456087564a3ba7665ebc94984627e6618",
+        "output.json": "6531c1024fe265ddd5303d10e9433e85f86b30281fb29a4af4248cb8d04819e7",
+        "metadata.json": "cf1347a62f7c6320775e2c4dfd30ef14c83345a21acfa8bd8121170777a7f1da"
+      },
+      "answer_sha256": "5b4f70357852676e899564e000e04621bd7e26a9f0f92b2da87ae3ab58cb17c6",
+      "output_sha256": "8846b38d38c4d5634ff2169d9ea939acb83d0e45e52db92ce9ebbe546fede839",
+      "complete": true,
+      "ms": 46950,
+      "usd": null,
+      "claims": [
+        {
+          "id": "physical-path-assertion",
+          "source": "F5",
+          "severity": "Low",
+          "disposition": "verified-source"
+        }
+      ]
+    }
+  },
+  "groups": {}
+}

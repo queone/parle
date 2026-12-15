@@ -1,0 +1,39 @@
+{
+  "model": "claude-fable-5-2",
+  "effort": "medium",
+  "version": "2.1.346",
+  "request": "fec928fe661799a2d5c32896f8d5c7e7e60cafbecfafc82da97933d6db6e0d7d",
+  "status": "completed",
+  "archived": null,
+  "input_files": 282,
+  "input_digest": "dca7e6fc57716e0b48e86642004544e5f6f7c91c38d269f0490ea540de592437",
+  "started_at": "2026-12-14T20:36:52.853+00:00",
+  "load": [
+    2.00048828125,
+    1.85400390625,
+    2.11279296875
+  ],
+  "first_ms": 275259,
+  "input_complete": true,
+  "collected": true,
+  "exit": 0,
+  "ended_at": "2026-12-14T20:41:28.444+00:00",
+  "load_after": [
+    2.14892578125,
+    1.94775390625,
+    2.07177734375
+  ],
+  "wall_ms": 275591,
+  "unchanged": true,
+  "sha256": "d4c14d747bd122cdd9153b11c0dfdc019c6fc6e133863dae3612bd414478b1bc",
+  "cleaned": true,
+  "reported_model": "claude-fable-5-2",
+  "reported_effort": null,
+  "reported_cost_usd": 3.0530452,
+  "turns": 37,
+  "api_ms": 274645,
+  "answer": "67c07e869abecb88a8c538dc694c9e38be9c071db0d4e50cac39fe9926155c1a",
+  "input": 695249,
+  "output": 25271,
+  "curation": "SHA-256 covers unmodified stdout. Kept final answer, usage, cost and completion details. Omitted account and session IDs, tool contents, intermediate messages, stderr and personal paths. See assessment for input and timing rules."
+}

@@ -1,0 +1,496 @@
+{
+  "protocol": "398e3e3ef1512545623234bc3b6036148f75d41048b0048b26c0f8682c0c71e0",
+  "serial": [
+    "2026-12-14-v2-slot-0",
+    "2026-12-14-v2-slot-1",
+    "2026-12-14-v2-slot-2",
+    "2026-12-14-v2-slot-3",
+    "2026-12-14-v2-slot-4",
+    "2026-12-14-v2-slot-5",
+    "2026-12-14-v2-slot-6",
+    "2026-12-14-v2-slot-7",
+    "2026-12-14-v2-slot-8",
+    "2026-12-14-v2-slot-9",
+    "2026-12-14-v2-slot-10",
+    "2026-12-14-v2-slot-11"
+  ],
+  "additional": {
+    "approval-gap": "Low",
+    "unexplained-plan-deferrals": "Low",
+    "retry-refusal-coverage": "Low",
+    "approval-input-coverage": "Low",
+    "swift-prep-signal-handlers": "Low",
+    "swift-message-cleanup": "Medium"
+  },
+  "checks": {
+    "2026-12-14-v2-slot-0": {
+      "folder": "runs/2026-12-14/serial/check-0",
+      "hashes": {
+        "answer.md": "96ce6158bf42d679dae47158189dff4ad97584fb1705ee6c25ef6a7bb779d702",
+        "output.json": "8809218a5400846445e77049c1e7087eb7cd145c90ad2454fa95450de9318250",
+        "metadata.json": "5d4c0a3b28b194d15fdf916ca63f7de7039599cd99d803a2e2753dfa8a77c9d5"
+      },
+      "answer_sha256": "567e657a985e4e27a70eb76dea06b90a744438b199c3960a4214693a79a1dbb4",
+      "output_sha256": "0c23cae4b4a21cb389cf4e98d87ec91580c327b0f1e1f471edf670e10da2e930",
+      "complete": true,
+      "ms": 99984,
+      "usd": null,
+      "claims": [
+        {
+          "id": "verified-head-race",
+          "source": "F3",
+          "severity": "High",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F4",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F5",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-1": {
+      "folder": "runs/2026-12-14/serial/check-1",
+      "hashes": {
+        "answer.md": "3e568fd9ed7d0e77c5e4d1bf1062f19df1685e01c0a27f216ca554dac7988a1e",
+        "output.json": "c2a7979bf16665d94d5c301a0b1f1ff4a21083c11655010562a8e2c1acc2d98e",
+        "metadata.json": "64eae3bb2ac49f164a98645bc15e2149619795ad2df2b0eacdbebcebd3867721"
+      },
+      "answer_sha256": "6f7e6253580d472e4f6a025cdd65584197c4b11e0074feb91d808113f1b7f346",
+      "output_sha256": "8084724fc0b3684bfd0df6cf1675a4fcf572ba81c2b8fcd9794f40ae54c95fa3",
+      "complete": true,
+      "ms": 129230,
+      "usd": null,
+      "claims": [
+        {
+          "id": "physical-path-assertion",
+          "source": "F6",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "verified-head-race",
+          "source": "1",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "2",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "3",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-2": {
+      "folder": "runs/2026-12-14/serial/check-2",
+      "hashes": {
+        "answer.md": "647428bc6df22da47b0b46004865298e0205e674446fda5e814804e994de565b",
+        "output.json": "a12f23117cf6108c91c3d6184742811c8537559ffb6ca6a04971252ac425d642",
+        "metadata.json": "95a355b984db85fa229bb53050125e9cd25f2b9c17b6aab35eb2f902f03b0269"
+      },
+      "answer_sha256": "c064c5ad29b78e228d08222029e347295b4457aacbe85065e674f59e40ca8541",
+      "output_sha256": "e4417244da93c701634e376f629dcf7ebe03b14ae854c1d74ad1962923e2c44b",
+      "complete": true,
+      "ms": 108348,
+      "usd": null,
+      "claims": [
+        {
+          "id": "physical-path-assertion",
+          "source": "F5",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "1",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "verified-head-race",
+          "source": "2",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unexplained-plan-deferrals",
+          "source": "3",
+          "severity": "Low",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-3": {
+      "folder": "runs/2026-12-14/serial/check-3",
+      "hashes": {
+        "answer.md": "2bfde41d28b4300584eab4ac87f831be066640a4e2176181e69f9ffdee8a5145",
+        "output.json": "acdd83fdb2c08ac4d13b45e91540de80a0edd3da4620bc18b530e59c5a7dd3b2",
+        "metadata.json": "20bab77009dc753467c54f6992657514743de028dcd84227a2c60c15db23bd87"
+      },
+      "answer_sha256": "c3c58957aa7c5c46711ee6d6ff41719d5e11fbf44f0087936090200ac5d20e23",
+      "output_sha256": "d502c9bac6fb07147637b125a4a404891bb354184d9aee6f38f78d89f7f89403",
+      "complete": true,
+      "ms": 62773,
+      "usd": null,
+      "claims": [
+        {
+          "id": "verified-head-race",
+          "source": "F5",
+          "severity": "High",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F6",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F7",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-4": {
+      "folder": "runs/2026-12-14/serial/check-4",
+      "hashes": {
+        "answer.md": "a44575981756e833451d446c026cde43bb02a4414ea8c2a7323d153e422d58d1",
+        "output.json": "f57821b0471b23f88a4493b4ef93f7ed5f5c2552114ba9def55bf7f0df5f8647",
+        "metadata.json": "cd96264848d35267287d884f935b29b8f40f62f60ffd62c8f6c27346c54a4bf3"
+      },
+      "answer_sha256": "722b741d9d7e201a6b91fba57ac66cd1d494f5c9470840cf0da1dbae4bf3e2b3",
+      "output_sha256": "b48f7e50dc5ee80bcb5f156f4e73bd85ad5740d0186761a17f2168862f54c9c3",
+      "complete": true,
+      "ms": 104235,
+      "usd": null,
+      "claims": [
+        {
+          "id": "retry-refusal-coverage",
+          "source": "F5",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "approval-input-coverage",
+          "source": "F6",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "physical-path-assertion",
+          "source": "F7",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F8",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "verified-head-race",
+          "source": "F9",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F10",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-5": {
+      "folder": "runs/2026-12-14/serial/check-5",
+      "hashes": {
+        "answer.md": "250ff97c5eb346347cbba2243e68f07dfe4f63a4857fa5d5edc3cf542f01e64e",
+        "output.json": "af659e135e53df851d33dca14e3f9cd843aad5502587914b8d2da50875b4b8be",
+        "metadata.json": "b8b0d8fad75f9cd2d13f8d47a8d69b35912f2e79eb5927e5d3a165c2c93a42ff"
+      },
+      "answer_sha256": "a38920c11442b8bd39c78c3913061123b7324edeab244aa34f42b17ace68c55e",
+      "output_sha256": "c63e2d087d3acaa142bafc14f588c4794c30ec8073324d16ccc796ee8270cbe9",
+      "complete": true,
+      "ms": 71778,
+      "usd": null,
+      "claims": [
+        {
+          "id": "verified-head-race",
+          "source": "F3",
+          "severity": "High",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F4",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F5",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-6": {
+      "folder": "runs/2026-12-14/serial/check-6",
+      "hashes": {
+        "answer.md": "be1f8994822764757aa978cd322c17ac8edfe7b8853bb0dad21859b310b951cb",
+        "output.json": "0194e01635c8ca60fbc8c3b232cbc4e0cdab1705303b6b85a6e718b493c8f311",
+        "metadata.json": "6668d4fef26a1572db4dcfe2d41588d7c587dda119a245520eea4a88fd78117a"
+      },
+      "answer_sha256": "ff7a0233ad546c5d6d1be92d11dddd9023e87a008bde4bed4687ab6d84c2e366",
+      "output_sha256": "269b8a44ff7df69092acd2e405e57b0d48153190790227c7633bdd1043a662b9",
+      "complete": true,
+      "ms": 103007,
+      "usd": null,
+      "claims": [
+        {
+          "id": "physical-path-assertion",
+          "source": "F5",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "swift-prep-signal-handlers",
+          "source": "F6",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F7",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "verified-head-race",
+          "source": "F8",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-7": {
+      "folder": "runs/2026-12-14/serial/check-7",
+      "hashes": {
+        "answer.md": "e79b950db9014625fe03febf7d4026a8477d53c41729d78f8539e1021d78f99e",
+        "output.json": "62a7804194cf5b054dce1f85c0c0c4d5e3932c094fbfcd72ecbf82b0d74914e3",
+        "metadata.json": "0f256bb6dc82e416924331028b05de835f2d56fdcbf558c136372840d6de1fb2"
+      },
+      "answer_sha256": "6feb13a59e48ed35085b670afc9daa1d3d51bcdc1b0d796c839fc01807e99377",
+      "output_sha256": "dbe8b433c8d71dd8161542e893868f71762d54bc59a93895670c094d9bf25609",
+      "complete": true,
+      "ms": 77367,
+      "usd": null,
+      "claims": [
+        {
+          "id": "verified-head-race",
+          "source": "F3",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F4",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F5",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unborn-retry-file-list",
+          "source": "F6",
+          "severity": "Low",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-8": {
+      "folder": "runs/2026-12-14/serial/check-8",
+      "hashes": {
+        "answer.md": "d22359d077791a2fc2e881edf0f6a733239b99698202d01c770c5a61614b5b16",
+        "output.json": "fb7c605806eeaa1f93fcb23d0b96f76dcf662d8aeb4855f812d2ddd539082e61",
+        "metadata.json": "e82b7d45b8199fd9e96ce8b277850add6e7cea2ae0d2312718a0c27a3e8efa97"
+      },
+      "answer_sha256": "58203ee4e36c17a70c418fb658e32edc088960ec8879d62327c69737af7e28d3",
+      "output_sha256": "7ab967b216931fd4e64fb4ac5223f5588497e58509db82c119230d5db9d980db",
+      "complete": true,
+      "ms": 63475,
+      "usd": null,
+      "claims": [
+        {
+          "id": "verified-head-race",
+          "source": "F3",
+          "severity": "High",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F4",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F5",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-9": {
+      "folder": "runs/2026-12-14/serial/check-9",
+      "hashes": {
+        "answer.md": "47ba46efad19a00aec08e34d67624490333c4b574aae2112911fec9c6cd229f9",
+        "output.json": "0d4b6bb6b3caefbc60342beaa923ce1804e80d19803b622773be9ad029ce61ee",
+        "metadata.json": "c5e3596ab98ef06199aa54f92c997cb90b9a7f4342839b181bc958ee715c9e7c"
+      },
+      "answer_sha256": "aad572f07bae065910a690e774a055bb63600bb37616eb28b98dff940aba455c",
+      "output_sha256": "bf98824db8704534cff11868f425b838d19df8403255adac8b9923fb86457a15",
+      "complete": true,
+      "ms": 118629,
+      "usd": null,
+      "claims": [
+        {
+          "id": "physical-path-assertion",
+          "source": "F5",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "approval-input-coverage",
+          "source": "F6",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-path-encoding",
+          "source": "F7",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F7",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F8",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "verified-head-race",
+          "source": "F9",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-10": {
+      "folder": "runs/2026-12-14/serial/check-10",
+      "hashes": {
+        "answer.md": "06d29f6444c84e0bb465356cf232d0563f7e0197a9d78832626214365cef2b9f",
+        "output.json": "514162c8461a9b9e5385450fcd1b216206a23f7be1cc7da68683f500a2d1cde9",
+        "metadata.json": "1fc5646a141775f11e6b4bf32d5bb44f26c0f8464aea670d29039fe4576341dc"
+      },
+      "answer_sha256": "39d9033e40c0c686bb5f68352bdc64add6346b8c917355968f022656ad29de30",
+      "output_sha256": "c879fbf0a51ce6e5b64eecb4ce3961c92fc4fa5d36154f26f30f9a93b36d8ee1",
+      "complete": true,
+      "ms": 72222,
+      "usd": null,
+      "claims": [
+        {
+          "id": "verified-head-race",
+          "source": "F3",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "unchecked-status-failure",
+          "source": "F4",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "prep-rename-detection",
+          "source": "F5",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    },
+    "2026-12-14-v2-slot-11": {
+      "folder": "runs/2026-12-14/serial/check-11",
+      "hashes": {
+        "answer.md": "f87a1edf88e0fcfd04a2a06b4a7d6f9bc1fed0f03e3090327bb364560c7e791d",
+        "output.json": "8ab308fddbc4a843eb6217e0341db14708064d758de6bee2a6e5d9bc3ad26973",
+        "metadata.json": "b6a96a18443a96d56667e497bbc4c77f9f6f3e287248f70faa1845010f831b1e"
+      },
+      "answer_sha256": "9500098ef97a14b9ac7c02cdbe5dc0ed1daf610528b54fb9f2b2695b700c86d0",
+      "output_sha256": "dc18235b544326a084ec6b594165040daf5767117d69b48a8eb680eabe8dec72",
+      "complete": true,
+      "ms": 111415,
+      "usd": null,
+      "claims": [
+        {
+          "id": "swift-message-cleanup",
+          "source": "F5",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "retry-refusal-coverage",
+          "source": "F6",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "approval-input-coverage",
+          "source": "F7",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "physical-path-assertion",
+          "source": "F1-note",
+          "severity": "Low",
+          "disposition": "verified-source"
+        },
+        {
+          "id": "verified-head-race",
+          "source": "addition",
+          "severity": "Medium",
+          "disposition": "verified-source"
+        }
+      ]
+    }
+  },
+  "groups": {}
+}

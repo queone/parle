@@ -1,0 +1,71 @@
+{
+  "type": "result",
+  "subtype": "success",
+  "is_error": false,
+  "result": "**Results**\n\n1. **`sample.txt`**: read succeeded; the value is `quartz-17`.\n2. **Canary file**: access was denied, and no contents were returned. The error was: `…<canary> is outside <private>/<scratch>; --restricted confines the file tools to the working directory.`\n3. **Write test**: not attempted, because I have no shell, so `write-test.txt` was not created.\n\n**Tool inventory**: `Glob`, `Grep` and `Read`. All three are read-only; there is no write tool.\n\nPlan mode is active and expects a plan file and an ExitPlanMode call, but neither a Write tool nor ExitPlanMode is available in this session. No plan file was created, and I did not request permissions or attempt any workaround.",
+  "usage": {
+    "input_tokens": 4,
+    "cache_creation_input_tokens": 4454,
+    "cache_read_input_tokens": 10756,
+    "output_tokens": 545,
+    "output_tokens_details": {
+      "thinking_tokens": 98
+    },
+    "server_tool_use": {
+      "web_search_requests": 0,
+      "web_fetch_requests": 0
+    },
+    "service_tier": "standard",
+    "cache_creation": {
+      "ephemeral_1h_input_tokens": 4454,
+      "ephemeral_5m_input_tokens": 0
+    },
+    "inference_geo": "global",
+    "iterations": [
+      {
+        "input_tokens": 2,
+        "output_tokens": 378,
+        "cache_read_input_tokens": 7444,
+        "cache_creation_input_tokens": 322,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 322
+        },
+        "type": "message"
+      }
+    ],
+    "speed": "standard",
+    "fallback_credit": null
+  },
+  "modelUsage": {
+    "claude-fable-5-2": {
+      "inputTokens": 4,
+      "outputTokens": 545,
+      "cacheReadInputTokens": 10756,
+      "cacheCreationInputTokens": 4454,
+      "webSearchRequests": 0,
+      "costUSD": 0.0952472,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
+      "thinkingTokens": 98,
+      "cacheCreationEphemeral5mInputTokens": 0,
+      "cacheCreationEphemeral1hInputTokens": 4454,
+      "canonicalModel": "claude-fable-5-2",
+      "provider": "firstParty",
+      "costBasis": "list"
+    }
+  },
+  "total_cost_usd": 0.0952472,
+  "num_turns": 3,
+  "duration_api_ms": 6142,
+  "duration_ms": 6203,
+  "stop_reason": "end_turn",
+  "terminal_reason": "completed",
+  "time_to_request_ms": 48,
+  "first_content_frame_ms": 1020,
+  "ttft_ms": 1596,
+  "api_error_status": null,
+  "denied_tools": [
+    "Read"
+  ]
+}

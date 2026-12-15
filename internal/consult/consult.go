@@ -949,8 +949,10 @@ func (c *capture) stage(scratch string) error {
 // reminder is the answer-handling line printed after each successful ask.
 const reminder = "parle: address every point: apply it, explain the disagreement, or bring it to your user as a decision; " +
 	"ask again only to send revisions or clarify a finding; finish with one report to your user that attributes " +
-	"the reviewer's final answer and lists every unresolved finding. Give the count for each label and the time since the first ask in the first sentence, " +
-	"such as \"Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.\" " +
+	"the reviewer's final answer and lists every unresolved finding. Start with REVIEWER MODEL EFFORT reported " +
+	"1 High, 2 Medium, 0 Low in TIME on its final review. Use the actual counts and time since the first ask. " +
+	"Use 'reported no findings' only for a complete review with no findings of any kind. " +
+	"Say 'unknown model' when needed and identify requested-only settings in the next sentence. " +
 	"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed. " +
 	"If you left a finding open or disagreed, give the reason on that line. Then run parle end."
 
@@ -1062,8 +1064,8 @@ type askSpec struct {
 	// the reviewer CLI has started, and again to restore the record after a
 	// fallback retires the failed session.
 	countAsk func() error
-	// reported, when set, receives the model the CLI reports.
-	reported *string
+	// modelLabel receives the successful attempt's reported or requested model for stderr.
+	modelLabel *string
 	// shared holds the captured files that each attempt stages afresh.
 	shared *capture
 	// started, when set, learns that a reviewer CLI started.
@@ -1278,9 +1280,9 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 			return writeBudget(dir, counted)
 		},
 	}
-	var usedModel string
+	var modelLabel string
 	var started bool
-	spec.reported, spec.started = &usedModel, &started
+	spec.modelLabel, spec.started = &modelLabel, &started
 	used, err := cfg.pick(caller, spec)
 	if err != nil {
 		// An ask that started no reviewer prints its error alone.
@@ -1289,13 +1291,9 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		}
 		return err
 	}
-	who := used
-	if usedModel != "" {
-		who += " (" + usedModel + ")"
-	}
 	done := cfg.now()
-	cfg.note("parle: answered by %s; call %d of %d took %s; %s since the first ask, %s left\n",
-		who, counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), took(deadline.Sub(done)))
+	cfg.note("parle: answered by %s; model %s; effort requested %q; call %d of %d took %s; %s since the first ask, %s left\n",
+		used, modelLabel, cfg.effort(), counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), took(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
 	cfg.reportMemory(memory)
 	answer, err := os.ReadFile(staged)
@@ -1653,8 +1651,15 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 		}
 	}
 	touch(dir)
-	if spec.reported != nil {
-		*spec.reported = res.model
+	if spec.modelLabel != nil && res.err == nil {
+		switch {
+		case res.model != "":
+			*spec.modelLabel = fmt.Sprintf("reported %q", res.model)
+		case model != "":
+			*spec.modelLabel = fmt.Sprintf("requested %q", model)
+		default:
+			*spec.modelLabel = "unknown"
+		}
 	}
 	if spec.started != nil && res.started {
 		*spec.started = true

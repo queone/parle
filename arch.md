@@ -121,7 +121,8 @@ model, tokens, and time.
    of turns or commands, and prints on stderr the reviewer's name, the call's time, the time since the first ask,
    the budget left, and how to handle the answer. Each printed time has minutes and seconds to the millisecond.
 6. The working agent addresses each point and reports the exchange to its user, with the final
-   answer's time since the first ask in the report's first sentence.
+   reviewer's name, model, effort, findings and time since the first ask in the opening sentence.
+   The answer line labels a model as reported, requested or unknown and labels effort as requested.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
    exchange's total time and asks used. `parle sweep` also removes the `parle-capture-<digits>` and
    `parle-diff-<digits>` folders that a killed call left directly below a temp root, once the folder and every

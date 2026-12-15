@@ -1,0 +1,12 @@
+{
+  "final_agent_message": "**Retained findings**\n\n1. **F5 - Low, verified in part.** The AT9 checks compare paths lexically.\n   `linked-tmp` can point inside the worktree while appearing outside it.\n   Cleanup can erase the remaining evidence.\n   `internal/buildtest/release_core_test.go:75-76,92,127-135,179`\n   Resolve the fixture and each logged path's parent physically before comparison.\n   This is a test gap. The current production code resolves both paths physically.\n   `internal/canon/assets/build-scan/release-core.sh:284-289`\n\n**Excluded claims**\n\n- **F5 - Rejected overclaim.** The source does not establish that all three Darwin cases would pass.\n  `internal/buildtest/changelog_test.go:134` only establishes use of `t.TempDir()`.\n  Prep captures temporary indexes and expected files that can expose misplaced state independently.\n  `internal/canon/assets/build-scan/release-core.sh:108-122,490-491,547-548`\n  The exact Darwin outcome and indirect Rust and Go coverage remain unverified.\n\n- **F6 - Low, verified but out of scope.**\n  A clean retry of a root commit prints `Retry commit files:` without listing its files.\n  The `git diff-tree` command lacks `--root`.\n  This affects the preview only. Commit reuse and verification remain intact.\n  `internal/canon/assets/build-scan/release-core.sh:176-192`\n  The retry test checks the sequence and commit identity but misses the file list.\n  `internal/buildtest/release_core_test.go:307-315,365-375`\n  The Go template already had this behavior at `internal/canon/assets/overlays/code/stacks/go/build.sh.tmpl:1139` in `base/`.\n  `govna/ac113-shared-release-core.md:91-94` excludes that change.\n  Reserve `--root` and a `notes.txt` preview assertion for separate work.\n\n**Additions and limits**\n\n- No duplicates or additional retained findings.\n- The source supports closing the original temporary-root and guard-test issues.\n  All five adversarial mutations check refusal before push.\n  `internal/buildtest/release_core_test.go:13-53`\n- Source review only. Runtime behavior and guard-removal sensitivity remain unverified.",
+  "failure_events": [],
+  "turn_completed_usage": {
+    "input_tokens": 296460,
+    "cached_input_tokens": 278738,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 1269,
+    "reasoning_output_tokens": 20
+  },
+  "command_events": 13
+}

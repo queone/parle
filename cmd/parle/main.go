@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.28.2"
+const programVersion = "0.29.0"
 
 const programName = "parle"
 
@@ -191,9 +191,15 @@ Handling the answer
   Run at most two review rounds on a plan and three on a change.
   Each later round requires a High finding.
 
-  Give your user one report. In the first sentence, name the final reviewer, give the
-  count for each label and include the time since the first ask. For example,
-    Claude found 0 High, 2 Medium, 1 Low in 2m 13.000s.
+  Give your user one report. Use the final reviewer's name, model and effort, and the time
+  since the first ask. For example,
+    codex gpt-6.3-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s
+    on its final review.
+    codex gpt-6.3-astra high reported no findings in 2m 20.677s
+    on its final review.
+  Use the same format for claude. Say "unknown model" when no model is available.
+  Identify requested-only settings in the next sentence. Use "no findings" only for a
+  complete review with no findings of any kind. Identify failed or incomplete reviews.
   Count unlabeled findings separately. Never guess a label.
   Use one line per finding. Say what was wrong and what changed.
   List every unresolved finding. Explain any disagreement or open item on its line.
