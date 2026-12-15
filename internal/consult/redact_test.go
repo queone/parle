@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/queone/parle/internal/consult/testdata/maskref"
 )
 
 func TestMaskCredentialFormats(t *testing.T) {
@@ -35,6 +37,10 @@ func TestMaskCredentialFormats(t *testing.T) {
 	} {
 		checkMask(t, pair.prefix+long+pair.suffix, pair.prefix+"[REDACTED:aws-secret]"+pair.suffix, maskCounts{"aws-secret": 1})
 	}
+	for _, cc := range []string{"cc", "Cc", "cC", "CC"} {
+		prefix := "ſecretA" + cc + "eſſKey="
+		checkMask(t, prefix+long, prefix+"[REDACTED:aws-secret]", maskCounts{"aws-secret": 1})
+	}
 	for _, text := range []string{"disk-encryption-configuration-key", "sk-slovakia-travel-itinerary",
 		"ZAKIA" + short[:16], "AKIA" + short, "AKIA" + short[:16] + "suffix", "task_sk-" + long,
 		"aws_secret_access_key=${" + long + "}", `SecretAccessKey: "` + long + `-x"`,
@@ -46,7 +52,7 @@ func TestMaskCredentialFormats(t *testing.T) {
 func checkMask(t *testing.T, original, want string, counts maskCounts) {
 	t.Helper()
 	input := []byte(original)
-	got, actual := maskSecrets(input)
+	got, actual := compareMaskers(t, input)
 	if string(got) != want || !maps.Equal(actual, counts) {
 		t.Fatalf("maskSecrets(%q) = %q, %v; want %q, %v", original, got, actual, want, counts)
 	}
@@ -55,6 +61,62 @@ func checkMask(t *testing.T, original, want string, counts maskCounts) {
 	}
 	if !bytes.Equal(input, []byte(original)) {
 		t.Fatal("masking modified or aliased the input")
+	}
+}
+
+// Use independent input slices so an in-place write cannot affect the oracle.
+func compareMaskers(t *testing.T, input []byte) ([]byte, maskCounts) {
+	t.Helper()
+	original := bytes.Clone(input)
+	want, counts := maskref.MaskSecrets(original)
+	got, actual := maskSecrets(input)
+	if !bytes.Equal(original, input) || !bytes.Equal(got, want) || (got == nil) != (want == nil) ||
+		actual == nil || !maps.Equal(actual, counts) {
+		t.Fatalf("mask mismatch on %d input bytes: output lengths %d/%d, counts %v/%v",
+			len(input), len(got), len(want), actual, counts)
+	}
+	return got, actual
+}
+
+func FuzzMaskEquivalence(f *testing.F) {
+	value := strings.Repeat("Q", 40)
+	key := "ghp_" + value
+	aws := "AKIA" + value[:16]
+	google := "AIza" + value[:35]
+	for _, seed := range []string{
+		"", "plain text: a = b", "\x00\xff\xc2" + key + "\xfe\x00",
+		"TF_VAR_awſ_seCret_aCcEss_KEy='" + value + "'",
+		"ſecretACCeſſKey=" + value, "SecretAcCesSKey=" + value, "Secreta ccessKey=" + value,
+		"sk-ant-aws_secret_access_key=" + value,
+		"SecretAccessKey='" + value + "'" + key, "SecretAccessKey=\"" + value + "'",
+		aws + "x." + key, google + "_." + aws, aws + "," + google,
+		"-----BEGIN PRIVATE KEY-----\nbody\n-----END PRIVATE KEY-----" + key,
+		"-----BEGIN RSA PRIVATE KEY-----\\r\\n" + key + "\\n-----END EC PRIVATE KEY-----",
+		"sk_live_" + value + " / xoxb-" + value + " / github_pat_" + value,
+	} {
+		f.Add([]byte(seed))
+	}
+	// Exercise all byte values on both sides of a candidate in the permanent corpus.
+	for i := range 256 {
+		f.Add(append(append([]byte{byte(i)}, aws...), byte(i)))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) { compareMaskers(t, data) })
+}
+
+func TestMaskResultOwnership(t *testing.T) {
+	for _, input := range [][]byte{nil, {}, []byte("plain"), []byte(" ghp_" + strings.Repeat("A", 36))} {
+		original := bytes.Clone(input)
+		got, counts := maskSecrets(input)
+		saved := bytes.Clone(got)
+		counts["caller"] = 1
+		other, separate := maskSecrets(input)
+		if len(other) > 0 {
+			other[0] ^= 1
+		}
+		if !bytes.Equal(saved, got) || !bytes.Equal(original, input) || separate["caller"] != 0 ||
+			counts["caller"] != 1 || (len(input) == 0 && got != nil) {
+			t.Fatal("masker returned shared or inconsistent results")
+		}
 	}
 }
 
@@ -79,6 +141,9 @@ func TestMaskPrivateKeyLines(t *testing.T) {
 		}
 	}
 	begin := "-----BEGIN RSA PRIVATE KEY-----\n"
+	footer := "-----END RSA PRIVATE KEY-----\nSecretAccessKey="
+	checkMask(t, begin+strings.Repeat("body", 32)+"\n"+footer+strings.Repeat("Q", 40),
+		begin+"[REDACTED:private-key]\n"+footer+"[REDACTED:aws-secret]", maskCounts{"private-key": 1, "aws-secret": 1})
 	end := "-----END RSA PRIVATE KEY-----" + token
 	checkMask(t, begin+"body\n"+end, begin+"[REDACTED:private-key]\n"+end, maskCounts{"private-key": 1})
 	for _, rest := range []string{"end", "-----END EC PRIVATE KEY-----"} {
@@ -148,7 +213,11 @@ func TestMaskCountsAllNineKinds(t *testing.T) {
 }
 
 func TestMaskScanTimeGrowsWithInputSize(t *testing.T) {
-	for _, prefix := range []string{"sk-proj-", "xoxb-"} {
+	for _, prefix := range []string{
+		"sk-proj-", "xoxb-", " sk-proj-short", " xoxb-short", " SecretAccessKey=short",
+		" SecretAccessKey=" + strings.Repeat("Q", 41), " AKIA" + strings.Repeat("Q", 17),
+		" AIza" + strings.Repeat("Q", 36),
+	} {
 		input := []byte("a" + strings.Repeat(prefix, (1<<20)/len(prefix)))
 		started := time.Now()
 		got, counts := maskSecrets(input)

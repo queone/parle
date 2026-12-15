@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.29.3 | AC39 Speed up Go credential masking and simplify the performance plan |
 | 0.29.2 | AC38 Reduce Git root and caller process discovery calls |
 | 0.29.1 | AC37 Record local performance baselines and prioritize Go optimizations |
 | 0.29.0 | AC35 Record serial results, simplify IE29 and report reviewer model and effort |

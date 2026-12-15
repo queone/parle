@@ -2,6 +2,22 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.29.3
+
+Changed:
+- Go masking skips searches where a credential cannot start. On 64 KiB of source-like text,
+  the median saving was 4.514 ms (87.34%). When the AWS search had to scan the full input,
+  it was 2.265 ms (44.99%). Tests compare masked bytes and per-kind counts to the released
+  masker. The optimized Go measurements in `benchmarks/local-exchange.md` are the Rust baseline.
+- `plan.md` now lists the remaining performance work. The next item is the reviewer CLI audit.
+
+Decisions:
+- Keep the existing buffer growth policy. Reserving the full input size saved about 0.013 ms
+  on mixed input but increased allocation from 448 to 65,920 bytes for one long token.
+
+Risks:
+- Timings cover synthetic inputs on one Mac. The gain varies with the content.
+
 ## v0.29.2
 
 Changed:

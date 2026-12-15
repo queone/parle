@@ -28,21 +28,17 @@ var (
 	// TF_VAR_aws_secret_access_key, so it needs no leading boundary.
 	awsSecret = regexp.MustCompile(`(?P<name>(?i:aws_secret_access_key|SecretAccessKey))["']?[ \t]*[=:][ \t]*` +
 		`(?P<quote>["']?)(?P<secret>[A-Za-z0-9/+]{40})`)
-	// tokens finds a token together with the one byte before it, so the
-	// leading boundary is checked before a token's body is scanned and a
-	// rejected candidate is never rescanned. tokensAtStart finds a token at
-	// the very start of the text, which has no byte before it. Both hold the
-	// same groups in the same order.
-	tokens, tokensAtStart = compileTokens()
+	// The caller checks the preceding byte and presents a possible token start.
+	tokensAtStart = compileTokens()
 )
 
-func compileTokens() (anywhere, atStart *regexp.Regexp) {
+func compileTokens() *regexp.Regexp {
 	var groups []string
 	for _, k := range tokenKinds {
 		groups = append(groups, "(?P<"+k.group+">"+k.pattern+")")
 	}
 	all := strings.Join(groups, "|")
-	return regexp.MustCompile(`[^A-Za-z0-9_-](?:` + all + `)`), regexp.MustCompile(`\A(?:` + all + `)`)
+	return regexp.MustCompile(`\A(?:` + all + `)`)
 }
 
 func identifierByte(b byte) bool {
@@ -108,14 +104,26 @@ func maskKeyBody(out *bytes.Buffer, counts maskCounts, body []byte) {
 	}
 }
 
+// Both AWS assignment names contain "cc". The Unicode fold class for c
+// contains only c and C. A name cannot start after their last adjacent pair.
+func lastFoldedCC(data []byte) int {
+	for i := len(data) - 1; i > 0; i-- {
+		if (data[i] == 'c' || data[i] == 'C') && (data[i-1] == 'c' || data[i-1] == 'C') {
+			return i - 1
+		}
+	}
+	return -1
+}
+
 // maskCredentials masks the aws-secret values and the token kinds in
 // data[start:] and writes the result to out. The end of data counts as the
 // end of the text. It finds the values first and masks tokens only in the text
 // between them, so a token that swallows a secret's name leaves the value
 // masked.
 func maskCredentials(out *bytes.Buffer, counts maskCounts, data []byte, start int) {
+	last := start + lastFoldedCC(data[start:])
 	name, quote, secret := 2*awsSecret.SubexpIndex("name"), 2*awsSecret.SubexpIndex("quote"), 2*awsSecret.SubexpIndex("secret")
-	for search := start; search < len(data); {
+	for search := start; search <= last; {
 		m := awsSecret.FindSubmatchIndex(data[search:])
 		if m == nil {
 			break
@@ -142,39 +150,38 @@ func maskCredentials(out *bytes.Buffer, counts maskCounts, data []byte, start in
 // maskTokens masks the token kinds in data[start:] and writes the result to
 // out. The end of data counts as the end of the text.
 func maskTokens(out *bytes.Buffer, counts maskCounts, data []byte, start int) {
-	for search := start; search < len(data); {
-		// A token starts at search or later. Away from the start of the text,
-		// the match begins one byte earlier, at the token's leading byte.
-		var m []int
-		offset := 0
-		if search == 0 {
-			m = tokensAtStart.FindSubmatchIndex(data)
+	for begin := start; begin+1 < len(data); begin++ {
+		// Only these initial bytes occur in tokenKinds. The preceding byte in
+		// the original slice still sets the boundary after a PEM or AWS match.
+		switch data[begin] {
+		case 'A', 'g', 'r', 's', 'x':
+		default:
+			continue
 		}
-		if m == nil {
-			offset = max(search-1, 0)
-			m = tokens.FindSubmatchIndex(data[offset:])
+		// Every prefix also has a second identifier byte. Skip isolated initials.
+		if !identifierByte(data[begin+1]) || (begin > 0 && identifierByte(data[begin-1])) {
+			continue
 		}
+		m := tokensAtStart.FindSubmatchIndex(data[begin:])
 		if m == nil {
-			break
+			continue
 		}
 		var kind string
-		var begin int
 		for i, k := range tokenKinds {
-			if g := 2 * (i + 1); m[g] >= 0 {
-				kind, begin = k.kind, offset+m[g]
+			if m[2*(i+1)] >= 0 {
+				kind = k.kind
 				break
 			}
 		}
-		end := offset + m[1]
+		end := begin + m[1]
 		// The fixed-length kinds must not run on into a longer identifier.
 		if (kind == "aws-key" || kind == "google-api-key") && end < len(data) && identifierByte(data[end]) {
-			search = begin + 1
 			continue
 		}
 		out.Write(data[start:begin])
 		out.WriteString("[REDACTED:" + kind + "]")
 		counts[kind]++
-		start, search = end, end
+		start, begin = end, end-1
 	}
 	out.Write(data[start:])
 }

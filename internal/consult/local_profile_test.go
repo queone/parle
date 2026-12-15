@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/queone/parle/internal/consult/testdata/maskref"
 )
 
 // Report observations individually so callers can recompute medians and ranges.
@@ -51,6 +54,73 @@ func BenchmarkLocalMask(b *testing.B) {
 				maskSecrets(data)
 			}
 		})
+	}
+}
+
+// Both source-like fixtures are exactly 64 KiB. Replace complete lines at
+// fixed offsets so credentials have the same boundaries on every machine.
+func comparisonMaskInput(name string) ([]byte, maskCounts) {
+	switch name {
+	case "short":
+		return bytes.Repeat([]byte(" A g r s x"), 64), maskCounts{}
+	case "contract":
+		return []byte("sk-proj-" + strings.Repeat("q", 65536-len("sk-proj-"))), maskCounts{"openai-key": 1}
+	case "clean", "single":
+		data, _ := profileInput(name == "single")
+		if name == "single" {
+			return data, maskCounts{"github-token": 1}
+		}
+		return data, maskCounts{}
+	}
+	line := "  endpoint_url := config.Get(\"api_url\"); // sk-test and ghp_short\n"
+	data := bytes.Repeat([]byte(line), (65536+len(line)-1)/len(line))[:65536]
+	if name == "late" {
+		copy(data[len(data)-len(" // success"):], " // success")
+		return data, maskCounts{}
+	}
+	if name == "source" {
+		return data, maskCounts{}
+	}
+	for i, token := range []string{"SecretAccessKey=" + dummyAWS, dummyToken, "ASIA" + strings.Repeat("Q", 16), "xoxb-" + strings.Repeat("q", 12)} {
+		copy(data[(10+200*i)*len(line):], " "+token+"\n")
+	}
+	return data, maskCounts{"aws-secret": 1, "github-token": 1, "aws-key": 1, "slack-token": 1}
+}
+
+func TestComparisonMaskInputs(t *testing.T) {
+	for _, workload := range []string{"clean", "single", "source", "mixed", "contract", "late", "short"} {
+		data, want := comparisonMaskInput(workload)
+		_, counts := compareMaskers(t, data)
+		size := 65536
+		if workload == "short" {
+			size = 640
+		}
+		if len(data) != size || !maps.Equal(counts, want) {
+			t.Fatalf("%s: %d bytes, counts %v, want %v", workload, len(data), counts, want)
+		}
+	}
+}
+
+func BenchmarkMaskComparison(b *testing.B) {
+	for _, version := range []string{"old", "go"} {
+		for _, workload := range []string{"clean", "single", "source", "mixed", "contract", "late", "short"} {
+			b.Run(version+"/"+workload, func(b *testing.B) {
+				data, _ := comparisonMaskInput(workload)
+				mask := maskSecrets
+				if version == "old" {
+					mask = func(data []byte) ([]byte, maskCounts) {
+						out, counts := maskref.MaskSecrets(data)
+						return out, maskCounts(counts)
+					}
+				}
+				mask(data) // warm-up outside the timer
+				b.ReportAllocs()
+				b.SetBytes(int64(len(data)))
+				for b.Loop() {
+					mask(data)
+				}
+			})
+		}
 	}
 }
 

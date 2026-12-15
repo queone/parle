@@ -412,3 +412,112 @@ Old-first and new-first median savings were about 4.974 and 4.298 ms for Git, an
 and 1.787 ms for the walk. Each order had only four pairs. These figures describe one host,
 one eligible diff path and a two-level walk. A direct matching parent still takes one call
 and the positive PID shortcut takes none. Reviewer response time was outside the measurements.
+
+### Optimized Go masking baseline
+
+Measured December 14, 2026 on the same Apple M4 Pro, arm64, APFS, macOS 27.2.1, Go 1.27.5.
+The reference is the masker in `v0.29.2` (`4b26864`), identical to the one in the earlier
+profile (`7f6942e`, blob `6a668ce5`). The earlier medians were 4.703 ms clean and 4.835 ms
+with one token. The new comparison measures both versions with identical warm-up and process
+boundaries. The optimized Go implementation and the fixtures below are the baseline for Rust.
+
+The first five inputs contain 65,536 bytes. Clean and single reuse the original text, with zero matches
+and one GitHub token respectively. Source repeats configuration code with separators, ordinary
+identifiers and two rejected token prefixes per complete line. It has zero matches. Mixed uses
+the same bytes with four spaced replacements: one AWS assignment, GitHub token, AWS key and
+Slack token. Late ends the source fixture with `// success`, forcing a full AWS search with no
+match. Short is 640 bytes of space-separated candidate initials, also with no matches. An
+early candidate slowed this short case by a median 26 microseconds. Checking for the second
+identifier byte before calling the regex removed that regression. The benchmark includes
+producing an independently owned output and count map.
+A separate test checks the bytes and per-kind counts for every fixture.
+
+Each row gives medians across six serial pairs. Time ranges are in parentheses. The saved time
+and percentage are medians of individual paired differences and percentages. Throughput is
+decimal MB/s. Twelve timed masks followed one untimed warm-up in each fresh process.
+
+| Input | Old ms (range) | Go ms (range) | Saved ms | Saved % | Old / Go MB/s |
+|---|---:|---:|---:|---:|---:|
+| clean | 5.070 (4.802-6.987) | 0.074 (0.066-0.083) | 4.996 | 98.59% | 12.9 / 889.0 |
+| single | 5.093 (5.035-5.259) | 0.078 (0.062-0.081) | 5.022 | 98.48% | 12.9 / 840.2 |
+| source | 5.184 (4.855-5.523) | 0.657 (0.632-0.679) | 4.514 | 87.34% | 12.6 / 99.8 |
+| mixed | 5.104 (4.918-5.270) | 0.689 (0.659-0.725) | 4.412 | 86.60% | 12.8 / 95.1 |
+| late | 5.070 (4.966-5.157) | 2.768 (2.681-2.978) | 2.265 | 44.99% | 12.9 / 23.7 |
+| short | 0.051 (0.050-0.054) | 0.001 (0.001-0.001) | 0.050 | 97.37% | 12.5 / 470.2 |
+
+All 36 final pairs improved. For source, old-first and Go-first groups saved median 4.475 and
+4.543 ms. For mixed, they saved 4.455 and 4.369 ms. Late saved 2.195 and 2.335 ms.
+These are local masker timings on synthetic inputs. The frequency and position of ordinary
+words containing "cc" affect the gain on real source. Use late as well as source and mixed
+when comparing Rust. None of these numbers measures reviewer response time.
+
+| Input | Old / Go bytes per mask | Old / Go allocs per mask | Old / Go peak MiB | Peak change |
+|---|---:|---:|---:|---:|
+| clean | 65,584 / 65,584 | 2 / 2 | 9.172 / 8.781 | -0.391 (-4.26%) |
+| single | 65,984 / 65,984 | 5 / 5 | 8.953 / 8.891 | -0.063 (-0.70%) |
+| source | 65,584 / 65,584 | 2 / 2 | 9.031 / 8.938 | -0.094 (-1.04%) |
+| mixed | 216,448 / 216,448 | 11 / 11 | 9.188 / 9.250 | 0.063 (0.68%) |
+| late | 65,584 / 65,584 | 2 / 2 | 8.906 / 9.000 | 0.094 (1.05%) |
+| short | 688 / 688 | 2 / 2 | 8.813 / 8.875 | 0.063 (0.71%) |
+
+Median allocation counts and bytes stayed equal in each workload (zero absolute and percentage
+change). Peak RSS is the median of five fresh processes per version and fixture, with one
+warm-up and one measured mask. Both sets of regular expressions initialize in every process.
+The empty harness measured 6.766 MiB (6.750-6.969). The clean peak fell by 0.391 MiB on this
+run. The other five workloads had overlapping peak ranges. These small whole-process changes
+do not establish a reduction in retained production memory.
+
+The AWS search stops when no later name can contain an adjacent case-folded pair of C's.
+The token matcher checks candidate initial bytes and the original left boundary before running
+the existing format expressions at that position. It also checks the next identifier byte
+and preserves right boundaries on fixed-length keys. In separate 400-mask CPU profiles the
+old clean fixture sampled 0.77 s in the AWS assignment search and 1.02 s in token masking.
+Old mixed sampled 0.86 and 0.87 s respectively. On late, old sampled 0.85 s for AWS and
+1.00 s for tokens; the new implementation sampled 0.76 and 0.15 s for the same 400 masks.
+The AWS search still runs over the full late input. These are sampled costs, separate from wall time.
+
+Output buffer growth accounted for about 97% of sampled allocated bytes on mixed input
+in both versions. A separate experiment added `out.Grow(len(data))` at the start of
+`maskSecrets` and compared against the scan-only change. Four pairs of 12 masks alternated
+order on the earlier scan candidate. Mixed median wall time moved from 0.690 to 0.677 ms
+(paired saving 0.013 ms), from 216,448 to 66,240 B/op and from 11 to 7 allocations. A 64 KiB synthetic
+OpenAI token, which contracts to one placeholder, went from 448 to 65,920 B/op with 4 allocations
+in both versions. Its median wall time moved from 1.478 to 1.687 ms (paired slowdown
+0.024 ms). Reserving a full input copy for a single shrinking token scales with input size.
+The mixed allocation benefit came with that cost and only a small timing gain. Keep the
+existing buffer growth policy. Clean input needs its own output copy.
+
+#### Reproduce the comparison
+
+Run the checks and benchmarks from the repository root. Use a private temporary directory
+for the test binary and profiles. Check the fuzz result for a pass; the seed corpus repeats,
+while generated mutations vary.
+
+```sh
+work=$(mktemp -d)
+bin="$work/mask.test"
+export GOGC=100 GOMAXPROCS=12
+go test -c -o "$bin" ./internal/consult
+"$bin" -test.run '^(TestMask.*|TestComparisonMaskInputs|FuzzMaskEquivalence)$'
+go test ./internal/consult -run '^$' -fuzz '^FuzzMaskEquivalence$' -fuzztime=30s -parallel=2
+for w in clean single source mixed late short; do
+  for pair in 1 2 3 4 5 6; do
+    case "$pair" in 1|3|5) order='old go';; *) order='go old';; esac
+    for v in $order; do
+      "$bin" -test.run '^$' -test.bench "^BenchmarkMaskComparison$/^$v$/^$w$" -test.benchtime=12x
+    done
+  done
+done
+```
+
+For RSS repeat five times on macOS. Run `/usr/bin/time -l "$bin" -test.run '^$'` for the
+control. Prefix each benchmark command with `/usr/bin/time -l` and set `-test.benchtime=1x`.
+Use the maximum resident set size in bytes. Alternate version order across repetitions.
+For the buffer experiment use the `mixed` and `contract` workloads and select `go` in both
+binaries. For separate CPU profiles use `-test.cpuprofile="$work/cpu"` with 400 masks for
+old clean, mixed and late, 12,000 for Go clean, 1,600 for Go mixed and 400 for Go late. Collect allocation profiles
+with 300 masks, `-test.memprofilerate=1024` and `-test.memprofile="$work/alloc"`.
+Inspect cumulative CPU and allocation space with `go run cmd/pprof`, focusing stacks on
+`maskref.MaskSecrets` or `consult.maskSecrets`. The frozen reference is test-only; compare
+its source to `git show v0.29.2:internal/consult/redact.go` after reversing the package
+and entry-point renames.
