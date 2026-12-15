@@ -36,6 +36,11 @@ const DefaultLimit = 10 * time.Minute
 // so a review does not inherit the effort a person set for interactive work.
 const DefaultEffort = "high"
 
+// DefaultModels names the model that a new session of each reviewer type
+// requests when the caller names none, so a review does not depend on the
+// CLI's own default. A resumed session keeps the model it started with.
+var DefaultModels = map[string]string{"claude": "claude-opus-5-5", "codex": "gpt-6.2-astra"}
+
 // efforts lists the effort levels parle accepts for both reviewer CLIs.
 var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
@@ -1566,6 +1571,8 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 			return false, fmt.Errorf("%s's %s session runs %s, not %s; run parle end %s first to change the model", who, prev, have, model, who)
 		}
 		model = stored
+	} else if model == "" {
+		model = DefaultModels[spec.reviewer]
 	}
 	// The effective model, a stored one included, is checked before parle
 	// stores it or starts a reviewer.

@@ -668,7 +668,7 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	if code != 0 || out != "codex answer" {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	if !strings.Contains(errOut, "parle: answered by codex; model unknown; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
+	if !strings.Contains(errOut, "parle: answered by codex; model requested \"gpt-6.2-astra\"; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
 		!strings.Contains(errOut, "Start with REVIEWER MODEL EFFORT reported") ||
 		!strings.Contains(errOut, "Use 'reported no findings' only for a complete review") ||
 		strings.Contains(errOut, "PARLE_") || strings.Contains(errOut, "econds") ||

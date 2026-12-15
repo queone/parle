@@ -2,6 +2,29 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.30.0
+
+Added:
+- Each reviewer type has a default model: `claude-opus-5-5` for Claude and `gpt-6.2-astra` for
+  Codex. A new session without `-m` requests it, and a fallback reviewer requests its own. The
+  caller's type plays no part. `-m` still overrides it, and a resume keeps the stored model.
+
+Changed:
+- Codex reports now name the requested model instead of `unknown model`.
+- `requested_model` in `exchanges.jsonl` records the default model when the caller names none.
+- `plan.md` drops the two model ideas that this release ships.
+
+Decisions:
+- Use built-in defaults, not a config file. Keep `high` as the default effort.
+- Do not read Codex session files to confirm the model. A Codex model stays labeled requested.
+
+Risks:
+- A session started before this release has no stored model. It keeps the CLI's own model until
+  `parle end`, and its report says `unknown model`.
+- After release, run one Codex review without `-m` and check that it answers with
+  `model requested "gpt-6.2-astra"`. If the account cannot run that model, the first ask fails
+  and falls back to Claude.
+
 ## v0.29.5
 
 Changed:

@@ -701,7 +701,8 @@ type exchange struct {
 	Fallback bool `json:"fallback,omitempty"`
 	// RequestSHA256 identifies the caller's original request bytes before masking and the header.
 	RequestSHA256 string `json:"request_sha256"`
-	// RequestedModel is the model the caller named, empty when none; Model
+	// RequestedModel is the model parle requested, the caller's or the
+	// reviewer type's default, empty for a session started without one; Model
 	// stays the model the CLI reports.
 	RequestedModel string `json:"requested_model"`
 	// ComparisonID groups the two exchanges of one parle compare run.

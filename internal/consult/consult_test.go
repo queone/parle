@@ -374,8 +374,10 @@ func TestCodexReviewerStartsInScratchThenResumes(t *testing.T) {
 	assertScratchCall(t, e, caller, cwd)
 	scratch := filepath.Join(e.cfg.callerDir(caller), scratchDir)
 	limits := e.codexLimits(t, scratch, "high")
+	// With no -m, a new Codex session requests parle's default model, and a
+	// resume requests it again.
 	want := append(append([]string{"exec", "-C", scratch, "--ignore-user-config", "--skip-git-repo-check", "--json",
-		"-o", e.cfg.answerFile(caller)}, limits...), "-")
+		"-o", e.cfg.answerFile(caller)}, limits...), "-m", "gpt-6.2-astra", "-")
 	if !slices.Equal(args, want) {
 		t.Errorf("first call args = %q, want %q", args, want)
 	}
@@ -392,7 +394,7 @@ func TestCodexReviewerStartsInScratchThenResumes(t *testing.T) {
 	args, cwd = e.call(t, "codex", 1)
 	assertScratchCall(t, e, caller, cwd)
 	want = append(append([]string{"exec", "resume", "--ignore-user-config", "--skip-git-repo-check", "--json",
-		"-o", e.cfg.answerFile(caller)}, limits...), "thread-1", "-")
+		"-o", e.cfg.answerFile(caller)}, limits...), "-m", "gpt-6.2-astra", "thread-1", "-")
 	if !slices.Equal(args, want) {
 		t.Errorf("second call args = %q, want %q", args, want)
 	}
@@ -1312,7 +1314,7 @@ func TestRecordsCarryTheRequestHash(t *testing.T) {
 	}
 	data, _ := os.ReadFile(e.request)
 	recs := readExchanges(t, e.cfg.StateRoot)
-	if len(recs) != 1 || recs[0].RequestSHA256 != sha256Hex(data) || recs[0].RequestedModel != "" || recs[0].ComparisonID != "" {
+	if len(recs) != 1 || recs[0].RequestSHA256 != sha256Hex(data) || recs[0].RequestedModel != "gpt-6.2-astra" || recs[0].ComparisonID != "" {
 		t.Errorf("record = %+v, want the request hash %s", recs, sha256Hex(data))
 	}
 }
@@ -2110,7 +2112,7 @@ func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	if err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; model unknown; effort requested \"high\"; call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n") {
+	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; model requested \"gpt-6.2-astra\"; effort requested \"high\"; call 1 of 5 took 0m 0.000s; 0m 0.000s since the first ask, 30m 0.000s left\n") {
 		t.Errorf("codex stderr = %q", errOut.String())
 	}
 	if answer := readTrim(e.lastAnswer()); strings.Contains(answer, "parle:") {
@@ -5859,7 +5861,7 @@ func checkAskAndEndState(t *testing.T, reviewer string, file bool) {
 		if data, err := os.ReadFile(answer); err != nil || string(data) != reviewer+" answer" {
 			t.Fatalf("ask %d: answer %q, %v", i, data, err)
 		}
-		want := []string{budgetFile, foldersFile, idFile, logFile, pidFile, pinFile, reviewerFile, scratchDir}
+		want := []string{budgetFile, foldersFile, idFile, logFile, modelFile, pidFile, pinFile, reviewerFile, scratchDir}
 		if reviewer == "codex" {
 			want = append(want, eventsFile)
 		}
@@ -5899,6 +5901,82 @@ func checkAskAndEndState(t *testing.T, reviewer string, file bool) {
 		if err := json.Unmarshal([]byte(line), &record); err != nil || !slices.Equal(slices.Sorted(maps.Keys(record)), want) {
 			t.Fatalf("unexpected exchange fields: %s, %v", line, err)
 		}
+	}
+}
+
+// Each reviewer type requests its own default model when the caller names
+// none, whatever the caller's type. A resume requests the stored model, and
+// -m replaces the default.
+func TestReviewerDefaultModels(t *testing.T) {
+	flag := map[string]string{"claude": "--model", "codex": "-m"}
+	for _, callerType := range []string{"claude", "codex"} {
+		for _, reviewer := range []string{"claude", "codex"} {
+			t.Run(callerType+"/"+reviewer, func(t *testing.T) {
+				e := newFakeEnv(t)
+				caller := mustCaller(t, callerType+":d1")
+				for range 2 {
+					if err := Ask(context.Background(), e.cfg, caller, reviewer, "", e.request, e.answer()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				want := DefaultModels[reviewer]
+				for n := range 2 {
+					if args, _ := e.call(t, reviewer, n); !containsRun(args, flag[reviewer], want) {
+						t.Errorf("call %d args %q lack %s %s", n, args, flag[reviewer], want)
+					}
+				}
+				if got := readTrim(filepath.Join(e.cfg.callerDir(caller), modelFile)); got != want {
+					t.Errorf("stored model %q, want %q", got, want)
+				}
+				named := mustCaller(t, callerType+":d2")
+				if err := Ask(context.Background(), e.cfg, named, reviewer, "custom-x", e.request, e.answer()); err != nil {
+					t.Fatal(err)
+				}
+				if args, _ := e.call(t, reviewer, 2); !containsRun(args, flag[reviewer], "custom-x") || slices.Contains(args, want) {
+					t.Errorf("-m custom-x call args %q", args)
+				}
+			})
+		}
+	}
+	if DefaultModels["claude"] != "claude-opus-5-5" || DefaultModels["codex"] != "gpt-6.2-astra" || len(DefaultModels) != 2 {
+		t.Errorf("default models = %v", DefaultModels)
+	}
+}
+
+// A session that started without a stored model, as before parle had default
+// models, keeps the CLI's own model on resume and reports it as unknown.
+func TestSessionWithoutStoredModelKeepsIt(t *testing.T) {
+	e := newFakeEnv(t)
+	var errOut bytes.Buffer
+	e.cfg.Stderr = &errOut
+	caller := mustCaller(t, "claude:s1")
+	if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.cfg.callerDir(caller), modelFile)); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+	if err := Ask(context.Background(), e.cfg, caller, "", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := e.call(t, "codex", 1); slices.Contains(args, "-m") || !slices.Contains(args, "resume") {
+		t.Errorf("resumed call args %q", args)
+	}
+	if !strings.HasPrefix(errOut.String(), "parle: answered by codex; model unknown;") {
+		t.Errorf("stderr = %q", errOut.String())
+	}
+}
+
+// When the other type is missing, the fallback reviewer requests its own default.
+func TestFallbackUsesItsOwnDefaultModel(t *testing.T) {
+	e := newFakeEnv(t)
+	e.removeCLI(t, "codex")
+	if err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, e.answer()); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := e.call(t, "claude", 0); !containsRun(args, "--model", "claude-opus-5-5") {
+		t.Errorf("fallback args %q", args)
 	}
 }
 

@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.29.5"
+const programVersion = "0.30.0"
 
 const programName = "parle"
 
@@ -78,7 +78,7 @@ read system files and the folders holding the codex binary.`,
 			{Form: "-b, --base REV", Meaning: "For ask -d, compare directly with this commit instead of the last commit.\nEach diff can read up to 100 MiB of source data."},
 			{Form: "-d, --diff", Meaning: "For ask, attach the working tree diff against the last commit, including\nnew files that git does not ignore. Requires git 2.45 or newer.\nAn attached diff adds change review questions.\nList the caller's new or changed agent memory files on stderr.\nWrite memory.json in the state folder."},
 			{Form: "-k, --keep", Meaning: "For end, keep the exchange's registered folders."},
-			{Form: "-m, --model MODEL", Meaning: "For ask, set the reviewer's model. Requires REVIEWER.\nA resumed session keeps its original model."},
+			{Form: "-m, --model MODEL", Meaning: "For ask, set the reviewer's model. Requires REVIEWER.\nDefault claude-opus-5-5 for claude, gpt-6.2-astra for codex.\nA resumed session keeps its original model."},
 			{Form: "-o, --own-model MODEL", Meaning: "For compare, set the model for the reviewer of CALLER's type."},
 			{Form: "-t, --other-model MODEL", Meaning: "For compare, set the model for the other reviewer."},
 			{Form: "-f, --file PATH", Meaning: "For ask or compare, share a copy in the reviewer's scratch folder.\nRepeat for each file. Limit each file to 10 MiB."},

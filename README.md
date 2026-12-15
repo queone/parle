@@ -126,8 +126,11 @@ The ask syntax is `parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f P
   ask fails; it retires the failed session first, and says so on stderr, with the reason the failed CLI gave, such as a
   usage limit.
 - A named REVIEWER never falls back.
-- `-m, --model MODEL` names the reviewer's model and needs a named REVIEWER, since a model name belongs to one agent
-  type; a resumed session keeps the model it started with, and a different model needs `parle end` first.
+- Without `-m`, a new session requests parle's default model for its reviewer type: `claude-opus-5-5` for Claude and
+  `gpt-6.2-astra` for Codex. A fallback reviewer requests the default for its own type. The caller's type plays no
+  part in the choice.
+- `-m, --model MODEL` names the reviewer's model instead and needs a named REVIEWER, since a model name belongs to one
+  agent type; a resumed session keeps the model it started with, and a different model needs `parle end` first.
 - A model that starts with `-`, spaces trimmed, is refused, a stored one included, since the reviewer CLI would read
   it as an option.
 
@@ -137,7 +140,8 @@ requested effort, and time since the first ask. Use those details when summarizi
 - `codex gpt-6.3-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s on its final review.`
 - `codex gpt-6.3-astra high reported no findings in 2m 20.677s on its final review.`
 
-Use the same wording for Claude. When the CLI leaves the model unknown and no model was requested,
+Use the same wording for Claude. Codex does not report its model, so its line names the requested
+model. When neither is known, as for a session that started before parle had default models,
 write `unknown model`. Identify requested-only settings in the following sentence. Count unlabeled
 findings separately. Reserve `reported no findings` for a completed review with no findings of any kind.
 
@@ -366,7 +370,6 @@ The rules let the caller read and write any file in any `parle.*` folder directl
   interactive work; set `PARLE_EFFORT` to `low`, `medium`, `high`, `xhigh`, or `max` to change it. It sets a Claude
   reviewer's `--effort` and a Codex reviewer's `model_reasoning_effort`.
   In one measured review, `xhigh` took 2.5 times as long and cost 2.4 times as much as `high`.
-- A Codex reviewer uses the Codex default model unless `-m` names one.
 - A Codex reviewer is told, through Codex's `developer_instructions`, to pass `shell "/bin/sh"` and `login false` to
   `exec_command`, since Codex otherwise starts the user's login shell, and a login shell outside the system folders,
   such as a Homebrew shell, cannot start under the profile. This replaces any `developer_instructions` that a system
@@ -385,8 +388,8 @@ The rules let the caller read and write any file in any `parle.*` folder directl
 - Each ask appends one line to `exchanges.jsonl` there: reviewer kind, tokens, time, whether parle chose the
   reviewer or fell back, the request's `request_sha256` (the caller's bytes, without the header), and a `compare`
   run's `comparison_id`.
-- `requested_model` is the model the caller named, empty when none; `model` is the model the CLI reports, empty
-  when it reports none, as Codex does.
+- `requested_model` is the model parle requested, the caller's `-m` or parle's default, empty only for a session
+  that started without one; `model` is the model the CLI reports, empty when it reports none, as Codex does.
 - `effort` is the reviewer's effort level, and `error` is the error the reviewer reported, such as a usage
   limit, shortened to 300 bytes.
 - Each line also shows where the ask's time went. parle leaves a field out only when its value is unknown.
