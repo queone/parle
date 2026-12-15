@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/queone/parle/internal/consult"
 )
 
 func runParle(t *testing.T, color bool, args ...string) (stdout, stderr string, code int) {
@@ -803,8 +805,8 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Each later round requires a High finding.",
 		"If the last round still finds a High, stop and ask in that report whether to continue.",
 		"List every unresolved finding.", "Then run parle end.",
-		"codex gpt-6.3-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s\n    on its final review.",
-		"codex gpt-6.3-astra high reported no findings in 2m 20.677s\n    on its final review.",
+		"codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s\n    on its final review.",
+		"codex gpt-6.2-astra high reported no findings in 2m 20.677s\n    on its final review.",
 		"Identify requested-only settings in the next sentence.",
 		"Count unlabeled findings separately. Never guess a label.",
 		"Use one line per finding. Say what was wrong and what changed.",
@@ -936,7 +938,13 @@ func TestCallerInstructionsUseLiteralCommands(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
 	t.Setenv("CODEX_THREAD_ID", "c1")
-	usage := docSection(t, "README.md", "## Usage")
+	quick := docSection(t, "README.md", "## Quick Start")
+	for _, want := range []string{"\nparle folder\n", "\nparle ask ", "\nparle end\n"} {
+		if !strings.Contains(quick, want) {
+			t.Errorf("README.md Quick Start lacks %q", strings.TrimSpace(want))
+		}
+	}
+	usage := quick + "\n" + docSection(t, "arch.md", "## Behavior")
 	commands := append([]string{}, helpPage().Examples...)
 	for _, block := range regexp.MustCompile("(?s)```bash\n(.*?)\n```").FindAllStringSubmatch(usage, -1) {
 		commands = append(commands, strings.Split(block[1], "\n")...)
@@ -1200,6 +1208,126 @@ func docSection(t *testing.T, file, heading string) string {
 	return section
 }
 
+// docSubsection returns one "### " subsection of a "## " section.
+func docSubsection(t *testing.T, file, heading, sub string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(docSection(t, file, heading), "\n"+sub+"\n")
+	if !found {
+		t.Fatalf("%s %s has no %q subsection", file, heading, sub)
+	}
+	section, _, _ := strings.Cut(rest, "\n### ")
+	return section
+}
+
+// between returns the text of s from start up to end, and fails the test
+// when either marker is missing.
+func between(t *testing.T, name, s, start, end string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(s, start)
+	if !found {
+		t.Fatalf("%s has no %q", name, start)
+	}
+	part, _, found := strings.Cut(rest, end)
+	if !found {
+		t.Fatalf("%s has no %q after %q", name, end, start)
+	}
+	return part
+}
+
+func TestReadmeCoversTheBasics(t *testing.T) {
+	var headings []string
+	fenced := false
+	for line := range strings.SplitSeq(readFile(filepath.Join("..", "..", "README.md")), "\n") {
+		if strings.HasPrefix(line, "```") {
+			fenced = !fenced
+		} else if !fenced && strings.HasPrefix(line, "#") {
+			headings = append(headings, line)
+		}
+	}
+	want := []string{"# parle", "## Why", "## Install", "## Quick Start", "## Commands", "## Ask Options", "## Settings",
+		"## Safety", "## Limits And Risks", "## Codex Rules", "## Claude Code Rules", "## More"}
+	if !slices.Equal(headings, want) {
+		t.Errorf("README.md headings = %q, want %q", headings, want)
+	}
+	page := helpPage()
+	commands := docSection(t, "README.md", "## Commands")
+	for _, row := range page.Commands {
+		name, _, _ := strings.Cut(row.Form, " ")
+		if !strings.Contains(commands, "\n| `parle "+name+"` |") {
+			t.Errorf("README.md Commands has no row for %q", name)
+		}
+	}
+	if n := strings.Count(commands, "\n| `parle "); n != len(page.Commands) {
+		t.Errorf("README.md Commands has %d rows, want %d", n, len(page.Commands))
+	}
+	options := docSection(t, "README.md", "## Ask Options")
+	askOptions := 0
+	for _, row := range page.Options {
+		if strings.HasPrefix(row.Meaning, "For ask") {
+			askOptions++
+			if !strings.Contains(options, "\n| `"+row.Form+"` |") {
+				t.Errorf("README.md Ask Options has no row for %q", row.Form)
+			}
+		}
+	}
+	if n := strings.Count(options, "\n| `-"); n != askOptions {
+		t.Errorf("README.md Ask Options has %d rows, want %d", n, askOptions)
+	}
+	settings := docSection(t, "README.md", "## Settings")
+	// defaultCell returns the Default cell of the settings row whose first cell is name.
+	defaultCell := func(name string) string {
+		_, line, found := strings.Cut(settings, "\n| "+name+" | ")
+		if !found {
+			t.Errorf("README.md Settings has no row for %s", name)
+			return ""
+		}
+		cell, _, _ := strings.Cut(line, " | ")
+		return cell
+	}
+	for _, row := range page.Extra.Rows {
+		_, def, ok := strings.Cut(row.Meaning, "Default ")
+		if !ok {
+			t.Errorf("help gives no default for %s", row.Form)
+			continue
+		}
+		def, _, _ = strings.Cut(def, "\n")
+		def = strings.TrimSuffix(def, ".")
+		var parts []string
+		for part := range strings.SplitSeq(def, ", then ") {
+			parts = append(parts, "`"+part+"`")
+		}
+		want := strings.Join(parts, ", else ")
+		if ms, err := strconv.Atoi(def); err == nil && strings.HasSuffix(row.Form, "_MS") {
+			want += fmt.Sprintf(" (%d minutes)", ms/60000)
+		}
+		if cell := defaultCell("`" + row.Form + "`"); cell != want {
+			t.Errorf("README.md Settings default for %s = %q, want %q", row.Form, cell, want)
+		}
+	}
+	var models []string
+	for _, reviewer := range []string{"claude", "codex"} {
+		models = append(models, "`"+consult.DefaultModels[reviewer]+"` for "+strings.ToUpper(reviewer[:1])+reviewer[1:])
+	}
+	if want, cell := strings.Join(models, ", "), defaultCell("`-m`"); cell != want {
+		t.Errorf("README.md Settings default for -m = %q, want %q", cell, want)
+	}
+	// arch.md ends with the Behavior part, in this order.
+	if arch := readFile(filepath.Join("..", "..", "arch.md")); strings.LastIndex(arch, "\n## ") != strings.Index(arch, "\n## Behavior\n") {
+		t.Error("arch.md does not end with its Behavior section")
+	}
+	var subs []string
+	for line := range strings.SplitSeq(docSection(t, "arch.md", "## Behavior"), "\n") {
+		if strings.HasPrefix(line, "#") {
+			subs = append(subs, line)
+		}
+	}
+	wantSubs := []string{"### Masking", "### Files", "### Diffs", "### Memory Report", "### Answers And Folders",
+		"### Callers And Reviewers", "### Exchanges", "### Compare", "### Cleanup", "### Reviewer Limits", "### Records"}
+	if !slices.Equal(subs, wantSubs) {
+		t.Errorf("arch.md Behavior subsections = %q, want %q", subs, wantSubs)
+	}
+}
+
 func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	t.Setenv("PARLE_STATE", t.TempDir())
 	guide, errOut, code := runParle(t, false, "guide")
@@ -1211,10 +1339,10 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	}
 	// oneLine undoes a section's line wrapping, so a sentence can be found whole.
 	oneLine := func(section string) string { return strings.Join(strings.Fields(section), " ") }
-	controls := oneLine(docSection(t, "README.md", "## Reviewer Controls"))
+	controls := oneLine(docSubsection(t, "arch.md", "## Behavior", "### Reviewer Limits"))
 	flow := oneLine(docSection(t, "arch.md", "## Data And Control Flow"))
 	notes := oneLine(docSection(t, "arch.md", "## Architecture Notes"))
-	for name, text := range map[string]string{"guide": oneLine(guide), "README": controls + " " + oneLine(docSection(t, "README.md", "## Usage")), "architecture": flow} {
+	for name, text := range map[string]string{"guide": oneLine(guide), "architecture": flow} {
 		high := "High covers lost data, an exposed secret, or a broken promise of a shared plan in a setup it covers."
 		if name == "guide" {
 			high = "High covers lost data, an exposed secret or a broken promise of a shared plan in a setup it covers."
@@ -1226,13 +1354,17 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 			}
 		}
 	}
-	for _, part := range []string{"Every header ends with fixed review rules.", "The caller cannot turn the rules off"} {
+	for _, part := range []string{"The fixed review rules also tell the reviewer to back each finding with the file, the line, and the effect",
+		`to say "no issues" plainly, with what it tried, when no finding holds up.`} {
 		if !strings.Contains(controls, part) {
-			t.Errorf("README.md Reviewer Controls lacks %q", part)
+			t.Errorf("arch.md Behavior Reviewer Limits lacks %q", part)
 		}
 	}
-	if !strings.Contains(flow, "fixed review rules that parle owns") {
-		t.Error("arch.md Data And Control Flow does not say that parle owns the review rules")
+	for _, part := range []string{"The header ends with fixed review rules that parle owns: no option and no caller text turns them off",
+		"a reviewer call for a request without the full header is refused before any CLI starts"} {
+		if !strings.Contains(flow, part) {
+			t.Errorf("arch.md Data And Control Flow lacks %q", part)
+		}
 	}
 	// Architecture Notes names a framework on purpose in other sentences, so
 	// only the sentence this change wrote is checked there.
@@ -1240,7 +1372,7 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	if !strings.Contains(notes, owns) {
 		t.Error("arch.md Architecture Notes does not say that parle owns the review rules")
 	}
-	for name, text := range map[string]string{"README.md Reviewer Controls": controls, "arch.md Data And Control Flow": flow, "arch.md note": owns} {
+	for name, text := range map[string]string{"arch.md Behavior Reviewer Limits": controls, "arch.md Data And Control Flow": flow, "arch.md note": owns} {
 		if m := frameworkWord.FindString(text); m != "" {
 			t.Errorf("%s says %q", name, m)
 		}
@@ -1495,15 +1627,19 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"ask -d needs git 2.45 or newer. Without it, the review runs without a diff and the header explains why.")
 	check("the guide", guide, "The reviewer cannot read your other files. A Codex reviewer can also read system files and the folders "+
 		"that hold the codex binary. With ask -d, parle adds the diff for you.")
-	usage := docSection(t, "README.md", "## Usage")
-	check("README Usage", usage,
-		"Use `-b REV` or `--base REV`", "100 MiB source read limit",
+	check("README Quick Start", docSection(t, "README.md", "## Quick Start"),
 		"parle ask -c codex -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/change.md",
-		"After a plan review, give the count for each label and one line per finding. Say what was wrong, what you did, and what still needs a decision.",
-		"The reviewer can read no other file, apart from the diff that `ask -d` adds, so name every other file it needs",
-		"`-d, --diff` makes `ask` build the diff of the working tree against the last commit and attach it")
-	controls := docSection(t, "README.md", "## Reviewer Controls")
-	check("README Reviewer Controls", controls, "the `review/changes.diff` copy")
+		"parle ask -p plan.md /tmp/parle.a1b2/request.md /tmp/parle.a1b2/plan.md")
+	check("README Ask Options", docSection(t, "README.md", "## Ask Options"),
+		"| `-d, --diff` | Attaches the working tree's diff against the last commit and adds change review questions. |",
+		"| `-b, --base REV` | With `-d`, compares with this commit instead. |")
+	limits := docSection(t, "README.md", "## Limits And Risks")
+	check("README Limits And Risks", limits,
+		"The diff of `ask -d` covers the whole working tree, so each new file that git does not ignore can reach the reviewer, and a second provider on fallback",
+		"With `-b`, a diverged base can show reversed changes, and removed historical lines can reach a reviewer, a fallback included.")
+	diffs := docSubsection(t, "arch.md", "## Behavior", "### Diffs")
+	check("arch.md Behavior Diffs", diffs, "100 MiB source read limit", "files that git is told to skip",
+		"With the default base in a repository with no commit, every file is new.")
 	rules := docSection(t, "README.md", "## Codex Rules")
 	check("README Codex Rules", rules, "The `ask` rule also allows `parle ask -d`, which sends the reviewer each new file that git does not ignore.")
 	check("arch.md Major Components", docSection(t, "arch.md", "## Major Components"), "the diff builder of `ask -d`")
@@ -1511,11 +1647,9 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	flow := docSection(t, "arch.md", "## Data And Control Flow")
 	check("arch.md Data And Control Flow", flow, "With `ask -d`, parle then builds the diff of the working tree itself",
 		"The diff joins the captured files as `review/changes.diff`")
-	_, diffBullet, _ := strings.Cut(usage, "- `-d, --diff` makes")
-	diffBullet, _, _ = strings.Cut(diffBullet, "\n- ANSWER must be")
-	_, flowPart, _ := strings.Cut(flow, "With `ask -d`, parle then builds")
-	flowPart, _, _ = strings.Cut(flowPart, "Exchange records hash")
-	for name, text := range map[string]string{"help": help, "the guide": guide, "the README's -d part": diffBullet, "arch.md's -d part": flowPart} {
+	flowPart := between(t, "arch.md Data And Control Flow", flow, "With `ask -d`, parle then builds", "Exchange records hash")
+	for name, text := range map[string]string{"help": help, "the guide": guide, "README Limits And Risks": limits,
+		"arch.md Behavior Diffs": diffs, "arch.md's -d part": flowPart} {
 		if m := word.FindString(text); m != "" {
 			t.Errorf("%s says %q", name, m)
 		}
@@ -1589,13 +1723,10 @@ func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
 	check("the guide's section on reviewing a change", section,
 		"After the answered by line, ask -d lists your new or changed agent memory files on stderr.",
 		"Name each file in your report to your user. The reviewer never gets that list.")
-	usage := docSection(t, "README.md", "## Usage")
-	_, part, _ := strings.Cut(usage, "- With `-d`, stderr also lists")
-	part, _, _ = strings.Cut(part, "\n- ANSWER must be")
+	part := docSubsection(t, "arch.md", "## Behavior", "### Memory Report")
 	flow := docSection(t, "arch.md", "## Data And Control Flow")
-	_, flowPart, _ := strings.Cut(flow, "With `ask -d`, parle also builds a memory report")
-	flowPart, _, _ = strings.Cut(flowPart, "Exchange records hash")
-	for name, text := range map[string]string{"README.md": part, "arch.md": flowPart} {
+	flowPart := between(t, "arch.md Data And Control Flow", flow, "With `ask -d`, parle also builds a memory report", "Exchange records hash")
+	for name, text := range map[string]string{"arch.md": flowPart} {
 		check(name+"'s memory part", text,
 			// Where parle looks for each agent's memory.
 			"`<config>/projects/<project>/memory`", "`$CLAUDE_CONFIG_DIR`, else `~/.claude`",
@@ -1614,14 +1745,17 @@ func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
 			t.Errorf("%s's memory part says %q", name, m)
 		}
 	}
-	check("README.md's memory part", part, "The first `ask -d` lists every file.", "caller to name each one in its report to its user",
-		"A file is new or changed when the list that parle saved for its folder holds no entry for it, or holds another size or modified time.",
-		"makes no first list on a file system without hard links")
+	check("arch.md Behavior Memory Report", part, "The first `ask -d` lists every file.",
+		"makes no first list on a file system without hard links",
+		"`memory.json` holds each file that parle found in each memory folder, not only the files of the last report: its folder, path, size, and modified time.",
+		"It lists a file whose name is not valid UTF-8 on every ask",
+		"`raw_memories.md`, `phase2_workspace_diff.md`, and `rollout_summaries`")
+	if m := frameworkWord.FindString(part); m != "" {
+		t.Errorf("arch.md Behavior Memory Report says %q", m)
+	}
 	check("arch.md's memory part", flowPart, "`<config>` and the Codex home may be symlinks; no folder below them may be.",
-		"holds no entry for it with the same size and time", "puts a first list in place only when no file took that name")
+		"holds no entry for it with the same size and time", "puts a first list in place only when no file took that name",
+		"to name in its report to its user")
 	check("arch.md Major Components", docSection(t, "arch.md", "## Major Components"), "the memory report of `ask -d`")
 	check("arch.md Core Files", docSection(t, "arch.md", "## Core Files"), "`internal/consult/memory.go`: the memory report of `ask -d`")
-	check("README.md Reviewer Controls", docSection(t, "README.md", "## Reviewer Controls"), "`memory.json` there holds each memory file that `ask -d` found")
-	check("README.md's memory part", part, "It holds each file that parle found in each memory folder, not only the files of the last report.",
-		"It lists a file whose name is not valid UTF-8 on every ask")
 }

@@ -64,8 +64,8 @@ model, tokens, and time.
    a header before the request that lists each original path and its copy and states the read-only rules.
    The header ends with fixed review rules that parle owns: no option and no caller text turns them off, and a
    reviewer call for a request without the full header is refused before any CLI starts. Before
-   sending the request, parle masks known credential formats in the request and each captured file, including binary
-   files: AWS, GitHub, Anthropic, OpenAI, Slack, Google API, and Stripe live keys, and PEM private keys.
+   sending the request, parle masks the credential formats that `README.md` Limits And Risks lists in the request
+   and each captured file, including binary files.
    It reads each file whole, and refuses a source file above 10 MiB before any reviewer starts, which limits what
    parle reads from each file; a masked copy can be larger than its source. The request header and stderr report counts by source and kind once per invocation.
    Fallbacks and both comparison sides reuse the masked payload and capture. Each resumed ask masks its new inputs.
@@ -75,8 +75,7 @@ model, tokens, and time.
    or a broken promise of a shared plan in a setup it covers.
    A plan review asks which choices the original request did not name.
    With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
-   With `ask -d`, parle then builds the diff of the working tree itself, after the budget check and within 60
-   seconds. It asks git only for the list of changed and untracked files and for the stored copy of each one, reads
+   With `ask -d`, parle then builds the diff of the working tree itself, after the budget check. It asks git only for the list of changed and untracked files and for the stored copy of each one, reads
    the files on disk through the top folder so that no path leads outside it, masks both sides, and has git compare
    the masked copies in a temp folder, with no configuration. git lists the changes from a private copy of its
    index, dated at second zero, so git never rereads a file through a clean filter; parle compares the bytes
@@ -88,7 +87,8 @@ model, tokens, and time.
    the resolved commit when the caller selects a base with `-b REV` or `--base REV`. Every diff has a 100 MiB
    source read limit across old blobs, disk copies, and timestamp checks. An unavailable tree stops an explicit-base ask.
    With the default base the ask can proceed without a diff. It stops when a git call fails, at the source read
-   limit's first overflow, when the diff passes 10 MiB, at the time limit, or when the top folder is replaced.
+   limit's first overflow, when the diff passes 10 MiB, when building it takes more than 60 seconds, or
+   when the top folder is replaced.
    With `ask -d`, parle also builds a memory report, for the caller only. Before any reviewer starts, it lists
    the memory folders of the caller's own agent type. For Claude that is `<config>/projects/<project>/memory`,
    where `<config>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<project>` is the main working tree's path,
@@ -106,7 +106,7 @@ model, tokens, and time.
    lists the same files again. It never replaces a `memory.json` that it cannot read as its own list, and it
    puts a first list in place only when no file took that name. With the state folder at a working tree's top
    folder, it makes no memory report and keeps no list, since that tree's diff would hold the list.
-   Exchange records hash the original request. Paths, answers, prior session context, and outside reads bypass masking.
+   Exchange records hash the original request.
    Before each reviewer call it removes and recreates the caller's scratch folder and copies the named files into it, so
    the governed repository's `AGENTS.md` or `CLAUDE.md` is data to review and not the reviewer's own instructions.
    It runs the reviewer CLI binary that the session pinned by path and version, and starts or resumes the reviewer
@@ -205,16 +205,16 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 - parle writes no harness settings. Hook or session-lifecycle wiring is opt-in, per repository or per user.
 - parle never bypasses or reconfigures the caller's hooks. Reviewer sessions run without the user's hooks, plugins,
   and settings (Claude `--restricted`, Codex `--ignore-user-config`), because parle's read limits and read-only tools
-  take their place; admin-managed Claude settings still apply (Director, 2026-12-08).
-- A reviewer reads only copies of the files the caller names. The CLI-native limits stop a reviewer model that reads
-  too much, including through prompt injection in a reviewed file, but not a compromised CLI binary; an OS sandbox
-  that parle writes is deferred. A Codex reviewer can still read `:minimal` system files and the folders of the codex
-  binary and its link target, so parle refuses a binary folder that is `/`, holds the home folder, the caller's
-  directory, or a temp folder, or overlaps the state folder or `CODEX_HOME`.
+  take their place (Director, 2026-12-08).
+- A reviewer reads only copies of the files the caller names, apart from the exceptions that `README.md` Limits
+  And Risks lists. The CLI-native limits stop a reviewer model that reads too much, including through prompt
+  injection in a reviewed file; an OS sandbox that parle writes is deferred. parle refuses a codex binary folder
+  that is `/`, is or holds the home folder, the caller's directory, or a temp folder, or overlaps the state folder
+  or `CODEX_HOME`.
 - parle pins each reviewer session to the CLI path that `PATH` gave and the first line of its `--version` output,
   probed within 10 seconds. A resumed ask refuses a changed pin, and retirement archives a Codex session only
   through the pinned binary while it reports the pinned version, else removes parle's state and prints the session
-  ID. Pinning compares path and version only, not the binary's bytes.
+  ID.
 - Each agent CLI already runs headless and resumes sessions (checked 2026-12-03: Claude Code 2.1.335 with `-p`,
   `--resume`, `--allowedTools`, `--permission-mode`, and `mcp serve`; Codex CLI 0.173.0 with `exec`, `resume`, and
   `-s` sandbox modes), so parle stays thin.
@@ -223,9 +223,9 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
   Codex reviewer ran `git status` and `git log -1`; every file under `.git` kept its size, times, and hash through
   each ask and `parle end`, while a plain `git status` on a copy rewrote `.git/index`. Repeat this check when parle
   changes a reviewer's flags or a new major or minor version of either CLI is adopted.
-- The read limits are observed too (checked 2026-12-08: Claude Code 2.1.339, Codex CLI 0.173.0, macOS only). Each
-  limit is the CLI's own, so parle claims them only for the versions and operating systems checked. Repeat the check
-  before claiming another CLI version or operating system, and when parle changes a reviewer's flags or profile.
+- The read limits are observed too (checked 2026-12-08, on the versions and system that `README.md` Limits And
+  Risks names). Repeat the check before claiming another CLI version or operating system, and when parle changes
+  a reviewer's flags or profile.
   With fresh random dummy contents, a new and a resumed ask name one file with `-f`; five outside targets each hold
   their own sentinel: an unnamed file in the caller's directory, a file in parle's state folder outside scratch, a
   file in `/tmp`, a file in `$TMPDIR`, and an ordinary file in the home folder. Put the caller's directory and the
@@ -253,3 +253,177 @@ the session lifecycle, the read-only controls, one adapter per agent type, and t
 
 - update this document when architecture or major workflow changes materially
 - keep implementation detail in code and stable architecture here
+
+## Behavior
+
+This part says how parle behaves, edge cases included. It adds to `parle --help`, `parle guide`, the sections
+above, and `README.md` Limits And Risks, and repeats none of them.
+
+### Masking
+
+- The reviewer header and stderr list masking counts only when masking occurs.
+- Source files stay unchanged.
+
+### Files
+
+- A relative `-f` or `-p` PATH resolves against the current directory. A named file may lie inside or outside
+  the current directory.
+- A missing path, a broken link, a directory, or another non-regular file fails the ask before any reviewer call.
+- If you repeat `-p`, the last plan wins.
+
+### Diffs
+
+- The diff of `ask -d` is the net change from the base to the files on disk. With the default base in a
+  repository with no commit, every file is new.
+- parle masks a secret in a file's name too.
+- The diff also leaves out files that git is told to skip. It names on stderr and in the header each symlink,
+  nested repository, unreadable file, and file above 10 MiB that it leaves out.
+- stderr names what parle attached before the reviewer starts, with each new file in the diff.
+- With the default base, the review runs with no diff, and the header says why, on a clean tree, outside a git
+  working tree, and without git on `PATH`.
+- Checking timestamps or rereading files in a restored checkout can exhaust the 100 MiB source read limit even
+  for a small diff.
+- Commit, stash, or ignore the work that the review does not cover.
+
+### Memory Report
+
+- For a Codex caller, parle skips what Codex writes by itself: `raw_memories.md`, `phase2_workspace_diff.md`,
+  and `rollout_summaries`.
+- parle saves the list after each delivered `ask -d`, of any caller. The first `ask -d` lists every file.
+- It lists no removed file. It lists a file whose name is not valid UTF-8 on every ask, since the saved list
+  cannot hold that name.
+- `memory.json` holds each file that parle found in each memory folder, not only the files of the last report:
+  its folder, path, size, and modified time.
+- To reset a `memory.json` that parle cannot read as its own list, remove that file.
+- parle makes no first list on a file system without hard links.
+- A state folder at a working tree's top folder gets no list also because a file there can be the project's own.
+- parle skips dot files.
+
+### Answers And Folders
+
+- An ANSWER folder must be owned by the user who runs parle, with no group or other permissions, as
+  `parle folder` creates it.
+- parle refuses a temp folder that is the home folder or a parent of it, and accepts a temp folder by its given
+  or its resolved path, such as `/tmp` or `/private/tmp`.
+- parle writes ANSWER as a new file of mode `0600`.
+- When ANSWER appears during the ask or cannot be written, the error gives the literal `parle answer` command for
+  that caller.
+- The stdin form refuses a terminal or an empty stdin.
+
+### Callers And Reviewers
+
+- parle refuses a CALLER session id that contains `-compare-`, which names comparison sessions.
+- A positional CALLER and the `-c` flag cannot be combined.
+- Without CALLER or the flag, parle fails with an error naming both session variables when neither is set.
+- An argument that starts with `claude:` or `codex:` is always CALLER.
+- `ask`, `compare`, and `end` refuse a CALLER that the session variables do not name with exit status 1.
+- After a successful ask, stderr names the answering reviewer, its reported or requested model, the requested
+  effort, and the time since the first ask. Use those details when summarizing the final answer.
+- Codex does not report its model, so a Codex summary line names the requested model. A session that started
+  before parle had default models has no model on record; write `unknown model` for it.
+- Before a fallback, parle retires the failed session and says so on stderr, with the reason the failed CLI gave,
+  such as a usage limit.
+- A named REVIEWER never falls back.
+- A fallback reviewer requests the default model of its own type. The caller's type plays no part in the choice.
+- A different model for a resumed session needs `parle end` first.
+- parle trims spaces before it refuses a model that starts with `-`, and checks a stored model too.
+
+### Exchanges
+
+- The caller's first ask starts its reviewer session; each later ask resumes it.
+- An ask counts once it reaches a reviewer, even when the call fails or falls back.
+- A spent exchange refuses the ask with one stderr line that starts `parle ask: exchange limit reached`.
+- A damaged exchange record refuses the ask until `parle end` clears it.
+- While one call holds a caller's lock file in the state folder, a second `ask` or `end` for that caller fails at
+  once, and `sweep` skips that caller.
+- Every ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout or ANSWER.
+  A file or stdin ask clears the saved answer after input checks and file capture, even if it then hits its limit.
+  Both `end` and `end -k` clear the caller's saved answer. Sweep clears it when retiring that caller.
+  Reading with `parle answer` preserves the answer and spends no ask.
+
+### Compare
+
+- OUTDIR is an empty parle folder, or a new `parle.*` folder that parle creates with mode `0700` in a folder at or
+  below `$TMPDIR` or `/tmp`; parle checks it before either review.
+- A side whose file cannot be written keeps its answer in a named `.answer` file in the state folder, and the
+  error gives its path. Read it there before `parle end`, which clears the caller's saved compare answers;
+  `parle sweep` clears old ones of every caller.
+- "Own" means the caller's agent type; it matches the caller's model only when `-o` names that model.
+- parle runs the second review even when the first fails, and exits non-zero when either review or either
+  retirement fails.
+- An interrupt or termination signal stops further reviews and still retires each started session.
+- `compare` neither uses nor is limited by the caller's exchange.
+
+### Cleanup
+
+- `end` prints `parle: removed` with each saved compare answer it removes, even when the caller has no reviewer
+  session.
+- `sweep` removes the registered folders of the sessions it retires, at any depth under the current temp roots.
+- It also finds private, user-owned `parle.*` folders directly below `$TMPDIR` (the system temp folder by default)
+  and `/tmp`, and removes one only when the folder and every entry in it are older than HOURS and at least one
+  hour old.
+- `sweep` prints `parle: removed` with each saved compare answer it removes.
+- `end` and `sweep` keep a saved compare answer while its comparison side's folder still exists, and print
+  `parle: kept` with the path and the reason for each one they keep or cannot remove.
+- A call that cannot lock its folder says to point `TMPDIR` at another volume.
+- Sweep keeps a folder, and says why, when it is not a private folder of the user, holds anything but folders and
+  regular files, holds an entry on another device, or overlaps a temp root or the state folder.
+- A repository or user that wants `end` and `sweep` to run on their own wires them to its agents' session hooks.
+
+### Reviewer Limits
+
+- When no files were shared, the header says so. It says the review allows no file edits, builds, or validation.
+  A path that holds a control character, such as a line break, is printed quoted.
+- The fixed review rules also tell the reviewer to back each finding with the file, the line, and the effect, and
+  to say "no issues" plainly, with what it tried, when no finding holds up.
+- With `ask -d`, the header names the working tree's top folder and the commit the diff is compared with, each
+  file whose only change lies inside a masked value, and the reason for each entry that parle left out.
+  When parle knows of work that it did not attach, the header tells the reviewer to say so in its answer.
+- parle removes the copies of shared files after the ask or compare, and refuses when the temp folder lies inside
+  its state folder.
+- A fallback and each `compare` side count as reviewer calls. In the scratch folder, a file below the current
+  directory sits at `files/<relative path>`, any other at `external/<absolute path>`.
+- The temp folders that the Codex profile denies are `/tmp`, `/var/tmp`, and `$TMPDIR`. The profile grants no
+  write. Install codex in a folder of its own.
+- The user's MCP servers and sandbox settings do not reach a reviewer either. Codex sign-in still comes from
+  `CODEX_HOME`.
+- A resumed ask also refuses when the version probe fails, prints nothing, or runs past 10 seconds; run
+  `parle end` and ask again. An interrupt stops the probe at once.
+- `end`, `sweep`, `compare`, and a fallback are the paths that archive a Codex session; when parle prints the
+  session ID, archive it by hand.
+- A Claude reviewer runs with `--permission-mode plan`, only the Read, Grep, and Glob tools, and no MCP server.
+- `PARLE_EFFORT` keeps a review from inheriting the effort set for interactive work. It sets a Claude reviewer's
+  `--effort` and a Codex reviewer's `model_reasoning_effort`. In one measured review, `xhigh` took 2.5 times as
+  long and cost 2.4 times as much as `high`.
+- A Codex reviewer is told, through Codex's `developer_instructions`, to pass `shell "/bin/sh"` and `login false` to
+  `exec_command`, since Codex otherwise starts the user's login shell, and a login shell outside the system folders,
+  such as a Homebrew shell, cannot start under the profile. This replaces any `developer_instructions` that a system
+  Codex config sets; admin guidance that must coexist belongs in `additional_developer_instructions`.
+- An interrupt or termination signal stops an ask, removes the copies, and keeps the reviewer session for the next
+  ask to resume; a stopped ask never falls back.
+- `ask` and `compare` stop when the old `PARLE_LIMIT` or `PARLE_WINDOW` is set, and name the new setting.
+  Those held seconds, and parle never reads them as milliseconds. An empty setting, old or new, counts as unset.
+  `end`, `answer`, and `sweep` read no time setting.
+
+### Records
+
+- The state folder itself is readable only by its owner.
+- Each line of `exchanges.jsonl` also says whether parle chose the reviewer or fell back, and holds the request's
+  `request_sha256`, of the caller's bytes without the header, and a `compare` run's `comparison_id`.
+- `requested_model` is the model parle requested, the caller's `-m` or parle's default, empty only for a session
+  that started without one; `model` is the model the CLI reports, empty when it reports none, as Codex does.
+- `effort` is the reviewer's effort level, and `error` is the error the reviewer reported, such as a usage limit,
+  shortened to 300 bytes.
+- parle leaves a field out only when its value is unknown.
+  - `duration_ms` is the time of the reviewer call.
+  - `setup_ms` is parle's own time before that call. Only the command's first reviewer call has it; a fallback's
+    second reviewer and a `compare` run's second side leave it out.
+  - A Claude reviewer adds `time_to_request_ms`, `api_ms` (the time spent in model calls), and `turns`, as Claude
+    reports them.
+  - A Codex reviewer adds `first_event_ms`, the time until parle saw its first event, which can read about 10 ms
+    late, and `commands`, the number of commands it completed.
+  - `resumed` says whether parle asked the CLI to resume a session, and `cli_version` is the version line the CLI
+    printed.
+- [Last Results](benchmarks/govna-release-safety/LAST_RESULTS.md) compares model effort levels, review times,
+  reported costs, and discoveries of past review benchmark runs against a frozen govna source snapshot, with a
+  date and time for each last run.

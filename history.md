@@ -2,6 +2,41 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.31.0
+
+Added:
+- `README.md` has a Limits And Risks section: masked and unmasked formats, what a diff can expose,
+  the Codex read exceptions, the compromised-binary gap, the checked CLI versions, a killed ask's
+  incomplete answer, and the cleanup risks.
+- `arch.md` has a `## Behavior` section at its end, with eleven short subsections that hold each
+  edge case the README used to give.
+- A doc test checks the README headings, and checks its Commands, Ask Options and Settings rows
+  against `parle --help` and the default models.
+
+Changed:
+- `README.md` leads with the basics: Quick Start, a Commands table, an Ask Options table, one
+  Settings table with defaults, and a short Safety list. The Codex Rules and Claude Code Rules
+  are unchanged.
+- Each README fact now lives in one place: the README, `parle --help`, `parle guide`, or
+  `arch.md`. `arch.md` drops its copies of the facts that moved to Limits And Risks, and states
+  the 60-second diff build limit once.
+- The `parle guide` example reports name `gpt-6.2-astra`.
+
+Removed:
+- The README's Review Benchmark section and its rerun steps. The link to the past results moves to
+  `arch.md` Records.
+
+Decisions:
+- No separate reference document. User limits and risks stay in the README; every other detail
+  goes to `arch.md`.
+- The README runs about 200 lines with no hard cap, since its intro, install and rules take 100.
+
+Risks:
+- The old README anchors `#usage` and `#reviewer-controls` are gone. No link in this repository
+  used them.
+- After release, read `README.md` and `arch.md` on GitHub: check that the tables render and that
+  the Safety link to `arch.md#behavior` opens the Behavior section.
+
 ## v0.30.0
 
 Added:

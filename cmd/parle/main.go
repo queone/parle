@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.30.0"
+const programVersion = "0.31.0"
 
 const programName = "parle"
 
@@ -193,9 +193,9 @@ Handling the answer
 
   Give your user one report. Use the final reviewer's name, model and effort, and the time
   since the first ask. For example,
-    codex gpt-6.3-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s
+    codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s
     on its final review.
-    codex gpt-6.3-astra high reported no findings in 2m 20.677s
+    codex gpt-6.2-astra high reported no findings in 2m 20.677s
     on its final review.
   Use the same format for claude. Say "unknown model" when no model is available.
   Identify requested-only settings in the next sentence. Use "no findings" only for a

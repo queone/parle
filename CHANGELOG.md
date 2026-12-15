@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.31.0 | AC43 Restructure the README around the basics and move details to arch.md |
 | 0.30.0 | Pin a default model for each reviewer and name it in reports |
 | 0.29.5 | AC42 Close the performance work and remove its test-only code |
 | 0.29.4 | AC40 AC41 Audit reviewer CLI speed, decline faster tiers and add model ideas |
