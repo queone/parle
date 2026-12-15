@@ -19,11 +19,15 @@ func OwnerPID() int {
 	}
 	pid := os.Getppid()
 	for pid > 1 {
-		comm := psField(pid, "comm=")
-		if strings.HasPrefix(filepath.Base(comm), "codex") {
-			return pid
+		row := psQuery(pid, "-o", "ppid=", "-o", "comm=")
+		parent := row
+		if sep := strings.IndexAny(row, " \t"); sep >= 0 {
+			parent = row[:sep]
+			if strings.HasPrefix(filepath.Base(strings.TrimSpace(row[sep:])), "codex") {
+				return pid
+			}
 		}
-		next, err := strconv.Atoi(psField(pid, "ppid="))
+		next, err := strconv.Atoi(parent)
 		if err != nil || next == pid {
 			return 0
 		}
@@ -71,11 +75,11 @@ func Alive(pid int) bool {
 
 // StartTime returns pid's start time as ps reports it, or "" when unknown.
 func StartTime(pid int) string {
-	return psField(pid, "lstart=")
+	return psQuery(pid, "-o", "lstart=")
 }
 
-func psField(pid int, field string) string {
-	out, err := exec.Command("ps", "-o", field, "-p", strconv.Itoa(pid)).Output()
+func psQuery(pid int, fields ...string) string {
+	out, err := exec.Command("ps", append(fields, "-p", strconv.Itoa(pid))...).Output()
 	if err != nil {
 		return ""
 	}

@@ -28,7 +28,10 @@ echo "$*" >> "$FAKE_LOG/git-calls"
 [ -n "$FAKE_GIT_TRACE" ] && export GIT_TRACE="$FAKE_GIT_TRACE"
 for a in "$@"; do
 	[ "$a" = --is-inside-work-tree ] && [ "$FAKE_GIT_TOP" = outside ] && { echo false; exit 0; }
-	[ "$a" = --show-toplevel ] && [ "$FAKE_GIT_TOP" = mismatch ] && { echo /; exit 0; }
+	[ "$a" = --show-toplevel ] && [ "$FAKE_GIT_TOP" = false-failed ] && { echo false; exit 128; }
+	[ "$a" = --show-toplevel ] && [ "$FAKE_GIT_TOP" = mismatch ] && { echo true; echo /; exit 0; }
+	[ "$a" = --show-toplevel ] && [ "$FAKE_GIT_TOP" = partial ] && { echo true; exit 0; }
+	[ "$a" = --show-toplevel ] && [ "$FAKE_GIT_TOP" = failed ] && { echo true; echo "fatal: root lookup" >&2; exit 128; }
 	[ -n "$FAKE_GIT_VERSION" ] && [ "$a" = version ] && { echo "git version $FAKE_GIT_VERSION"; exit 0; }
 	[ -n "$FAKE_GIT_SLOW" ] && [ "$a" = "$FAKE_GIT_SLOW" ] && exec sleep 5
 	[ -n "$FAKE_GIT_FAIL" ] && [ "$a" = "$FAKE_GIT_FAIL" ] && { echo "fatal: fake failure" >&2; exit "${FAKE_GIT_STATUS:-128}"; }
@@ -350,16 +353,91 @@ func (g *gitEnv) hideGit() {
 	g.t.Setenv("PATH", g.bin)
 }
 
+func TestDiffRootUnusualPath(t *testing.T) {
+	g := newGitEnv(t)
+	root := filepath.Join(g.root, "working tree\twith\nlines\n")
+	if err := os.Rename(g.work, root); err != nil {
+		t.Fatal(err)
+	}
+	g.work = root
+	g.cfg.Dir = filepath.Join(root, "subdir")
+	g.write("subdir/entry", "changed bytes\n")
+	r := g.ask().good(t)
+	if !strings.Contains(section(r.diff, "subdir/entry"), "+changed bytes") {
+		t.Fatalf("missing change in %q", r.diff)
+	}
+}
+
+func TestDiffRootQueryFailures(t *testing.T) {
+	for _, mode := range []string{"partial", "failed", "cancelled", "replaced"} {
+		t.Run(mode, func(t *testing.T) {
+			g := newGitEnv(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			t.Setenv("FAKE_GIT_TOP", mode)
+			if mode == "cancelled" || mode == "replaced" {
+				t.Setenv("FAKE_GIT_TOP", "false-failed")
+			}
+			g.cfg.hook = func(event, _ string) {
+				if event != "review-root-result" {
+					return
+				}
+				switch mode {
+				case "cancelled":
+					cancel()
+				case "replaced":
+					if err := os.Rename(g.work, g.work+"-original"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Mkdir(g.work, 0700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			g.cfg.opened = func(name string, _ fs.FileInfo) { t.Errorf("unexpected file read: %q", name) }
+			r, err := g.cfg.buildReview(ctx, func(string) { t.Error("created diff scratch after discovery failed") })
+			want := map[string]string{
+				"partial": "incomplete working tree root", "failed": "fatal: root lookup",
+				"cancelled": "context canceled", "replaced": "was replaced while parle read it",
+			}
+			if r != nil || err == nil || !strings.Contains(err.Error(), want[mode]) {
+				t.Fatalf("result %v, error %v, want %q", r, err, want[mode])
+			}
+		})
+	}
+}
+
 func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 	cases := map[string]struct {
 		setup func(g *gitEnv)
 		why   string
 	}{
 		"outside a working tree": {func(g *gitEnv) { g.cfg.Dir = t.TempDir() }, " is not inside a git working tree."},
-		"no git on PATH":         {func(g *gitEnv) { g.hideGit() }, "git is not on PATH."},
-		"an old git":             {func(g *gitEnv) { t.Setenv("FAKE_GIT_VERSION", "2.44.9") }, "git 2.44.9 is older than 2.45"},
-		"outside git's tree":     {func(g *gitEnv) { t.Setenv("FAKE_GIT_TOP", "outside") }, "as part of its working tree."},
-		"mismatched top folder":  {func(g *gitEnv) { t.Setenv("FAKE_GIT_TOP", "mismatch") }, "git names / as the top folder"},
+		"metadata directory":     {func(g *gitEnv) { g.cfg.Dir = filepath.Join(g.work, ".git") }, "as part of its working tree."},
+		"bare repository with a .git entry": {func(g *gitEnv) {
+			g.cfg.Dir = filepath.Join(g.t.TempDir(), ".git")
+			g.gitIn(g.root, "init", "--bare", "-q", g.cfg.Dir)
+			queries := 0
+			g.cfg.hook = func(event, _ string) {
+				if event == "review-root-result" {
+					queries++
+				}
+			}
+			g.t.Cleanup(func() {
+				if queries != 2 {
+					g.t.Errorf("got %d root queries, want one per ask", queries)
+				}
+			})
+		}, "as part of its working tree."},
+		"false status then Git failure": {func(g *gitEnv) { t.Setenv("FAKE_GIT_TOP", "false-failed") }, "as part of its working tree."},
+		"bare repository": {func(g *gitEnv) {
+			g.cfg.Dir = t.TempDir()
+			g.gitIn(g.cfg.Dir, "init", "--bare", "-q")
+		}, " is not inside a git working tree."},
+		"no git on PATH":        {func(g *gitEnv) { g.hideGit() }, "git is not on PATH."},
+		"an old git":            {func(g *gitEnv) { t.Setenv("FAKE_GIT_VERSION", "2.44.9") }, "git 2.44.9 is older than 2.45"},
+		"outside git's tree":    {func(g *gitEnv) { t.Setenv("FAKE_GIT_TOP", "outside") }, "as part of its working tree."},
+		"mismatched top folder": {func(g *gitEnv) { t.Setenv("FAKE_GIT_TOP", "mismatch") }, "git names / as the top folder"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

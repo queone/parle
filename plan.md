@@ -25,11 +25,7 @@ Highest IE number used: 30
     workloads and measurement boundaries in `benchmarks/local-exchange.md`. Keep file-based
     session state, locks and masked snapshots. Revisit bounded memory only if frequent many-file
     reviews justify the measured savings and the added memory across callers.
-  - First, combine the Git root queries and fetch both process fields with one ps call per ancestor.
-    On the measured host these saved 4.89 ms per eligible diff and 2.30 ms per two-level walk.
-    Check each gain separately. Preserve Git path and error handling, process ownership and the
-    existing PID shortcut on supported systems.
-  - Then optimize Go masking scans. Masking took 4.7-4.8 ms per 64 KiB on the measured fixtures.
+  - Optimize Go masking scans. Masking took 4.7-4.8 ms per 64 KiB on the measured fixtures.
     Use the profiles to target redundant scans. Require byte-for-byte identical output for clean
     and sensitive inputs, and measure absolute time and allocations against the existing code.
   - Next, combine the reviewer CLI audit and delivery work. Inventory both installed versions of

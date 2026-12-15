@@ -875,6 +875,62 @@ func TestEveryPrintedTimeSpanHasMinutesAndSecondsToTheMillisecond(t *testing.T) 
 	}
 }
 
+func TestOwnerPIDCombinedQueries(t *testing.T) {
+	first, second := os.Getppid(), os.Getpid()
+	cases := []struct {
+		name, row, next, shortcut string
+		status, want, calls       int
+	}{
+		{"BSD spacing", "   " + strconv.Itoa(second) + "   /dir/codex tools/other", "1\t/a b/codex\tworker", "", 0, second, 2},
+		{"Linux spacing", strconv.Itoa(second) + "\tother", "1 codex", "", 0, second, 2},
+		{"nearest", strconv.Itoa(second) + " /a\tb/codex worker", "", "", 0, first, 1},
+		{"match before invalid parent", "? /bin/codex", "", "", 0, first, 1},
+		{"invalid parent", "? /bin/sh", "", "", 0, 0, 1},
+		{"self parent", strconv.Itoa(first) + " sh", "", "", 0, 0, 1},
+		{"init parent", "1 sh", "", "", 0, 0, 1},
+		{"disappeared", "", "", "", 1, 0, 1},
+		{"failed with output", "1 codex", "", "", 2, 0, 1},
+		{"shortcut", "", "", "4242", 0, 4242, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			log := filepath.Join(dir, "calls")
+			script := `#!/bin/sh
+echo "$*" >> "$CALL_LOG"
+case "$6" in
+  "$FIRST_PID") echo "$FIRST_ROW";;
+  "$SECOND_PID") echo "$SECOND_ROW";;
+  *) exit 1;;
+esac
+exit "$PS_STATUS"
+`
+			if err := os.WriteFile(filepath.Join(dir, "ps"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir)
+			t.Setenv("CLAUDE_PID", tc.shortcut)
+			t.Setenv("FIRST_PID", strconv.Itoa(first))
+			t.Setenv("SECOND_PID", strconv.Itoa(second))
+			t.Setenv("FIRST_ROW", tc.row)
+			t.Setenv("SECOND_ROW", tc.next)
+			t.Setenv("CALL_LOG", log)
+			t.Setenv("PS_STATUS", strconv.Itoa(tc.status))
+			if got := OwnerPID(); got != tc.want {
+				t.Fatalf("owner %d, want %d", got, tc.want)
+			}
+			want := ""
+			for _, pid := range []int{first, second}[:tc.calls] {
+				want += fmt.Sprintf("-o ppid= -o comm= -p %d\n", pid)
+			}
+			got, err := os.ReadFile(log)
+			if (err != nil && !(tc.calls == 0 && os.IsNotExist(err))) || string(got) != want {
+				t.Fatalf("ps trace %q (%v), want %q", got, err, want)
+			}
+		})
+	}
+}
+
 func TestOwnerPIDPrefersClaudePID(t *testing.T) {
 	t.Setenv("CLAUDE_PID", "4242")
 	if got := OwnerPID(); got != 4242 {

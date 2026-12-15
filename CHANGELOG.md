@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.29.2 | AC38 Reduce Git root and caller process discovery calls |
 | 0.29.1 | AC37 Record local performance baselines and prioritize Go optimizations |
 | 0.29.0 | AC35 Record serial results, simplify IE29 and report reviewer model and effort |
 | 0.28.2 | AC36 Update gavel to v0.20.0 and expand the IE29 performance plan |

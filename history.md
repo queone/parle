@@ -2,6 +2,19 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.29.2
+
+Changed:
+- Diff setup now gets the working-tree status and root in one Git call. Eight alternating
+  pairs on macOS showed a median saving of 4.695 ms (50.34%) per eligible root lookup.
+- Caller discovery now reads the parent PID and command name with one `ps` call per ancestor.
+  The two-level walk used two calls instead of three and saved a median 1.840 ms (33.54%).
+  The walk also passed on Linux with procps-ng 4.0.4.
+
+Risks:
+- Both timings cover local discovery on one Mac. The process saving depends on the depth of
+  the walk. A direct matching parent still needs one call, and the PID shortcut needs none.
+
 ## v0.29.1
 
 Added:

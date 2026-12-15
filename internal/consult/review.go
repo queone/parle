@@ -545,19 +545,24 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 		}
 		return nil, err
 	}
-	if out, _, err = g.run(dir, "rev-parse", "--is-inside-work-tree"); err != nil {
-		return fail(err)
-	}
-	if _, err := fail(nil); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(string(out)) != "true" {
+	out, _, err = g.run(dir, "rev-parse", "--is-inside-work-tree", "--show-toplevel")
+	cfg.hookAt("review-root-result", dir)
+	status, path, complete := strings.Cut(string(out), "\n")
+	// Inside .git the first answer is false even when --show-toplevel fails.
+	if complete && status == "false" {
+		if _, err := fail(nil); err != nil {
+			return nil, err
+		}
 		return none("git does not count %s as part of its working tree.", showPath(dir))
 	}
-	if out, _, err = g.run(dir, "rev-parse", "--show-toplevel"); err != nil {
+	if err != nil {
 		return fail(err)
 	}
-	named := physical(strings.TrimSuffix(string(out), "\n"))
+	path, complete = strings.CutSuffix(path, "\n")
+	if status != "true" || !complete || path == "" {
+		return fail(fmt.Errorf("git rev-parse returned an incomplete working tree root in %s", showPath(dir)))
+	}
+	named := physical(path)
 	if _, err := fail(nil); err != nil {
 		return nil, err
 	}

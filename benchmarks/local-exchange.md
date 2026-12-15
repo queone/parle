@@ -359,3 +359,56 @@ Check PASS, fixture assertions and any SKIP or unavailable messages before using
 The unwrapped ancestor walk needs permission to run real `ps`. A restricted host can
 run the remaining cases. RSS flags and units above apply to macOS. Profiling and RSS
 runs are separate from latency samples. Keep private paths and raw profiles local.
+
+### Combined Git root and process queries
+
+Measured on December 14, 2026 against the query sequences in `v0.29.1` (`5036edf`).
+Both variants ran in the same Go 1.27.5 test executable on an Apple M4 Pro, arm64,
+macOS 27.2.1, APFS, Git 2.56.1 and the system `ps`. The historic fixed-order
+measurements above can be reproduced with the test code from that tag.
+
+Each Git pair queried the same ordinary working tree in the diff fixture, using the real Git
+binary and the same runner. The separate calls requested work-tree status and top folder in
+turn. The combined call requested both. Each result had to match the expected status and exact
+path. The timer covered subprocess launch through output collection. A separate production-path
+check counted ten Git commands for the complete 354-byte diff, down from eleven, including one
+root query. The full diff and its safety checks are outside the paired timing.
+
+The process comparison ran the previous query sequence and the production owner walk in the same
+child. The old-sequence fixture also rejected an empty command name to expose incomplete samples;
+all measured names were nonempty. Both walks had to find the same grandparent above a shell. The PID
+shortcut was unset. The walk went from three calls to two. A separate trace checked every
+argument and PID. The paired samples used the real `ps` without tracing. Both the real walk
+and the error-case tests also passed on Linux arm64 with procps-ng 4.0.4. The trace wrapper used
+`/bin/ps` on both hosts. Other BSD implementations, BusyBox and other tool locations were untested.
+
+Run from the repository root with permission to run `ps`:
+
+```sh
+PARLE_PROFILE_DISCOVERY=1 go test ./internal/consult -run '^TestLocal(DiffAndLock|OwnerChain)$' -count=1 -v
+```
+
+Check that both tests pass without skips. Odd pairs ran the old sequence first, even pairs
+the new sequence first. Times are milliseconds. Each saving is old minus new, and the
+percentage is that difference divided by old. Values are rounded after calculation.
+
+| Pair | Git old | Git new | Saved | Saved % | Walk old | Walk new | Saved | Saved % |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 9.729 | 4.623 | 5.106 | 52.48% | 5.723 | 3.925 | 1.798 | 31.41% |
+| 2 | 8.735 | 4.714 | 4.021 | 46.04% | 5.270 | 3.317 | 1.953 | 37.06% |
+| 3 | 9.426 | 4.084 | 5.342 | 56.67% | 4.866 | 3.643 | 1.223 | 25.13% |
+| 4 | 10.368 | 4.468 | 5.900 | 56.91% | 5.296 | 3.676 | 1.620 | 30.59% |
+| 5 | 9.250 | 5.628 | 3.622 | 39.16% | 5.143 | 3.232 | 1.911 | 37.16% |
+| 6 | 9.439 | 4.890 | 4.549 | 48.20% | 5.781 | 3.620 | 2.162 | 37.39% |
+| 7 | 9.116 | 4.275 | 4.841 | 53.11% | 5.275 | 3.394 | 1.881 | 35.66% |
+| 8 | 8.611 | 4.564 | 4.047 | 47.00% | 5.335 | 3.719 | 1.616 | 30.28% |
+
+All sixteen pairs returned the expected results. The median paired Git saving was 4.695 ms
+(50.34%), ranging from 3.622 to 5.900 ms (39.16-56.91%). The earlier fixed-order saving
+was 4.885 ms. The median paired walk saving was about 1.840 ms (33.54%), ranging from
+1.223 to 2.162 ms (25.13-37.39%). The earlier fixed-order saving was 2.301 ms.
+
+Old-first and new-first median savings were about 4.974 and 4.298 ms for Git, and 1.840
+and 1.787 ms for the walk. Each order had only four pairs. These figures describe one host,
+one eligible diff path and a two-level walk. A direct matching parent still takes one call
+and the positive PID shortcut takes none. Reviewer response time was outside the measurements.

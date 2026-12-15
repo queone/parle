@@ -244,10 +244,13 @@ func TestLocalDiffAndLock(t *testing.T) {
 	g.commitAll()
 	g.write("config.txt", strings.Replace(content, "default", "changed", 1))
 	g.write("new.txt", dummyToken+"\n")
-	calls := 0
-	g.cfg.hook = func(event, _ string) {
+	calls, roots := 0, 0
+	g.cfg.hook = func(event, args string) {
 		if event == "review-git" {
 			calls++
+			if args == "rev-parse --is-inside-work-tree --show-toplevel" {
+				roots++
+			}
 		}
 	}
 	c := &capture{}
@@ -260,8 +263,11 @@ func TestLocalDiffAndLock(t *testing.T) {
 	}
 	diff := string(result.diff)
 	if !strings.Contains(diff, "+setting = changed") || !strings.Contains(diff, "+[REDACTED:github-token]") ||
-		strings.Contains(diff, dummyToken) || calls == 0 {
+		strings.Contains(diff, dummyToken) {
 		t.Fatal("unexpected diff")
+	}
+	if roots != 1 || calls != 10 {
+		t.Fatalf("got %d root queries and %d total Git calls, want 1 and 10", roots, calls)
 	}
 	scratch := t.TempDir()
 	observeLocal(t, "diff staging", func() { err = c.stage(scratch) })
@@ -315,22 +321,70 @@ func TestLocalDiffAndLock(t *testing.T) {
 	if err != nil || !held {
 		t.Fatal("second lock succeeded")
 	}
-	if os.Getenv("PARLE_PROFILE_GIT_TIMES") == "" {
+	if os.Getenv("PARLE_PROFILE_DISCOVERY") == "1" {
+		g.cfg.hook = nil
 		runner := newGitRunner(g.cfg, context.Background(), g.real)
 		query := func(args ...string) string {
 			out, _, err := runner.run(g.work, append([]string{"rev-parse"}, args...)...)
 			if err != nil {
-				t.Fatal(err)
+				t.Errorf("root query: %v", err)
+				return ""
 			}
 			return string(out)
 		}
-		var pair, combined string
-		observeLocal(t, "two Git queries", func() { pair = query("--is-inside-work-tree") + query("--show-toplevel") })
-		observeLocal(t, "combined Git query", func() { combined = query("--is-inside-work-tree", "--show-toplevel") })
-		if pair != combined || !strings.HasPrefix(pair, "true\n") {
-			t.Fatal("different discovery results")
-		}
+		old := func() string { return query("--is-inside-work-tree") + query("--show-toplevel") }
+		combined := func() string { return query("--is-inside-work-tree", "--show-toplevel") }
+		compareDiscovery(t, "git", "true\n"+physical(g.work)+"\n", old, combined)
 	}
+}
+
+// Time one pair at a time. Report correctness failures outside the timers.
+func compareDiscovery[T comparable](t *testing.T, label string, want T, old, current func() T) {
+	t.Helper()
+	measure := func(query func() T) (T, time.Duration) {
+		start := time.Now()
+		got := query()
+		return got, time.Since(start)
+	}
+	for i := range 8 {
+		first, second := old, current
+		if i%2 == 1 {
+			first, second = current, old
+		}
+		a, before := measure(first)
+		b, after := measure(second)
+		if a != want || b != want {
+			t.Errorf("%s pair %d invalid: got %v and %v, want %v", label, i+1, a, b, want)
+			continue
+		}
+		if i%2 == 1 {
+			before, after = after, before
+		}
+		t.Logf("%s pair %d old %.3f new %.3f saved %.3f ms (%.2f%%)", label, i+1,
+			before.Seconds()*1000, after.Seconds()*1000, (before-after).Seconds()*1000, 100*float64(before-after)/float64(before))
+	}
+}
+
+// Previous successful discovery sequence for the measured two-level process tree.
+func separateOwnerQueries() int {
+	if pid, err := strconv.Atoi(os.Getenv("CLAUDE_PID")); err == nil && pid > 0 {
+		return pid
+	}
+	for pid := os.Getppid(); pid > 1; {
+		comm := psQuery(pid, "-o", "comm=")
+		if comm == "" {
+			return 0
+		}
+		if strings.HasPrefix(filepath.Base(comm), "codex") {
+			return pid
+		}
+		next, err := strconv.Atoi(psQuery(pid, "-o", "ppid="))
+		if err != nil || next == pid {
+			return 0
+		}
+		pid = next
+	}
+	return 0
 }
 
 func TestLocalOwnerChain(t *testing.T) {
@@ -354,37 +408,15 @@ func TestLocalOwnerChain(t *testing.T) {
 				t.Fatalf("owner %d want %d", got, want)
 			}
 		})
+		trace := strings.Split(readTrim(os.Getenv("PARLE_TEST_PS_LOG")), "\n")
+		if len(trace) != 2 || trace[0] != fmt.Sprintf("-o ppid= -o comm= -p %d", os.Getppid()) ||
+			trace[1] != fmt.Sprintf("-o ppid= -o comm= -p %d", want) {
+			t.Fatalf("unexpected ps calls: %q", trace)
+		}
 		t.Setenv("PATH", "/usr/bin:/bin")
-		observeLocal(t, "OwnerPID separate fields", func() {
-			parent := os.Getppid()
-			comm := psField(parent, "comm=")
-			next, err := strconv.Atoi(psField(parent, "ppid="))
-			if comm == "" || strings.HasPrefix(filepath.Base(comm), "codex") || err != nil || next != want ||
-				!strings.HasPrefix(filepath.Base(psField(next, "comm=")), "codex") {
-				t.Fatal("invalid ancestor query")
-			}
-		})
-		observeLocal(t, "OwnerPID combined fields", func() {
-			pid := os.Getppid()
-			for range 2 {
-				fields := strings.Fields(psField(pid, "ppid=,comm="))
-				if len(fields) < 2 {
-					t.Fatal("missing process fields")
-				}
-				if strings.HasPrefix(filepath.Base(strings.Join(fields[1:], " ")), "codex") {
-					if pid != want {
-						t.Fatal("wrong owner")
-					}
-					return
-				}
-				next, err := strconv.Atoi(fields[0])
-				if err != nil {
-					t.Fatal(err)
-				}
-				pid = next
-			}
-			t.Fatal("owner not found")
-		})
+		if os.Getenv("PARLE_PROFILE_DISCOVERY") == "1" {
+			compareDiscovery(t, "ps", want, separateOwnerQueries, OwnerPID)
+		}
 		t.Setenv("CLAUDE_PID", strconv.Itoa(os.Getpid()))
 		mine := os.Getpid()
 		observeLocal(t, "10000 PID shortcuts", func() {
@@ -418,7 +450,7 @@ func TestLocalOwnerChain(t *testing.T) {
 	t.Setenv("CLAUDE_PID", "")
 	log := filepath.Join(root, "queries")
 	t.Setenv("PARLE_TEST_PS_LOG", log)
-	wrapper := "#!/bin/sh\nout=$(/bin/ps \"$@\") || exit 1\n[ -n \"$out\" ] || exit 1\nprintf '%s\\n' \"$1 $2 $3 $4\" >> \"$PARLE_TEST_PS_LOG\"\nprintf '%s\\n' \"$out\"\n"
+	wrapper := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PARLE_TEST_PS_LOG\"\nexec /bin/ps \"$@\"\n"
 	if err = os.WriteFile(filepath.Join(root, "ps"), []byte(wrapper), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -428,10 +460,7 @@ func TestLocalOwnerChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	lines := strings.Fields(readTrim(log))
-	if len(lines) != 12 || lines[1] != "comm=" || lines[5] != "ppid=" || lines[9] != "comm=" {
-		t.Fatalf("unexpected ps trace %v", lines)
-	}
+
 	t.Log(strings.TrimSpace(string(out)))
 }
 
