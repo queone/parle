@@ -2,6 +2,36 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.29.4
+
+Added:
+- `benchmarks/reviewer-cli-audit.md` ranks ways to get an equally useful review sooner. It uses
+  the timings of completed working reviews, the installed CLI help and provider documents.
+  It made no model call.
+- The audit holds a desk check of the faster service tiers for `claude-opus-5-5` and
+  `gpt-6.3-astra` at high effort: price, request and confirm steps, account access, and a rough
+  ceiling on seconds saved. Claude fast mode costs 2x list price and has a rough ceiling of
+  88.9 s per first ask. Codex Fast costs 2x allowance or credits and has a loose ceiling of 39.1 s.
+- `plan.md` adds two ideas: report the model each reviewer actually used, and pin an explicit
+  model for each reviewer with high effort by default. Both apply to every reviewer and caller.
+
+Removed:
+- `plan.md` drops two finished performance items: the reviewer CLI audit, and request delivery
+  and reviewer process handling.
+
+Decisions:
+- Do not pursue Claude fast mode. It bills usage credits outside the subscription, and the
+  Director will not pay for usage credits.
+- Do not pursue Codex Fast. No known response field confirms the tier, and the value that
+  selects it is unknown.
+- Do not pursue inline delivery of a small attachment. It removes at most one read: about 3.0
+  to 3.7 s per Codex command and 16.6 s per average Claude turn. One pair per provider cannot
+  tell a gain this small from run-to-run variation.
+- Keep the current reviewer invocations and production defaults.
+
+Risks:
+- Provider pages show no date. Prices, plans and tier behavior can change after 2026-12-15.
+
 ## v0.29.3
 
 Changed:
