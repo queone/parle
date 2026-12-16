@@ -2,6 +2,34 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.31.3
+
+Added:
+- `Config.Env` in `internal/consult`: the environment that parle reads and gives its child processes.
+  `parle` leaves it nil, so it reads the process environment with the same calls as before.
+- With a set `Env`, the `PATH` lookup searches only absolute entries and checks execute access as
+  `exec.LookPath` does. git gets a private copy with `GIT_*` removed.
+- A consult `TestMain` points `HOME`, `XDG_CONFIG_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR` at an
+  empty throwaway folder, and fails the run if anything lands there.
+
+Changed:
+- The consult test fixtures set variables in `Config.Env`, not the process. 264 tests run in parallel,
+  and the consult tests take about 20s instead of 80s.
+- 43 tests stay serial. In consult, each mark names `OwnerPID`, `StartTime`, `CLAUDE_PID`, the working
+  folder, package state, a shared lock, or a timing bound.
+- The stalled-read build test uses a 1s limit, not 0.2s, since parallel load passed the shorter one.
+
+Decisions:
+- A test whose child processes see only its own `Env` and folders can run in parallel.
+- A test that times work against a short bound stays serial.
+
+Risks:
+- `TestEndKeepsFolderMarkedWhenArchiveFails` failed in parallel runs, likely because a child process that
+  another test starts holds a copy of the folder lock for a moment. The cause is not confirmed. The test
+  stays serial.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.31.3` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.31.2
 
 Changed:

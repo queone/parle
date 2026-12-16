@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.31.2"
+const programVersion = "0.31.3"
 
 const programName = "parle"
 

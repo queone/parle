@@ -189,7 +189,12 @@ type gitRunner struct {
 }
 
 func newGitRunner(cfg Config, ctx context.Context, path string) *gitRunner {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+	// git gets a private copy, so the filter never changes cfg.Env.
+	env := cfg.environ()
+	if env == nil {
+		env = os.Environ()
+	}
+	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
 	// Replacement refs are off, so the base that the header names is the base
 	// whose bytes git returns.
 	env = append(env, "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_NO_REPLACE_OBJECTS=1")
@@ -502,7 +507,7 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 			return nil, fmt.Errorf("read the current directory: %w", err)
 		}
 	}
-	gitPath, err := exec.LookPath("git")
+	gitPath, err := cfg.lookPath("git")
 	if err != nil {
 		return none("git is not on PATH.")
 	}
@@ -569,9 +574,9 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	if named != top {
 		return none("git names %s as the top folder, and the nearest folder that holds a .git entry is %s.", showPath(named), showPath(top))
 	}
-	if contains(cfg.StateRoot, os.TempDir()) {
+	if contains(cfg.StateRoot, cfg.tempDir()) {
 		return nil, fmt.Errorf("the temp folder %s is inside parle's state folder %s, where retirement could remove the diff; "+
-			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", os.TempDir(), cfg.StateRoot)
+			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", cfg.tempDir(), cfg.StateRoot)
 	}
 	// git runs in the top folder, so the temp folder's path must not depend
 	// on the caller's folder.
@@ -1137,7 +1142,7 @@ func (cfg Config) ownFolders(top string) (ownFolders, error) {
 	}
 	add(cfg.StateRoot)
 	near := false
-	for _, r := range append(cfg.roots(), tempRoot{resolved: physical(os.TempDir())}) {
+	for _, r := range append(cfg.roots(), tempRoot{resolved: physical(cfg.tempDir())}) {
 		near = near || below(top, r.resolved) || below(r.resolved, top)
 		if !ownTemp(r.resolved, top) {
 			own.roots = append(own.roots, r.resolved)

@@ -52,17 +52,14 @@ type tempRoot struct {
 	home bool
 }
 
-// roots lists the temp roots: os.TempDir() and /tmp, unless a test replaces
-// them. A root that does not resolve is left out.
+// roots lists the temp roots: the system temp folder and /tmp, unless a test
+// replaces them. A root that does not resolve is left out.
 func (cfg Config) roots() []tempRoot {
 	given := cfg.TempRoots
 	if given == nil {
-		given = []string{os.TempDir(), "/tmp"}
+		given = []string{cfg.tempDir(), "/tmp"}
 	}
-	home := cfg.home
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
+	home := cfg.homeDir()
 	if home != "" {
 		if r, err := filepath.EvalSymlinks(home); err == nil {
 			home = r

@@ -178,8 +178,18 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, 
 	bin := c.bin
 	if bin == "" {
 		bin = name
+		// With a set Env, the name is found on its PATH, not the process's.
+		if c.cfg.Env != nil {
+			if bin, err = c.cfg.lookPath(name); err != nil {
+				return -1, false, fmt.Errorf("start %s: %w; check that it is installed and on PATH", name, err)
+			}
+		}
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
+	if c.bin == "" {
+		cmd.Args[0] = name
+	}
+	cmd.Env = c.cfg.environ()
 	cmd.Dir = c.scratch
 	cmd.Stdin = bytes.NewReader(c.request)
 	cmd.Stdout = out
@@ -508,7 +518,7 @@ func (c reviewerCall) codexFilesystem() (string, error) {
 	}
 	folders := []string{filepath.Dir(c.bin), filepath.Dir(target)}
 	home := c.cfg.homeDir()
-	codexHome := os.Getenv("CODEX_HOME")
+	codexHome := c.cfg.getenv("CODEX_HOME")
 	if codexHome == "" && home != "" {
 		codexHome = filepath.Join(home, ".codex")
 	}
@@ -527,7 +537,7 @@ func (c reviewerCall) codexFilesystem() (string, error) {
 			bad = "is or holds the current directory " + c.cfg.Dir
 		}
 		// A read grant on a denied folder would cancel its deny.
-		for _, t := range tempFolders() {
+		for _, t := range c.cfg.tempFolders() {
 			if bad == "" && contains(f, t) {
 				bad = "is or holds the temp folder " + t
 			}
@@ -544,7 +554,7 @@ func (c reviewerCall) codexFilesystem() (string, error) {
 	// :minimal grants more than system files, such as all of /var/tmp, so the
 	// caller's own places are denied outright; the nested scratch and binary
 	// grants still apply. A deny on / would block the files a shell needs.
-	denies := tempFolders()
+	denies := c.cfg.tempFolders()
 	for _, d := range []string{c.cfg.Dir, c.cfg.StateRoot, home, codexHome} {
 		if d != "" {
 			denies = append(denies, filepath.Clean(d), physical(d))
@@ -623,21 +633,22 @@ func contains(parent, child string) bool {
 func overlaps(a, b string) bool { return contains(a, b) || contains(b, a) }
 
 // tempFolders lists the temp folders a Codex reviewer may not read.
-func tempFolders() []string {
-	return []string{"/tmp", "/private/tmp", physical(os.TempDir()), "/var/tmp", "/private/var/tmp"}
+func (cfg Config) tempFolders() []string {
+	return []string{"/tmp", "/private/tmp", physical(cfg.tempDir()), "/var/tmp", "/private/var/tmp"}
 }
 
 func (cfg Config) probeVersion(ctx context.Context, bin string) (string, error) {
-	return probeVersion(ctx, bin, cfg.probeTimeout())
+	return probeVersion(ctx, bin, cfg.probeTimeout(), cfg.environ())
 }
 
-// probeVersion runs bin --version within limit and returns its first line.
-// It fails when bin fails, prints nothing, runs past the limit, or parent is
-// cancelled.
-func probeVersion(parent context.Context, bin string, limit time.Duration) (string, error) {
+// probeVersion runs bin --version within limit, with the environment env,
+// and returns its first line. A nil env is the process's. It fails when bin
+// fails, prints nothing, runs past the limit, or parent is cancelled.
+func probeVersion(parent context.Context, bin string, limit time.Duration, env []string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--version")
+	cmd.Env = env
 	// A child left behind may hold stdout open after the kill.
 	cmd.WaitDelay = 500 * time.Millisecond
 	out, err := cmd.Output()
@@ -661,7 +672,9 @@ func probeVersion(parent context.Context, bin string, limit time.Duration) (stri
 func (cfg Config) archiveCodex(bin, id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), archiveLimit)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "archive", id).CombinedOutput()
+	cmd := exec.CommandContext(ctx, bin, "archive", id)
+	cmd.Env = cfg.environ()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if msg != "" {

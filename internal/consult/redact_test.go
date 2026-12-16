@@ -244,8 +244,8 @@ func TestMaskCountsAllNineKinds(t *testing.T) {
 		"openai-key": 1, "slack-token": 1, "google-api-key": 1, "stripe-key": 1, "private-key": 1})
 }
 
+//gavel:serial times masking against a 5s bound, which the load of parallel tests can pass
 func TestMaskScanTimeGrowsWithInputSize(t *testing.T) {
-	t.Parallel()
 	for _, prefix := range []string{
 		"sk-proj-", "xoxb-", " sk-proj-short", " xoxb-short", " SecretAccessKey=short",
 		" SecretAccessKey=" + strings.Repeat("Q", 41), " AKIA" + strings.Repeat("Q", 17),

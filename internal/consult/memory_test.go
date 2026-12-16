@@ -41,15 +41,15 @@ func memEnvOn(t *testing.T, e *fakeEnv) *memEnv {
 	m.cfg.Diff = true
 	m.cfg.Asks = 50
 	m.cfg.Stderr = m.stderr
-	m.dir = claudeDir(e.work)
+	m.dir = claudeDir(e, e.work)
 	mkdirs(t, m.dir)
 	return m
 }
 
 // claudeDir is the Claude memory folder for a project path, below the
 // test's $CLAUDE_CONFIG_DIR.
-func claudeDir(project string) string {
-	return filepath.Join(physical(os.Getenv("CLAUDE_CONFIG_DIR")), "projects", projectName(physical(project)), "memory")
+func claudeDir(e *fakeEnv, project string) string {
+	return filepath.Join(physical(e.getenv("CLAUDE_CONFIG_DIR")), "projects", projectName(physical(project)), "memory")
 }
 
 func mkdirs(t *testing.T, dir string) {
@@ -170,8 +170,8 @@ func skipAsRoot(t *testing.T) {
 
 const nameEach = "name each one in your report to your user"
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestFirstAskListsEachMemoryFile(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "index-bytes\n")
 	m.put("notes/user.md", "note-bytes\n")
@@ -186,8 +186,8 @@ func TestFirstAskListsEachMemoryFile(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestMemoryLinesGoToStderrAfterTheReviewerLine(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "secret-memory-bytes\n")
 	check := func(name, stderr string) {
@@ -215,8 +215,8 @@ func TestMemoryLinesGoToStderrAfterTheReviewerLine(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestRecordHoldsEachFilesSizeAndTime(t *testing.T) {
+	t.Parallel()
 	for _, form := range []string{"ANSWER", "stdout"} {
 		t.Run(form, func(t *testing.T) {
 			m := newMemEnv(t)
@@ -257,8 +257,8 @@ func TestRecordHoldsEachFilesSizeAndTime(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestUnchangedMemoryIsListedOnce(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "index\n")
 	m.ask()
@@ -275,8 +275,8 @@ func TestUnchangedMemoryIsListedOnce(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestSizeTimeAndNewFilesAreListed(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	size, touched := m.put("size.md", "four"), m.put("time.md", "same-bytes")
 	m.put("same.md", "untouched")
@@ -298,8 +298,8 @@ func TestSizeTimeAndNewFilesAreListed(t *testing.T) {
 	wantListed(t, m.ask(), "new.md", "size.md", "time.md")
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestRemovedFileThatReturnsIsListed(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	path := m.put("gone.md", "same-bytes")
 	m.put("stays.md", "x")
@@ -334,15 +334,15 @@ func TestRemovedFileThatReturnsIsListed(t *testing.T) {
 	wantListed(t, m.ask(), "gone.md", "stays.md")
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestChangeDuringTheReviewIsListedByTheNextAsk(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	path := m.put("MEMORY.md", "the first bytes of the index\n")
 	m.ask()
 	// The fake reviewer rewrites the file while it runs.
-	t.Setenv("FAKE_MUTATE", path)
+	m.setenv("FAKE_MUTATE", path)
 	wantListed(t, m.ask())
-	t.Setenv("FAKE_MUTATE", "")
+	m.setenv("FAKE_MUTATE", "")
 	if readTrim(path) != "changed" {
 		t.Fatal("fixture: the reviewer did not change the file")
 	}
@@ -353,8 +353,8 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout is closed") }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestFailedAskListsTheFilesAndKeepsTheRecord(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	path := m.put("MEMORY.md", "one\n")
 	m.ask()
@@ -373,10 +373,10 @@ func TestFailedAskListsTheFilesAndKeepsTheRecord(t *testing.T) {
 			t.Errorf("%s: the record changed:\n%s", name, got)
 		}
 	}
-	t.Setenv("FAKE_FAIL_CODEX", "1")
+	m.setenv("FAKE_FAIL_CODEX", "1")
 	_, err := m.try()
 	check("a reviewer that fails", err, "codex stopped with status 3")
-	t.Setenv("FAKE_FAIL_CODEX", "")
+	m.setenv("FAKE_FAIL_CODEX", "")
 
 	failing := m.cfg
 	failing.write = func(*os.File, []byte) error { return errors.New("disk full") }
@@ -394,8 +394,8 @@ func TestFailedAskListsTheFilesAndKeepsTheRecord(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestFallbackPrintsTheMemoryLinesOnce(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	path := m.put("MEMORY.md", "the bytes before any reviewer started\n")
 	before := entryOf(t, path)
@@ -404,8 +404,8 @@ func TestFallbackPrintsTheMemoryLinesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = entryOf(t, path)
-	t.Setenv("FAKE_FAIL_CODEX", "1")
-	t.Setenv("FAKE_MUTATE", path)
+	m.setenv("FAKE_FAIL_CODEX", "1")
+	m.setenv("FAKE_MUTATE", path)
 	var out bytes.Buffer
 	if err := AskStream(context.Background(), m.cfg, m.caller, "", "", []byte("Review.\n"), &out); err != nil {
 		t.Fatal(err)
@@ -426,8 +426,8 @@ func TestFallbackPrintsTheMemoryLinesOnce(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestAskThatStartsNoReviewerPrintsNoMemoryLine(t *testing.T) {
+	t.Parallel()
 	g := newGitEnv(t)
 	m := memEnvOn(t, g.fakeEnv)
 	path := m.put("MEMORY.md", "one\n")
@@ -465,9 +465,9 @@ func TestAskThatStartsNoReviewerPrintsNoMemoryLine(t *testing.T) {
 
 	check("a missing -f file", m.cfg, m.caller, "codex", "missing.md", "missing.md")
 
-	t.Setenv("FAKE_GIT_FAIL", "diff-index")
+	m.setenv("FAKE_GIT_FAIL", "diff-index")
 	check("a stop in the diff build", m.cfg, m.caller, "codex", "git diff-index failed")
-	t.Setenv("FAKE_GIT_FAIL", "")
+	m.setenv("FAKE_GIT_FAIL", "")
 
 	for _, name := range []string{"claude", "codex"} {
 		if err := os.Remove(filepath.Join(m.bin, name)); err != nil {
@@ -477,8 +477,8 @@ func TestAskThatStartsNoReviewerPrintsNoMemoryLine(t *testing.T) {
 	check("no reviewer on PATH", m.cfg, mustCaller(t, "claude:fresh"), "", "neither codex nor claude is on PATH")
 }
 
-//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestClaudeFolderComesFromTheMainWorkingTree(t *testing.T) {
+	t.Parallel()
 	g := newGitEnv(t)
 	m := memEnvOn(t, g.fakeEnv)
 	m.put("MEMORY.md", "index\n")
@@ -499,7 +499,7 @@ func TestClaudeFolderComesFromTheMainWorkingTree(t *testing.T) {
 		t.Errorf("from a linked worktree: %s", stderr)
 	}
 	// Without $CLAUDE_CONFIG_DIR, the folder is below ~/.claude.
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	m.setenv("CLAUDE_CONFIG_DIR", "")
 	m.cfg.home = filepath.Join(m.root, "home")
 	inHome := filepath.Join(realPath(t, m.root), "home", ".claude", "projects", projectName(realPath(t, m.work)), "memory")
 	putFile(t, filepath.Join(inHome, "home.md"), "x")
@@ -510,18 +510,18 @@ func TestClaudeFolderComesFromTheMainWorkingTree(t *testing.T) {
 	wantListed(t, stderr, "home.md")
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestClaudeFolderOutsideGitAndByName(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.cfg.Dir = filepath.Join(m.work, "sub")
 	mkdirs(t, m.cfg.Dir)
-	here := claudeDir(m.cfg.Dir)
+	here := claudeDir(m.fakeEnv, m.cfg.Dir)
 	putFile(t, filepath.Join(here, "here.md"), "x")
 	if stderr := m.ask(); !strings.Contains(stderr, " new or changed in "+here+"; ") {
 		t.Errorf("outside git, the folder does not come from the current directory: %s", stderr)
 	}
 	for _, name := range []string{"my_proj-1", "con", strings.Repeat("n", 64)} {
-		t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", name)
+		m.setenv("CLAUDE_CODE_PROJECT_DIR_NAME", name)
 		named := filepath.Join(filepath.Dir(filepath.Dir(here)), name, "memory")
 		putFile(t, filepath.Join(named, "named.md"), "x")
 		stderr := m.ask()
@@ -532,22 +532,22 @@ func TestClaudeFolderOutsideGitAndByName(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestProjectNameVariableIsIgnoredWhenItMayNotApply(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("derived.md", "x")
 	projects := filepath.Dir(filepath.Dir(m.dir))
 	for i, name := range []string{"../x", "two words", strings.Repeat("n", 65)} {
-		t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", name)
+		m.setenv("CLAUDE_CODE_PROJECT_DIR_NAME", name)
 		m.put(fmt.Sprintf("new-%d.md", i), "x")
 		if stderr := m.ask(); !strings.Contains(stderr, " new or changed in "+m.dir+"; ") {
 			t.Errorf("the name %q was not ignored: %s", name, stderr)
 		}
 	}
 	// A valid name counts only with $CLAUDE_CONFIG_DIR set.
-	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "valid")
+	m.setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "valid")
 	putFile(t, filepath.Join(projects, "valid", "memory", "named.md"), "x")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	m.setenv("CLAUDE_CONFIG_DIR", "")
 	m.cfg.home = filepath.Join(m.root, "home")
 	home := filepath.Join(realPath(t, m.root), "home", ".claude", "projects")
 	putFile(t, filepath.Join(home, "valid", "memory", "named.md"), "x")
@@ -560,8 +560,8 @@ func TestProjectNameVariableIsIgnoredWhenItMayNotApply(t *testing.T) {
 	wantListed(t, stderr, "derived.md")
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestPathTooLongForAProjectName(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "x")
 	m.cfg.Dir = filepath.Join(m.work, strings.Repeat("a", 120), strings.Repeat("b", 120))
@@ -572,8 +572,8 @@ func TestPathTooLongForAProjectName(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestMissingMemoryFolderIsNamed(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	if err := os.Remove(m.dir); err != nil {
 		t.Fatal(err)
@@ -589,12 +589,12 @@ func TestMissingMemoryFolderIsNamed(t *testing.T) {
 func (m *memEnv) codexEnv() (v1, v2 string) {
 	m.t.Helper()
 	m.caller = mustCaller(m.t, "codex:c1")
-	home := physical(os.Getenv("CODEX_HOME"))
+	home := physical(m.getenv("CODEX_HOME"))
 	return filepath.Join(home, "memories"), filepath.Join(home, "memories_v2")
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestFolderThatParleMayNotList(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
 	// locked is the folder that parle may not list, with the mode that keeps
 	// parle out, and open a changed file in the folder beside it.
@@ -688,8 +688,8 @@ func TestFolderThatParleMayNotList(t *testing.T) {
 	})
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestSymlinkedMemoryFolderIsNotChecked(t *testing.T) {
+	t.Parallel()
 	project := func(m *memEnv) string { return filepath.Dir(m.dir) }
 	projects := func(m *memEnv) string { return filepath.Dir(filepath.Dir(m.dir)) }
 	// move puts a symlink where a folder was.
@@ -764,8 +764,8 @@ func TestSymlinkedMemoryFolderIsNotChecked(t *testing.T) {
 
 const sharedStore = "every project that uses this Codex home shares this store"
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestCodexStoresAreListedAsShared(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	v1, v2 := m.codexEnv()
 	putFile(t, filepath.Join(v1, "MEMORY.md"), "x")
@@ -787,7 +787,7 @@ func TestCodexStoresAreListedAsShared(t *testing.T) {
 		t.Errorf("a Codex caller got a line on a Claude folder: %s", stderr)
 	}
 	// Without $CODEX_HOME, the stores are below ~/.codex.
-	t.Setenv("CODEX_HOME", "")
+	m.setenv("CODEX_HOME", "")
 	m.cfg.home = filepath.Join(m.root, "home")
 	inHome := filepath.Join(realPath(t, m.root), "home", ".codex", "memories")
 	putFile(t, filepath.Join(inHome, "home.md"), "x")
@@ -796,8 +796,8 @@ func TestCodexStoresAreListedAsShared(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestMissingCodexStores(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	v1, v2 := m.codexEnv()
 	want := []string{"parle: found no memory folder at " + v1 + " or " + v2 + "; the agent's memory may be off or kept elsewhere"}
@@ -837,8 +837,8 @@ var (
 	others   = []string{"MEMORY.md", "memory_summary.md", "notes.md", "skills/deploy/SKILL.md", "skills/raw_memories.md"}
 )
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestCodexStoreSkipsWhatCodexWritesItself(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	v1, v2 := m.codexEnv()
 	for _, store := range []string{v1, v2} {
@@ -850,8 +850,8 @@ func TestCodexStoreSkipsWhatCodexWritesItself(t *testing.T) {
 	wantListed(t, m.ask(), slices.Concat(want, want)...)
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestListingTakesRegularFilesAtAnyDepth(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	outside := putFile(t, filepath.Join(m.root, "outside.md"), "outside-bytes")
 	for _, name := range slices.Concat(ownFiles, others, []string{"a/b/c/d/deep.md", ".hidden.md", ".git/config", "a/.cache/x.md"}) {
@@ -870,8 +870,8 @@ func TestListingTakesRegularFilesAtAnyDepth(t *testing.T) {
 	wantListed(t, m.ask(), want...)
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestListingOpensNoMemoryFile(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
 	m := newMemEnv(t)
 	files := []string{m.put("MEMORY.md", "12345"), m.put("deep/note.md", "1234567")}
@@ -953,11 +953,11 @@ func everyKind(t *testing.T, m *memEnv, file string) map[string]string {
 	return kinds
 }
 
-//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestControlCharactersAreQuoted(t *testing.T) {
+	t.Parallel()
 	e := newFakeEnv(t)
 	config := filepath.Join(e.root, "con\nfig")
-	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	e.setenv("CLAUDE_CONFIG_DIR", config)
 	e.cfg.StateRoot = filepath.Join(e.root, "sta\nte")
 	m := memEnvOn(t, e)
 	quoted := strconv.Quote(m.dir)
@@ -991,8 +991,8 @@ func TestControlCharactersAreQuoted(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestSixtyMemoryFilesAreAllNamed(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	var want []string
 	for i := range 60 {
@@ -1026,8 +1026,8 @@ func reviewerInputs(t *testing.T, e *fakeEnv) string {
 	return all.String()
 }
 
-//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestMemoryReportReachesNoReviewer(t *testing.T) {
+	t.Parallel()
 	g := newGitEnv(t)
 	g.write("work.txt", "changed-work-bytes\n")
 	g.cfg.StateRoot = filepath.Join(g.work, "state")
@@ -1051,8 +1051,8 @@ func TestMemoryReportReachesNoReviewer(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestStateFolderAtATreesTopGetsNoMemoryReport(t *testing.T) {
+	t.Parallel()
 	// own is a file of the project's that holds a record byte for byte.
 	const own = "{\n  \"version\": 1,\n  \"folders\": {}\n}\n"
 	if _, _, state := loadMemoryRecord(putFile(t, filepath.Join(t.TempDir(), memoryRecordFile), own)); state != recordRead {
@@ -1122,8 +1122,8 @@ func TestStateFolderAtATreesTopGetsNoMemoryReport(t *testing.T) {
 	})
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestRecordThatParleCannotReadIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	for name, content := range map[string]string{
 		"not JSON":              "these are a project's own bytes\n",
 		"another version":       `{"version":2,"folders":{}}` + "\n",
@@ -1182,8 +1182,8 @@ func TestRecordThatParleCannotReadIsLeftAlone(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestRecordPathThatIsNoRegularFileIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "x")
 	// A valid record elsewhere, which a symlink at the record's path names.
@@ -1226,8 +1226,8 @@ func TestRecordPathThatIsNoRegularFileIsLeftAlone(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestFileThatTakesTheRecordsNameIsNotReplaced(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "x")
 	const theirs = "a file that appeared during the ask\n"
@@ -1248,8 +1248,8 @@ func TestFileThatTakesTheRecordsNameIsNotReplaced(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestRecordReplacedDuringTheSaveIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	path := m.put("MEMORY.md", "one")
 	m.ask()
@@ -1270,15 +1270,15 @@ func TestRecordReplacedDuringTheSaveIsLeftAlone(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestStateFolderThatBecomesATreesTopGetsNoRecord(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "x")
 	m.ask()
 	saved := m.recordBytes()
 	m.put("second.md", "x")
 	// The fake reviewer makes a .git entry in the state folder while it runs.
-	t.Setenv("FAKE_MUTATE", filepath.Join(m.cfg.StateRoot, ".git"))
+	m.setenv("FAKE_MUTATE", filepath.Join(m.cfg.StateRoot, ".git"))
 	stderr := m.ask()
 	wantListed(t, stderr, "second.md")
 	if n := strings.Count(stderr, "parle: could not save the memory record "+m.recordPath()+": the state folder is now a working tree's top folder"); n != 1 {
@@ -1328,8 +1328,8 @@ func TestMainWorkTreeFollowsGitsOwnFiles(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestNameThatIsNotValidUTF8IsListedByEachAsk(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("plain.md", "x")
 	if err := os.WriteFile(filepath.Join(m.dir, "bad\xff.md"), []byte("x"), 0o644); err != nil {
@@ -1342,8 +1342,8 @@ func TestNameThatIsNotValidUTF8IsListedByEachAsk(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestRecordThatCannotBePutInPlaceFailsNoAsk(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	path := m.put("MEMORY.md", "one")
 	m.ask()
@@ -1372,8 +1372,8 @@ func TestRecordThatCannotBePutInPlaceFailsNoAsk(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestOtherCommandsLeaveTheRecordAlone(t *testing.T) {
+	t.Parallel()
 	for _, existing := range []bool{true, false} {
 		t.Run(fmt.Sprintf("existing=%v", existing), func(t *testing.T) {
 			m := newMemEnv(t)
@@ -1422,8 +1422,8 @@ func TestOtherCommandsLeaveTheRecordAlone(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestCallersShareOneRecord(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("MEMORY.md", "x")
 	wantListed(t, m.ask(), "MEMORY.md")
@@ -1433,8 +1433,8 @@ func TestCallersShareOneRecord(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH and other environment variables through newMemEnv
 func TestRecordKeepsTheFoldersOfOtherCallers(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	m.put("claude.md", "x")
 	claude := m.caller
@@ -1448,7 +1448,7 @@ func TestRecordKeepsTheFoldersOfOtherCallers(t *testing.T) {
 	m.caller = claude
 	m.cfg.Dir = filepath.Join(m.work, "other")
 	mkdirs(t, m.cfg.Dir)
-	putFile(t, filepath.Join(claudeDir(m.cfg.Dir), "other.md"), "x")
+	putFile(t, filepath.Join(claudeDir(m.fakeEnv, m.cfg.Dir), "other.md"), "x")
 	wantListed(t, m.ask(), "other.md")
 	m.cfg.Dir = m.work
 	for _, caller := range []Caller{claude, codex} {
@@ -1460,8 +1460,8 @@ func TestRecordKeepsTheFoldersOfOtherCallers(t *testing.T) {
 	}
 }
 
-//gavel:serial sets PATH, HOME and other environment variables through newMemEnv and newGitEnv
 func TestMemoryLinesUsePlainWords(t *testing.T) {
+	t.Parallel()
 	m := newMemEnv(t)
 	var lines []string
 	for _, stderr := range everyKind(t, m, "notes.md") {
@@ -1477,9 +1477,9 @@ func TestMemoryLinesUsePlainWords(t *testing.T) {
 	putFile(t, filepath.Join(v2, "notes.md"), "x")
 	lines = append(lines, memoryLines(m.ask())...)
 	// No home folder, and no variable that names a folder.
-	t.Setenv("HOME", "")
-	t.Setenv("CODEX_HOME", "")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	m.setenv("HOME", "")
+	m.setenv("CODEX_HOME", "")
+	m.setenv("CLAUDE_CONFIG_DIR", "")
 	lines = append(lines, memoryLines(m.ask())...)
 	m.caller = mustCaller(t, "claude:m1")
 	lines = append(lines, memoryLines(m.ask())...)

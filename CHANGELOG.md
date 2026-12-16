@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.31.3 | AC46 Pass the environment to consult via Config and run its tests in parallel |
 | 0.31.2 | AC45 Adopt the gavel v0.34.0 build and run pure tests in parallel |
 | 0.31.1 | AC44 Update gavel shared files to v0.33.1 |
 | 0.31.0 | AC43 Restructure the README around the basics and move details to arch.md |

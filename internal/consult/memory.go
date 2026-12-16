@@ -233,7 +233,7 @@ func (cfg Config) scanMemory(caller Caller) *memoryScan {
 		}
 		s.add(f, lines, rec, false)
 	case "codex":
-		home := os.Getenv("CODEX_HOME")
+		home := cfg.getenv("CODEX_HOME")
 		if home == "" {
 			if cfg.homeDir() == "" {
 				s.line("found no memory folder: the home folder is unknown")
@@ -417,7 +417,7 @@ var projectDirName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // documents place it: <config>/projects/<project>/memory. dir is the
 // caller's directory, and top its working tree's top folder, or "".
 func (cfg Config) claudeMemory(dir, top string) (base string, parts []string, problem string) {
-	config := os.Getenv("CLAUDE_CONFIG_DIR")
+	config := cfg.getenv("CLAUDE_CONFIG_DIR")
 	named := config != ""
 	if !named {
 		if cfg.homeDir() == "" {
@@ -426,7 +426,7 @@ func (cfg Config) claudeMemory(dir, top string) (base string, parts []string, pr
 		config = filepath.Join(cfg.homeDir(), ".claude")
 	}
 	project := ""
-	if name := os.Getenv("CLAUDE_CODE_PROJECT_DIR_NAME"); named && projectDirName.MatchString(name) {
+	if name := cfg.getenv("CLAUDE_CODE_PROJECT_DIR_NAME"); named && projectDirName.MatchString(name) {
 		project = name
 	}
 	if project == "" {

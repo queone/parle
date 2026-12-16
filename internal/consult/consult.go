@@ -16,7 +16,6 @@ import (
 	"maps"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -187,6 +186,9 @@ type Config struct {
 	Window time.Duration
 	// Effort is a reviewer's effort level; "" means DefaultEffort.
 	Effort string
+	// Env is the environment that parle reads and gives its child processes.
+	// nil means the process environment.
+	Env []string
 	// Dir is the caller's current directory. A relative -f path resolves
 	// against it, and a named file below it is staged under files/.
 	Dir string
@@ -247,6 +249,9 @@ type Config struct {
 func (cfg Config) homeDir() string {
 	if cfg.home != "" {
 		return cfg.home
+	}
+	if cfg.Env != nil {
+		return cfg.getenv("HOME")
 	}
 	home, _ := os.UserHomeDir()
 	return home
@@ -700,7 +705,7 @@ const (
 // folder that cannot be locked is removed, and the call stops.
 func (cfg Config) privateTemp(prefix, what string) (dir string, lock *os.File, err error) {
 	err = cfg.withFolderLock(func() error {
-		made, err := os.MkdirTemp("", prefix)
+		made, err := os.MkdirTemp(cfg.tempDir(), prefix)
 		if err != nil {
 			return fmt.Errorf("create a private folder for %s: %w; check TMPDIR", what, err)
 		}
@@ -769,9 +774,9 @@ func (cfg Config) captureFiles(names []string) (_ *capture, err error) {
 	if len(names) == 0 {
 		return &capture{}, nil
 	}
-	if contains(cfg.StateRoot, os.TempDir()) {
+	if contains(cfg.StateRoot, cfg.tempDir()) {
 		return nil, fmt.Errorf("the temp folder %s is inside parle's state folder %s, where retirement could remove shared files; "+
-			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", os.TempDir(), cfg.StateRoot)
+			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", cfg.tempDir(), cfg.StateRoot)
 	}
 	base := cfg.Dir
 	if base == "" {
@@ -1003,12 +1008,6 @@ func otherType(t string) string {
 		return "codex"
 	}
 	return "claude"
-}
-
-// onPath reports whether the reviewer CLI can be started.
-func onPath(name string) bool {
-	_, err := exec.LookPath(name)
-	return err == nil
 }
 
 // readRequest reads the request file once, so every reviewer gets the same bytes.
@@ -1372,8 +1371,8 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 		return prev, err
 	}
 	other, own := otherType(caller.Type), caller.Type
-	if !onPath(other) {
-		if !onPath(own) {
+	if !cfg.onPath(other) {
+		if !cfg.onPath(own) {
 			return "", fmt.Errorf("neither %s nor %s is on PATH; install one of them, or pass REVIEWER", other, own)
 		}
 		cfg.note("parle: %s is not on PATH; asking a fresh %s session instead\n", other, own)
@@ -1384,7 +1383,7 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 	spec.reviewer = other
 	ran, err := askOnce(cfg, caller, spec)
 	// A cancelled ask keeps its session for the next ask to resume.
-	if err == nil || !ran || isLimit(err) || (spec.ctx != nil && spec.ctx.Err() != nil) || !onPath(own) {
+	if err == nil || !ran || isLimit(err) || (spec.ctx != nil && spec.ctx.Err() != nil) || !cfg.onPath(own) {
 		return other, err
 	}
 	// The ask goes on, so the retired-session line belongs on stderr.
@@ -1429,7 +1428,7 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 		}
 	}
 	for _, name := range []string{own, other} {
-		if !onPath(name) {
+		if !cfg.onPath(name) {
 			return Comparison{}, fmt.Errorf("%s is not on PATH; parle compare needs both claude and codex", name)
 		}
 	}
@@ -1684,7 +1683,7 @@ func (cfg Config) pinBinary(ctx context.Context, who, dir, reviewer string, resu
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	found, err := exec.LookPath(reviewer)
+	found, err := cfg.lookPath(reviewer)
 	if err != nil {
 		return "", "", fmt.Errorf("%s is not on PATH: %w; install it or pass the other REVIEWER", reviewer, err)
 	}
