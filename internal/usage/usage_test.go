@@ -22,6 +22,7 @@ func samplePage() Page {
 }
 
 func TestRenderPlainLayout(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	if err := Render(&b, samplePage(), false); err != nil {
 		t.Fatal(err)
@@ -68,6 +69,7 @@ Examples
 }
 
 func TestRenderColorsNameDescriptionURLAndHeadings(t *testing.T) {
+	t.Parallel()
 	var b strings.Builder
 	if err := Render(&b, samplePage(), true); err != nil {
 		t.Fatal(err)
@@ -84,6 +86,7 @@ func TestRenderColorsNameDescriptionURLAndHeadings(t *testing.T) {
 	}
 }
 
+//gavel:serial sets NO_COLOR and TERM
 func TestColorEnabledNeedsATerminal(t *testing.T) {
 	f, err := os.CreateTemp(t.TempDir(), "out")
 	if err != nil {

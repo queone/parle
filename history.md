@@ -2,6 +2,29 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.31.2
+
+Changed:
+- The shared build moves to gavel v0.34.0. It pins Go from `go.mod` and checks that each top-level
+  test calls `t.Parallel()` or has a `//gavel:serial` mark with a reason. `parle` commands and
+  defaults are unchanged.
+- 39 tests run in parallel: help and doc text, parsers, credential masking and help rendering.
+- 265 tests stay serial. Each mark names what the test changes: environment variables, the working
+  folder, or signals to child processes.
+
+Deferred:
+- Pass settings to the code under test, so the tests serial for `t.Setenv` can run in parallel.
+  It changes product code, so `plan.md` holds it as an idea for its own plan.
+
+Decisions:
+- A test that only reads a repository file that no test writes can run in parallel. Shared fixed
+  paths, such as the real home folder, need a serial mark.
+
+Risks:
+- `./build.sh --help` now needs the pinned gavel in its cache, or Go and the network to install it.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.31.2` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.31.1
 
 Changed:

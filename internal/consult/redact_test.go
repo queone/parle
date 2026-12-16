@@ -10,6 +10,7 @@ import (
 )
 
 func TestMaskCredentialFormats(t *testing.T) {
+	t.Parallel()
 	short := strings.Repeat("A", 20)
 	long := strings.Repeat("Q", 40)
 	for _, tc := range []struct{ kind, token string }{
@@ -65,6 +66,7 @@ func checkMask(t *testing.T, original, want string, counts maskCounts) {
 
 // The former fuzz seeds, with the output recorded from the masker in v0.29.4.
 func TestMaskEdgeCases(t *testing.T) {
+	t.Parallel()
 	value := strings.Repeat("Q", 40)
 	key := "ghp_" + value
 	aws := "AKIA" + value[:16]
@@ -117,6 +119,7 @@ func TestMaskEdgeCases(t *testing.T) {
 // Source lines that hold credential-like words but no credential mask
 // nothing, at the start, end or throughout 64 KiB; one long token masks once.
 func TestMaskLongInputs(t *testing.T) {
+	t.Parallel()
 	line := "  endpoint_url := config.Get(\"api_url\"); // sk-test and ghp_short\n"
 	source := strings.Repeat(line, (65536+len(line)-1)/len(line))[:65536]
 	late := source[:len(source)-len(" // success")] + " // success"
@@ -128,6 +131,7 @@ func TestMaskLongInputs(t *testing.T) {
 }
 
 func TestMaskResultOwnership(t *testing.T) {
+	t.Parallel()
 	for _, input := range [][]byte{nil, {}, []byte("plain"), []byte(" ghp_" + strings.Repeat("A", 36))} {
 		original := bytes.Clone(input)
 		got, counts := maskSecrets(input)
@@ -145,6 +149,7 @@ func TestMaskResultOwnership(t *testing.T) {
 }
 
 func TestMaskPrivateKeyLines(t *testing.T) {
+	t.Parallel()
 	token := "ghp_" + strings.Repeat("A", 36)
 	for _, br := range []string{"\n", "\r\n", `\n`, `\r\n`} {
 		for _, indent := range []string{"", "  "} {
@@ -176,6 +181,7 @@ func TestMaskPrivateKeyLines(t *testing.T) {
 }
 
 func TestMaskCountsAcrossFormats(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("Z", 40)
 	input := strings.Join([]string{
 		"ASIA" + long[:16], "SecretAccessKey=" + long, "gho_" + long, "sk-ant-" + long,
@@ -191,6 +197,7 @@ func TestMaskCountsAcrossFormats(t *testing.T) {
 }
 
 func TestMaskSlackGoogleAndStripeKeys(t *testing.T) {
+	t.Parallel()
 	letters := strings.Repeat("b", 40)
 	google := func(fill string) string { return "AIza" + strings.Repeat(fill, 17) + "x" }
 	for _, tc := range []struct{ kind, token string }{
@@ -220,6 +227,7 @@ func TestMaskSlackGoogleAndStripeKeys(t *testing.T) {
 }
 
 func TestMaskCountsAllNineKinds(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("Z", 40)
 	slack := "xoxb-" + long[:24]
 	input := strings.Join([]string{
@@ -237,6 +245,7 @@ func TestMaskCountsAllNineKinds(t *testing.T) {
 }
 
 func TestMaskScanTimeGrowsWithInputSize(t *testing.T) {
+	t.Parallel()
 	for _, prefix := range []string{
 		"sk-proj-", "xoxb-", " sk-proj-short", " xoxb-short", " SecretAccessKey=short",
 		" SecretAccessKey=" + strings.Repeat("Q", 41), " AKIA" + strings.Repeat("Q", 17),

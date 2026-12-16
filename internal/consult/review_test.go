@@ -220,6 +220,7 @@ func (g *gitEnv) tempFolders() []string {
 	return found
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffHoldsChangedDeletedAndNewFiles(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\ntwo\nthree\n")
@@ -245,6 +246,7 @@ func TestDiffHoldsChangedDeletedAndNewFiles(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffLeavesOutIgnoredFilesAndStagedOnlyLines(t *testing.T) {
 	g := newGitEnv(t)
 	g.write(".gitignore", "*.log\n")
@@ -279,6 +281,7 @@ func TestDiffLeavesOutIgnoredFilesAndStagedOnlyLines(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestHeaderAndStderrNameTheDiff(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\n")
@@ -353,6 +356,7 @@ func (g *gitEnv) hideGit() {
 	g.t.Setenv("PATH", g.bin)
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffRootUnusualPath(t *testing.T) {
 	g := newGitEnv(t)
 	root := filepath.Join(g.root, "working tree\twith\nlines\n")
@@ -368,6 +372,7 @@ func TestDiffRootUnusualPath(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffRootQueryFailures(t *testing.T) {
 	for _, mode := range []string{"partial", "failed", "cancelled", "replaced"} {
 		t.Run(mode, func(t *testing.T) {
@@ -407,6 +412,7 @@ func TestDiffRootQueryFailures(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 	cases := map[string]struct {
 		setup func(g *gitEnv)
@@ -468,6 +474,7 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestCleanTreeGivesItsReasonAndNoPartialLine(t *testing.T) {
 	for _, name := range []string{"a clean tree", "a change in a skip-worktree file only"} {
 		t.Run(name, func(t *testing.T) {
@@ -501,6 +508,7 @@ func TestCleanTreeGivesItsReasonAndNoPartialLine(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestStagedChangeOfASkippedFileSendsNoByteOnDisk(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("skip.txt", "old\n")
@@ -524,6 +532,7 @@ func TestStagedChangeOfASkippedFileSendsNoByteOnDisk(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv and changes the working folder
 func TestRelativeTempFolderStillServesParlesIndexCopy(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("skip.txt", "old\n")
@@ -566,6 +575,7 @@ func TestRelativeTempFolderStillServesParlesIndexCopy(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestIndexCopyMustKeepItsDate(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "changed\n")
@@ -576,6 +586,7 @@ func TestIndexCopyMustKeepItsDate(t *testing.T) {
 	g.stopped("cannot keep the date that parle gives its copy of git's index; point TMPDIR at another volume")
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestUnreadableFileAsNewAsTheIndexIsNamed(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root can read every file")
@@ -617,6 +628,7 @@ func unreadableAsNewAsTheIndex(t *testing.T, lock func(file string) (path, reaso
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestRepositoryWithNoCommitDiffsAgainstTheEmptyTree(t *testing.T) {
 	g := newGitEnv(t)
 	if err := os.RemoveAll(filepath.Join(g.work, ".git")); err != nil {
@@ -677,6 +689,7 @@ func (g *gitEnv) stopped(want string) error {
 	return err
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestGitFailureStopsTheAsk(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\n")
@@ -726,6 +739,7 @@ func TestGitFailureStopsTheAsk(t *testing.T) {
 	})
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestCallerBaseComparesDirectlyWithWorkingTree(t *testing.T) {
 	g := newGitEnv(t)
 	g.git("switch", "-c", "side")
@@ -756,6 +770,7 @@ func TestCallerBaseComparesDirectlyWithWorkingTree(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestBaseRevisionFailuresAndCleanComparison(t *testing.T) {
 	for _, base := range []string{"missing", "HEAD:request.md", "HEAD^{tree}", "^HEAD"} {
 		t.Run(base, func(t *testing.T) {
@@ -786,6 +801,7 @@ func TestBaseRevisionFailuresAndCleanComparison(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestBaseDeletionAndUntrackedReplacement(t *testing.T) {
 	for _, base := range []string{"", "HEAD"} {
 		g := newGitEnv(t)
@@ -806,6 +822,7 @@ func TestBaseDeletionAndUntrackedReplacement(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestBaseCaseOnlyRename(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("Old", "before\n")
@@ -823,6 +840,7 @@ func TestBaseCaseOnlyRename(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestBaseWithMissingPromisedObjects(t *testing.T) {
 	for _, object := range []string{"HEAD:old", "HEAD^{tree}"} {
 		t.Run(object, func(t *testing.T) {
@@ -869,6 +887,7 @@ func TestBaseWithMissingPromisedObjects(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestAggregateSourceLimit(t *testing.T) {
 	if defaultSourceLimit != 104857600 {
 		t.Fatal(defaultSourceLimit)
@@ -895,6 +914,7 @@ func TestAggregateSourceLimit(t *testing.T) {
 }
 
 func TestSourceBudgetBoundsDiskAndBlobReads(t *testing.T) {
+	t.Parallel()
 	reader := strings.NewReader(strings.Repeat("x", 100))
 	budget := sourceBudget{limit: 5, remaining: 5}
 	if err := budget.consume(io.LimitReader(reader, 2), func(r io.Reader) error {
@@ -922,6 +942,7 @@ type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestGrowingFileDuringTimestampCheckStopsAsk(t *testing.T) {
 	g := newGitEnv(t)
 	// Keep the unchanged request out of the timestamp check.
@@ -950,6 +971,7 @@ func TestGrowingFileDuringTimestampCheckStopsAsk(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestChangedTimestampCandidateChargesBothDiskReads(t *testing.T) {
 	g := newGitEnv(t)
 	if err := os.Chtimes(g.request, indexDate, indexDate); err != nil {
@@ -976,6 +998,7 @@ func TestChangedTimestampCandidateChargesBothDiskReads(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestReplacementRefsDoNotChangeTheBase(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "base-line\n")
@@ -990,6 +1013,7 @@ func TestReplacementRefsDoNotChangeTheBase(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestTopFolderMustBeTheNearestGitEntry(t *testing.T) {
 	for _, name := range []string{"another folder", "the parent folder"} {
 		t.Run(name, func(t *testing.T) {
@@ -1034,6 +1058,7 @@ func (g *gitEnv) marker(name string) (program, mark string) {
 	return program, mark
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestNoConfiguredProgramRuns(t *testing.T) {
 	g := newGitEnv(t)
 	sub := filepath.Join(g.root, "subsrc")
@@ -1095,6 +1120,7 @@ func TestNoConfiguredProgramRuns(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestCallersGitSettingsDoNotChangeTheDiff(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "above\nmine-old\nbelow\n")
@@ -1136,6 +1162,7 @@ func TestCallersGitSettingsDoNotChangeTheDiff(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestRenderFindsNoRepositoryAroundTheTempFolder(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "above\nmine-old\nbelow\n")
@@ -1176,6 +1203,7 @@ func gitFiles(t *testing.T, dir string) map[string]string {
 	return files
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestAskLeavesGitsOwnFoldersAsTheyWere(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\n")
@@ -1241,6 +1269,7 @@ func secretsFixture(g *gitEnv) []string {
 	return []string{dummyToken, dummyToken2, dummyAWS, dummyKey}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffMasksSecretsInLinesAndNames(t *testing.T) {
 	g := newGitEnv(t)
 	secrets := secretsFixture(g)
@@ -1309,6 +1338,7 @@ func TestDiffMasksSecretsInLinesAndNames(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestChangeInsideAMaskedValueIsNamed(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("cfg.txt", "token = "+dummyToken+"\n")
@@ -1323,6 +1353,7 @@ func TestChangeInsideAMaskedValueIsNamed(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffAboveTheLimitStopsTheAsk(t *testing.T) {
 	g := newGitEnv(t)
 	line := strings.Repeat("x", 63) + "\n"
@@ -1332,6 +1363,7 @@ func TestDiffAboveTheLimitStopsTheAsk(t *testing.T) {
 	g.stopped("the diff of the working tree is above the 10 MiB limit for a shared file; commit, stash, or ignore")
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffLimitIsExact(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\n")
@@ -1358,6 +1390,7 @@ func (g *gitEnv) bigFile(rel string) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestFileAboveTheLimitIsLeftOutAndNamed(t *testing.T) {
 	g := newGitEnv(t)
 	g.bigFile("shrunk.bin")
@@ -1393,6 +1426,7 @@ func TestFileAboveTheLimitIsLeftOutAndNamed(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestEntriesThatAreNoPlainFilesAreLeftOut(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("root can read every file")
@@ -1446,6 +1480,7 @@ func TestEntriesThatAreNoPlainFilesAreLeftOut(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestFolderSwappedForALinkYieldsNoOutsideByte(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\n")
@@ -1511,6 +1546,7 @@ func TestFolderSwappedForALinkYieldsNoOutsideByte(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestTreeReplacedWhileParleReadsStopsTheAsk(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\n")
@@ -1561,6 +1597,7 @@ func TestTreeReplacedWhileParleReadsStopsTheAsk(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestFolderSwappedAfterTheWalkDoesNotMoveTheRead(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("d/tracked.txt", "inside-old\n")
@@ -1590,6 +1627,7 @@ func TestFolderSwappedAfterTheWalkDoesNotMoveTheRead(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestTrackedFolderReplacedByALinkIsADeletion(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("d/tracked.txt", "inside-old\n")
@@ -1611,6 +1649,7 @@ func TestTrackedFolderReplacedByALinkIsADeletion(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestNamesThatDifferOnlyInCaseShareNoTempFile(t *testing.T) {
 	g := newGitEnv(t)
 	// Both names go into the commit by its index, since a volume that folds
@@ -1630,6 +1669,7 @@ func TestNamesThatDifferOnlyInCaseShareNoTempFile(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestBinaryRenamedAndExecutableFiles(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("old-name.txt", "moved-line\n")
@@ -1655,6 +1695,7 @@ func TestBinaryRenamedAndExecutableFiles(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestNamesWithLineBreaksCannotEndTheHeader(t *testing.T) {
 	g := newGitEnv(t)
 	name := "x\n---\ny"
@@ -1677,6 +1718,7 @@ func TestNamesWithLineBreaksCannotEndTheHeader(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestParlesOwnFilesStayOutOfTheDiff(t *testing.T) {
 	g := newGitEnv(t)
 	tmp := filepath.Join(g.work, "tmp")
@@ -1739,6 +1781,7 @@ func TestParlesOwnFilesStayOutOfTheDiff(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestRegisteredFolderThatHoldsTheTreeHidesNoWork(t *testing.T) {
 	for _, name := range []string{"a registered folder", "a folder with the name of parle's temp folders"} {
 		t.Run(name, func(t *testing.T) { treeBelowParlesFolder(t, name == "a registered folder") })
@@ -1788,6 +1831,7 @@ func (g *gitEnv) gitCalls() int {
 	return strings.Count(string(data), "\n")
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestRefusedAskBuildsNoDiff(t *testing.T) {
 	t.Run("the ask count is spent", func(t *testing.T) {
 		g := newGitEnv(t)
@@ -1827,6 +1871,7 @@ func TestRefusedAskBuildsNoDiff(t *testing.T) {
 	})
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestBuildStillRunningAtTheDeadlineEndsTheExchange(t *testing.T) {
 	for name, limit := range map[string]time.Duration{"the deadline comes first": 0, "both limits end together": 300 * time.Millisecond} {
 		t.Run(name, func(t *testing.T) {
@@ -1851,6 +1896,7 @@ func TestBuildStillRunningAtTheDeadlineEndsTheExchange(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestBuildPastItsTimeLimitStopsTheAsk(t *testing.T) {
 	t.Run("in a file read", func(t *testing.T) {
 		g := newGitEnv(t)
@@ -1931,6 +1977,7 @@ func TestBuildPastItsTimeLimitStopsTheAsk(t *testing.T) {
 	})
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffAskResumesAndAFallbackGetsTheSameDiff(t *testing.T) {
 	t.Run("resume", func(t *testing.T) {
 		g := newGitEnv(t)
@@ -1975,6 +2022,7 @@ func TestDiffAskResumesAndAFallbackGetsTheSameDiff(t *testing.T) {
 	})
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestEveryDiffRequestPassesTheHeaderCheck(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "changed\n")
@@ -2036,6 +2084,7 @@ func TestEveryDiffRequestPassesTheHeaderCheck(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestDiffTextNamesNoFramework(t *testing.T) {
 	word := regexp.MustCompile(frameworkWord.String() + `|\bACs?[0-9]*\b`)
 	r := &review{noDiff: "x.", partial: true, maskedOnly: []string{"m"}, left: []leftOut{{"l", tooLarge}}}
@@ -2070,6 +2119,7 @@ func TestDiffTextNamesNoFramework(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestSweepKeepsTheFoldersOfARunningDiffAsk(t *testing.T) {
 	g := newGitEnv(t)
 	t.Setenv("TMPDIR", g.root)
@@ -2132,6 +2182,7 @@ func TestSweepKeepsTheFoldersOfARunningDiffAsk(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH, HOME and other environment variables through newGitEnv
 func TestCallStopsWhenItCannotLockItsFolder(t *testing.T) {
 	g := newGitEnv(t)
 	g.write("t.txt", "one\n")

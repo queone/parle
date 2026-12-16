@@ -33,6 +33,7 @@ func runParle(t *testing.T, color bool, args ...string) (stdout, stderr string, 
 }
 
 func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
+	t.Parallel()
 	want, _, code := runParle(t, false, "--help")
 	if code != 0 {
 		t.Fatalf("--help exited %d", code)
@@ -74,6 +75,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 }
 
 func TestScreenLayout(t *testing.T) {
+	t.Parallel()
 	guide, _, _ := runParle(t, false, "guide")
 	help, _, _ := runParle(t, false, "--help")
 	check := func(screen string, width int, headings ...string) {
@@ -123,6 +125,7 @@ func TestScreenLayout(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestFolderAndCallerCommands(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -188,6 +191,7 @@ func TestFolderAndCallerCommands(t *testing.T) {
 }
 
 func TestHelpExamplesSelectTheInheritedCaller(t *testing.T) {
+	t.Parallel()
 	help, _, _ := runParle(t, false, "--help")
 	for _, caller := range []string{"parle ask -c claude ", "parle ask --caller codex "} {
 		if !strings.Contains(help, caller) {
@@ -200,6 +204,7 @@ func TestHelpExamplesSelectTheInheritedCaller(t *testing.T) {
 }
 
 func TestVersionCommandAndFlagsPrintTheSameLine(t *testing.T) {
+	t.Parallel()
 	for _, form := range []string{"version", "-v", "--version"} {
 		got, errOut, code := runParle(t, true, form)
 		if code != 0 || got != "parle v"+programVersion+"\n" || errOut != "" {
@@ -208,6 +213,7 @@ func TestVersionCommandAndFlagsPrintTheSameLine(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PARLE_STATE and the time settings
 func TestCommandLineRefusesBadUsage(t *testing.T) {
 	t.Setenv("PARLE_STATE", t.TempDir())
 	cases := [][]string{
@@ -252,6 +258,7 @@ func clearTimeSettings(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestAskAndCompareRefuseASetOldTimeSetting(t *testing.T) {
 	cases := []struct {
 		name, value string
@@ -298,6 +305,7 @@ func TestAskAndCompareRefuseASetOldTimeSetting(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestTimeSettingsReachAskFromTheEnvironment(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -320,6 +328,7 @@ func TestTimeSettingsReachAskFromTheEnvironment(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestEndAnswerAndSweepIgnoreTheTimeSettings(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -362,6 +371,7 @@ func TestEndAnswerAndSweepIgnoreTheTimeSettings(t *testing.T) {
 }
 
 func TestHelpAndGuideNameOnlyTheNewTimeFormAndSettings(t *testing.T) {
+	t.Parallel()
 	help, _, _ := runParle(t, false, "--help")
 	guide, _, _ := runParle(t, false, "guide")
 	for name, text := range map[string]string{"help": help, "guide": guide} {
@@ -382,6 +392,7 @@ func TestHelpAndGuideNameOnlyTheNewTimeFormAndSettings(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PARLE_STATE and PARLE_LIMIT_MS
 func TestEndAndSweepWithoutSessionsSucceed(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("PARLE_STATE", state)
@@ -486,6 +497,7 @@ func readFile(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
+//gavel:serial signals child processes
 func TestCompareSignalStopsAndCleansUp(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
@@ -538,6 +550,7 @@ func TestCompareSignalStopsAndCleansUp(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables from newCmdEnv
 func TestComparePrintsTheIDAndAnswerPaths(t *testing.T) {
 	e := newCmdEnv(t)
 	for _, kv := range e.env {
@@ -564,6 +577,7 @@ func TestComparePrintsTheIDAndAnswerPaths(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PARLE_STATE
 func TestOptionsAreParsedBeforeArguments(t *testing.T) {
 	t.Setenv("PARLE_STATE", t.TempDir())
 	for _, args := range [][]string{
@@ -617,6 +631,7 @@ func exists(path string) bool {
 	return err == nil
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestCallerComesFromTheSessionVariablesAtTheCommandLine(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -663,6 +678,7 @@ func TestCallerComesFromTheSessionVariablesAtTheCommandLine(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -696,6 +712,7 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestSixthAskExitsThreeWithTheRefusalLine(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -727,6 +744,7 @@ func TestSixthAskExitsThreeWithTheRefusalLine(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv and signals child processes
 func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -783,6 +801,7 @@ func TestPausedAskHoldsTheLockUntilItsProcessEnds(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PARLE_STATE
 func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("PARLE_STATE", state)
@@ -831,6 +850,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 var frameworkWord = regexp.MustCompile(`(?i)gavel|govna|\bconsult|\bdirector\b|project rules`)
 
 func TestFrameworkWordMatchesBothNames(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"GaVeL", "GoVnA"} {
 		if !frameworkWord.MatchString(name) {
 			t.Errorf("framework check missed %q", name)
@@ -838,6 +858,7 @@ func TestFrameworkWordMatchesBothNames(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -872,6 +893,7 @@ func TestRefusedArgumentsExitOneWithoutState(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestCallerIDsContainingCompareChangeNoState(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -894,6 +916,7 @@ func TestCallerIDsContainingCompareChangeNoState(t *testing.T) {
 }
 
 func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
+	t.Parallel()
 	guide, _, _ := runParle(t, false, "guide")
 	fileForm := "Codex callers and callers with command prefix rules use the file form."
 	stdinForm := "The stdin form is also supported."
@@ -934,6 +957,7 @@ func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestCallerInstructionsUseLiteralCommands(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -979,6 +1003,7 @@ func TestCallerInstructionsUseLiteralCommands(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestBadEffortStopsEveryStateCommand(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -993,6 +1018,7 @@ func TestBadEffortStopsEveryStateCommand(t *testing.T) {
 }
 
 func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
+	t.Parallel()
 	help, _, code := runParle(t, false, "help")
 	if code != 0 {
 		t.Fatalf("help = %d", code)
@@ -1052,6 +1078,7 @@ func startAsk(t *testing.T, e cmdEnv, env []string, stdin string, args ...string
 	return cmd, errOut
 }
 
+//gavel:serial signals child processes
 func TestAskSignalStopsAndRemovesTheCapture(t *testing.T) {
 	for _, form := range []string{"stdin", "file"} {
 		t.Run(form, func(t *testing.T) {
@@ -1086,6 +1113,7 @@ func TestAskSignalStopsAndRemovesTheCapture(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv and signals child processes
 func TestSweepRemovesTheCaptureOfAKilledAsk(t *testing.T) {
 	e := newCmdEnv(t)
 	if err := os.WriteFile(filepath.Join(e.root, "a.md"), []byte("a"), 0o644); err != nil {
@@ -1127,6 +1155,7 @@ func TestSweepRemovesTheCaptureOfAKilledAsk(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv and signals child processes
 func TestInterruptedFirstAskKeepsTheDefaultReviewersSession(t *testing.T) {
 	e := newCmdEnv(t)
 	cmd, errOut := startAsk(t, e, []string{"FAKE_HANG=1"}, "Review this.\n", "claude:c1")
@@ -1156,6 +1185,7 @@ func TestInterruptedFirstAskKeepsTheDefaultReviewersSession(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestEndKeepOptionsPreserveRegisteredOutput(t *testing.T) {
 	help, _, _ := runParle(t, false, "help")
 	guide, _, _ := runParle(t, false, "guide")
@@ -1235,6 +1265,7 @@ func between(t *testing.T, name, s, start, end string) string {
 }
 
 func TestReadmeCoversTheBasics(t *testing.T) {
+	t.Parallel()
 	var headings []string
 	fenced := false
 	for line := range strings.SplitSeq(readFile(filepath.Join("..", "..", "README.md")), "\n") {
@@ -1328,6 +1359,7 @@ func TestReadmeCoversTheBasics(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PARLE_STATE
 func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 	t.Setenv("PARLE_STATE", t.TempDir())
 	guide, errOut, code := runParle(t, false, "guide")
@@ -1410,6 +1442,7 @@ func newRepoEnv(t *testing.T) cmdEnv {
 	return e
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv and changes the working folder
 func TestPlanOptionInBothRequestForms(t *testing.T) {
 	for _, flag := range []string{"-p", "--plan"} {
 		for _, form := range []string{"file", "stdin"} {
@@ -1451,6 +1484,7 @@ func TestPlanOptionInBothRequestForms(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through useEnv
 func TestEmptyRequestsWithPlan(t *testing.T) {
 	e := newCmdEnv(t)
 	useEnv(t, e)
@@ -1471,6 +1505,7 @@ func TestEmptyRequestsWithPlan(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through newRepoEnv
 func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
 	e := newRepoEnv(t)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
@@ -1507,6 +1542,7 @@ func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through newRepoEnv
 func TestAskBaseReachesDiffBuilder(t *testing.T) {
 	for _, flag := range []string{"-b", "--base"} {
 		t.Run(flag, func(t *testing.T) {
@@ -1531,6 +1567,7 @@ func TestAskBaseReachesDiffBuilder(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through newRepoEnv
 func TestAskDiffExitStatuses(t *testing.T) {
 	e := newRepoEnv(t)
 	t.Setenv("PARLE_ASKS", "1")
@@ -1557,6 +1594,7 @@ func TestAskDiffExitStatuses(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through newRepoEnv
 func TestAskDiffRefusalsStartNoReviewer(t *testing.T) {
 	e := newRepoEnv(t)
 	plainOut, plainErr, plainCode := runParleIn(t, strings.NewReader(" \n"), "ask", "claude:s1")
@@ -1591,6 +1629,7 @@ func TestAskDiffRefusalsStartNoReviewer(t *testing.T) {
 }
 
 func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
+	t.Parallel()
 	word := regexp.MustCompile(frameworkWord.String() + `|\bACs?[0-9]*\b`)
 	flatten := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	check := func(name, text string, wants ...string) {
@@ -1656,6 +1695,7 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through newRepoEnv
 func TestAskDiffListsMemoryFilesOnStderr(t *testing.T) {
 	e := newRepoEnv(t)
 	t.Setenv("CLAUDE_CODE_PROJECT_DIR_NAME", "proj")
@@ -1704,6 +1744,7 @@ func TestAskDiffListsMemoryFilesOnStderr(t *testing.T) {
 }
 
 func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
+	t.Parallel()
 	flatten := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	check := func(name, text string, wants ...string) {
 		t.Helper()

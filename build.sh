@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# build.sh — self-contained build / release / release-prep tooling.
+# build.sh — build launcher and self-contained release / release-prep tooling.
 #
-# All logic lives here as focused functions behind a guarded main.
+# The build runs in the gavel version that _build_pin names. Prep and release
+# live here as focused functions behind a guarded main.
 # Requires Bash 5.0 or later; the check below stops an older Bash with an
 # install hint.
 #
 # Dispatch:
-#   ./build.sh [target ...] [-v|--verbose]      build + validate
+#   ./build.sh [-v|--verbose] [-m|--markdown]   build + validate with gavel
 #   ./build.sh prep [flags] vX.Y.Z "message"    stage a release
 #   ./build.sh vX.Y.Z "message" [--yes|-y]      run the release
 if [ "${BASH_VERSINFO[0]}" -lt 5 ]; then
@@ -18,8 +19,6 @@ set -euo pipefail
 _rel_assume_yes=0
 _rel_prepared_tree='' # the tree prep printed; release refuses any other
 _rel_push_branch_args=(push origin)
-_staticcheck_path=''
-_staticcheck_pin='honnef.co/go/tools/cmd/staticcheck@v0.8.2'
 _prep_warning=''
 _prep_bump_err=''
 _prep_vtargets=''
@@ -101,20 +100,6 @@ run_streaming() {
   fi
 }
 
-# write_indented — indent each line by four spaces; red-highlight FAIL lines.
-write_indented() {
-  local line
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-    *FAIL*) printf '    %s\n' "$(red3 "$line")" ;;
-    *) printf '    %s\n' "$line" ;;
-    esac
-  done
-}
-
-# _is_blank STR -> 0 when STR is empty or only whitespace.
-_is_blank() { [ -z "$(printf '%s' "$1" | tr -d '[:space:]')" ]; }
-
 # _trim STR -> STR with leading/trailing whitespace removed (≈ strings.TrimSpace).
 _trim() {
   local s="$1"
@@ -155,14 +140,165 @@ _validate_release_message() { # $1=prefix $2=message
   esac
 }
 
-# --- build pipeline ---
+# --- build launcher ---
+# gavel build runs the build. _build_pin names the gavel version that builds
+# this repository; it moves only in a release that changes what gavel build does.
+_build_pin=v0.34.0
+_build_stack=go
+_build_module=github.com/queone/gavel
 
-build_usage() {
-  printf '%s %s\n' "$(bold "$(whi5 'Usage:')")" 'build [-v|--verbose] [-m|--markdown]'
-  _emit_usage_line '-v, --verbose' 'run go test in verbose mode'
-  _emit_usage_line '-m, --markdown' 'run only the Markdown checks for a Markdown-only change'
-  _emit_usage_line '-h, -?, --help' 'show this help'
+# _launch_private reports whether path $1 is a real entry that this user
+# owns and no one else can write. A folder with an access control list is
+# refused: ls marks it with +, and on macOS ls -le lists its entries.
+_launch_private() { # $1=folder
+  local mode
+  [ ! -L "$1" ] && [ -O "$1" ] || return 1
+  if [[ $OSTYPE == darwin* ]]; then
+    mode=$(LC_ALL=C ls -lde -- "$1") || return 1
+  else
+    mode=$(LC_ALL=C ls -ld -- "$1") || return 1
+  fi
+  [[ $mode != *$'\n'* && ${mode:5:1} != w && ${mode:8:1} != w && ${mode:10:1} != + ]]
 }
+
+# _launch_writable reports whether this user can write in folder $1, creating
+# it closed to others when absent. The Codex sandbox can deny a write that the
+# permission bits allow, so it writes a probe.
+_launch_writable() { # $1=folder
+  local probe=''
+  case "$1" in /*) ;; *) return 1 ;; esac
+  if (umask 077 && mkdir -p -- "$1") 2>/dev/null && probe=$(mktemp -d "$1/.gavel-probe.XXXXXX" 2>/dev/null) &&
+    { : >"$probe/probe"; } 2>/dev/null && rm -rf -- "$probe" 2>/dev/null; then
+    return 0
+  fi
+  [ -z "$probe" ] || rm -rf -- "$probe" 2>/dev/null || :
+  return 1
+}
+
+# _launch_folder makes folder $1 for the launcher's own files, and refuses it
+# unless only this user can write it.
+_launch_folder() { # $1=folder
+  if (umask 077 && mkdir -p -- "$1") && [ -d "$1" ] && _launch_private "$1" && _launch_writable "$1"; then
+    return 0
+  fi
+  printf 'build.sh: %s must be a folder that only you can write; remove it and rerun ./build.sh\n' "$1" >&2
+  return 1
+}
+
+# _launch_gocache points GOCACHE into the private temporary folder $1 inside
+# the Codex sandbox, where the default cache can be read-only.
+_launch_gocache() { # $1=private temporary folder
+  local cache
+  [ "${CODEX_SANDBOX:-}" = seatbelt ] || return 0
+  cache=${GOCACHE:-}
+  if [ -z "$cache" ]; then
+    cache=$(GOTOOLCHAIN=local go env GOCACHE 2>/dev/null) || cache=''
+  fi
+  ! _launch_writable "$cache" || return 0
+  _launch_folder "$1" || return 1
+  GOCACHE="$1/go-cache"
+  _launch_folder "$GOCACHE" || return 1
+  export GOCACHE
+}
+
+# _launch_install installs the pinned gavel into the validated cache folder $1. It
+# installs into a private stage first, then moves the finished binary into
+# place, so two builds started at once cannot break each other.
+_launch_install() { # $1=cache folder $2=binary name
+  local stage
+  if ! stage=$(mktemp -d "$1/.install.XXXXXX"); then
+    printf 'build.sh: cannot write %s\n' "$1" >&2
+    return 1
+  fi
+  trap 'rm -rf -- "$stage"; exit 129' HUP
+  trap 'rm -rf -- "$stage"; exit 130' INT
+  trap 'rm -rf -- "$stage"; exit 143' TERM
+  if ! GOBIN="$stage" go install "$_build_module/cmd/gavel@$_build_pin" ||
+    [ ! -f "$stage/$2" ] || [ -L "$stage/$2" ] || ! chmod 700 "$stage/$2" ||
+    ! _launch_private "$stage/$2" || ! mv -f -- "$stage/$2" "$1/$2"; then
+    rm -rf -- "$stage"
+    trap - HUP INT TERM
+    printf 'build.sh: cannot install gavel %s; a first install needs its Go modules and a usable Go toolchain\n' "$_build_pin" >&2
+    return 1
+  fi
+  rm -rf -- "$stage"
+  trap - HUP INT TERM
+}
+
+# build_launch runs gavel build. In gavel itself it builds ./cmd/gavel into a
+# private folder for this run, which that binary removes as it starts.
+# Elsewhere it runs the pinned release from a cache that only this user can
+# write, keyed by pin, OS and architecture, and installs it there once. Start-up
+# works offline once the pinned binary is cached.
+build_launch() {
+  local name=gavel cache key private self dir binary install_dir=''
+  case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) name=gavel.exe ;; esac
+  private="$(_tmp_root)/gavel-launch-$(id -u)"
+  if [ -f cmd/gavel/main.go ] && [ "$(_go_module .)" = "$_build_module" ]; then
+    _launch_gocache "$private" || return 1
+    self=$(mktemp -d "$(_tmp_root)/gavel-self.XXXXXX") || return 1
+    trap 'rm -rf -- "$self"; exit 129' HUP
+    trap 'rm -rf -- "$self"; exit 130' INT
+    trap 'rm -rf -- "$self"; exit 143' TERM
+    if ! go build -o "$self/$name" ./cmd/gavel; then
+      rm -rf -- "$self"
+      return 1
+    fi
+    trap - HUP INT TERM
+    # The binary removes the folder this names as it starts. When it cannot
+    # start, as from a temporary folder that forbids running programs, the
+    # shell goes on here and removes it. Bash exits on a failed exec under
+    # set -e even with execfail, so errexit goes first.
+    export GAVEL_LAUNCH_COPY="$self"
+    shopt -s execfail
+    set +e
+    exec "$self/$name" build "$_build_stack" worktree "$@"
+    rm -rf -- "$self"
+    return 126
+  fi
+  key="$_build_pin/$(uname -s)-$(uname -m)"
+  for cache in "${XDG_CACHE_HOME:-${HOME:-}/.cache}/gavel" "$private"; do
+    [[ $cache == /* ]] || continue
+    # A later cache can already hold the pin even when the first became
+    # writable again. Only inspect it on that path if it has an executable.
+    if [ -n "$install_dir" ] && [ ! -x "$cache/$key/$name" ]; then
+      continue
+    fi
+    for dir in "$cache" "$cache/$_build_pin" "$cache/$key"; do
+      if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+        (umask 077 && mkdir -p -- "$dir") 2>/dev/null || continue 2
+      fi
+      if [ ! -d "$dir" ] || ! _launch_private "$dir"; then
+        printf 'build.sh: %s must be a folder that only you can write; remove it and rerun ./build.sh\n' "$dir" >&2
+        return 1
+      fi
+    done
+    binary="$cache/$key/$name"
+    if [ -e "$binary" ] || [ -L "$binary" ]; then
+      if [ ! -f "$binary" ] || ! _launch_private "$binary"; then
+        printf 'build.sh: %s must be a regular file that only you can write\n' "$binary" >&2
+        return 1
+      fi
+    fi
+    if [ -x "$binary" ]; then
+      # A warm full build needs the same Go cache as a cold one. Help and
+      # Markdown can start without Go.
+      case ${1:-} in '' | -v | --verbose) _launch_gocache "$private" || return 1 ;; esac
+      exec "$binary" build "$_build_stack" "$_build_pin" "$@"
+    fi
+    if [ -z "$install_dir" ] && _launch_writable "$cache/$key"; then
+      install_dir="$cache/$key"
+    fi
+  done
+  if [ -z "$install_dir" ]; then
+    printf 'build.sh: cannot write the launcher cache or its fallback %s\n' "$private" >&2
+    return 1
+  fi
+  _launch_gocache "$private" || return 1
+  _launch_install "$install_dir" "$name" || return 1
+  exec "$install_dir/$name" build "$_build_stack" "$_build_pin" "$@"
+}
+# --- end build launcher ---
 
 _failure() { printf '%s\n' "$1" >&2; }
 
@@ -187,258 +323,6 @@ _cleanup_build_owned() {
   fi
   _build_owned_dir=''
   return "$cleanup_failed"
-}
-
-_build_signal_exit() { # $1=conventional signal exit status
-  local status="$1"
-  trap - EXIT HUP INT TERM
-  if ! _cleanup_build_owned; then :; fi
-  exit "$status"
-}
-
-# _no_package succeeds when the repository has no Go code yet: no tracked or
-# unignored .go file, with or without go.mod.
-_no_package() {
-  local sources
-  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
-  sources=$(git ls-files -co --exclude-standard -- '*.go' 2>/dev/null) || return 1
-  [ -z "$sources" ]
-}
-
-# _markdown_checks runs the checks that need no Go module: bare identifiers,
-# plan.md, and test naming.
-_markdown_checks() {
-  _bare_id_check || return 1
-  _plan_check || return 1
-
-  local files=() path
-  while IFS= read -r -d '' path; do
-    files+=("$path")
-  done < <(_list_files '*_test.go')
-  [ "${#files[@]}" -eq 0 ] || _lint_test_naming "${files[@]}" || {
-    printf 'test naming violations found (see above)\n' >&2
-    return 1
-  }
-}
-
-# build_run VERBOSE — builds the whole repository.
-build_run() {
-  local verbose="$1"
-  _build_children build.sh || return 1
-
-  if _no_package; then
-    printf '\n%s\n\n' "$(yel7 '==> Skip Go steps: no .go files yet')"
-    _markdown_checks || return 1
-    return 0
-  fi
-  if [ ! -e go.mod ]; then
-    printf 'build: go.mod is missing; run go mod init <module-path> and retry\n' >&2
-    return 1
-  fi
-
-  local install_targets=() install_versions=()
-  local d target candidate discovered_list
-  for d in cmd/*/; do
-    [ -f "${d}main.go" ] || continue
-    install_targets+=("$(basename "$d")")
-  done
-  if [ "${#install_targets[@]}" -gt 0 ]; then
-    discovered_list=$(printf '%s\n' "${install_targets[@]}" | LC_ALL=C sort)
-    install_targets=()
-    while IFS= read -r candidate || [ -n "$candidate" ]; do
-      [ -n "$candidate" ] && install_targets+=("$candidate")
-    done <<EOF
-$discovered_list
-EOF
-  fi
-
-  if [ "${#install_targets[@]}" -gt 0 ]; then
-    printf '\n%s\n' "$(yel7 '==> Validate programVersion declarations')"
-    local ver
-    for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-      ver=$(_extract_program_version "cmd/$target/main.go" 'build: ') || return 1
-      install_versions+=("$ver")
-      printf '    %s: programVersion = %s\n' "$(cya4 "cmd/$target")" "$(grn3 "\"$ver\"")"
-    done
-  fi
-
-  _build_install_temps=()
-  _build_owned_dir=$(mktemp -d "$(_tmp_root)/gavel-go-build.XXXXXX") || {
-    printf 'build: create owned temporary directory failed\n' >&2
-    return 1
-  }
-  trap '_cleanup_build_owned' EXIT
-  trap '_build_signal_exit 129' HUP
-  trap '_build_signal_exit 130' INT
-  trap '_build_signal_exit 143' TERM
-
-  # Codex marks its macOS sandbox with CODEX_SANDBOX=seatbelt. A build there
-  # installs into its own temporary folder and leaves the real bin folder alone.
-  local sandboxed=0
-  if [ "${CODEX_SANDBOX:-}" = seatbelt ]; then
-    sandboxed=1
-    _sandbox_build_setup || return 1
-  fi
-
-  local bin_dir ext install_dir
-  bin_dir="$(go env GOPATH)/bin"
-  ext="$(go env GOEXE)"
-  install_dir="$bin_dir"
-  if [ "$sandboxed" -eq 1 ]; then
-    install_dir="$_build_owned_dir/installed"
-    mkdir -p -- "$install_dir" || {
-      printf 'build: create temporary install folder failed: %s\n' "$install_dir" >&2
-      return 1
-    }
-  fi
-
-  _markdown_checks || return 1
-
-  printf '\n%s\n' "$(yel7 '==> Pin the Go toolchain from go.mod')"
-  printf '    GOTOOLCHAIN=%s\n' "${GOTOOLCHAIN:-}"
-
-  local tidy_child
-  tidy_child=$(_go_workspace_child) || return 1
-  if [ -n "$tidy_child" ]; then
-    printf '\n%s\n' "$(yel7 "==> Skip go mod tidy while go.work names child $tidy_child; the release rebuild runs it")"
-  else
-    printf '\n%s\n' "$(yel7 '==> Update go.mod to reflect actual dependencies')"
-    run_streaming grn3 go mod tidy
-  fi
-
-  printf '\n%s\n' "$(yel7 '==> Format Go code according to standard rules')"
-  local fmt_out
-  fmt_out=$(go fmt ./... 2>&1) || true
-  if _is_blank "$fmt_out"; then
-    printf '    %s\n' 'No formatting changes needed.'
-  else
-    printf '%s\n' "$fmt_out" | write_indented
-    printf 'go fmt found files that need formatting\n' >&2
-    return 1
-  fi
-
-  printf '\n%s\n' "$(yel7 '==> Automatically fix code for API/language changes')"
-  # go fix rewrites silently, so list the files its -diff mode names first.
-  # That preview exits 1 whenever it shows a change, so its status is ignored.
-  local fix_diff fix_out fix_rc=0 fix_files='' fix_line fix_path
-  fix_diff=$(go fix -diff ./... 2>/dev/null) || true
-  while IFS= read -r fix_line; do
-    case "$fix_line" in
-    '--- '*' (old)')
-      fix_path="${fix_line#--- }"
-      fix_path="${fix_path% (old)}"
-      fix_files+="${fix_path#"$PWD"/}"$'\n'
-      ;;
-    esac
-  done < <(printf '%s\n' "$fix_diff")
-  fix_out=$(go fix ./... 2>&1) || fix_rc=$?
-  if ! _is_blank "$fix_out"; then
-    printf '%s\n' "$fix_out" | write_indented
-  fi
-  if _is_blank "$fix_files"; then
-    printf '    %s\n' 'No fixes applied.'
-  else
-    printf '    %s\n' 'Fixed files:'
-    printf '%s' "$fix_files" | write_indented
-  fi
-  if [ "$fix_rc" -ne 0 ]; then
-    printf 'go fix failed\n' >&2
-    return 1
-  fi
-
-  printf '\n%s\n' "$(yel7 '==> Check code for potential issues')"
-  local vet_out vet_rc=0
-  vet_out=$(go vet ./... 2>&1) || vet_rc=$?
-  if [ "$vet_rc" -ne 0 ]; then
-    printf '%s\n' "$vet_out" | write_indented
-    printf 'go vet found issues\n' >&2
-    return 1
-  elif ! _is_blank "$vet_out"; then
-    printf '%s\n' "$vet_out" | write_indented
-  else
-    printf '    %s\n' 'No issues found by go vet.'
-  fi
-
-  local cover_path
-  cover_path=$(mktemp "$_build_owned_dir/build-cover.XXXXXX") || {
-    printf 'build: create coverage output failed\n' >&2
-    return 1
-  }
-
-  printf '\n%s\n' "$(yel7 '==> Run tests for all packages in the repository')"
-  local test_args=(test)
-  [ "$verbose" = 1 ] && test_args+=(-v)
-  test_args+=("-coverprofile=$cover_path" ./...)
-  run_streaming grn3 go "${test_args[@]}"
-  local cover_total
-  cover_total=$(go tool cover "-func=$cover_path" | awk '/^total:/{print $NF}')
-  [ -z "$cover_total" ] || printf '    total coverage: %s\n' "$cover_total"
-
-  printf '\n%s\n' "$(yel7 '==> Ensure staticcheck is available')"
-  _ensure_staticcheck "$bin_dir" "$ext" "$sandboxed" || return 1
-
-  printf '\n%s\n' "$(yel7 '==> Analyze Go code for potential issues')"
-  local sc_out sc_rc=0
-  sc_out=$("$_staticcheck_path" ./... 2>&1) || sc_rc=$?
-  if [ "$sc_rc" -ne 0 ]; then
-    printf '%s\n' "$sc_out" | write_indented
-    _staticcheck_failure_hint "$sc_out"
-    return 1
-  elif ! _is_blank "$sc_out"; then
-    printf '%s\n' "$sc_out" | write_indented
-  else
-    printf '    %s\n' 'No issues found by staticcheck.'
-  fi
-
-  printf '\n%s\n' "$(yel7 '==> Building all utilities')"
-
-  local output_path compiled_path index=0
-  for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-    output_path="$install_dir/$target$ext"
-    if [ -L "$output_path" ] || { [ -e "$output_path" ] && [ ! -f "$output_path" ]; }; then
-      printf 'utility %s: installed destination must be absent or a regular file: %s\n' "$target" "$output_path" >&2
-      return 1
-    fi
-  done
-
-  for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-    compiled_path="$_build_owned_dir/$target$ext"
-    printf '\n%s %s\n' "$(yel7 '==> Building')" "$(grn3 "$target")"
-    run_streaming grn3 go build -o "$compiled_path" -ldflags '-s -w' "./cmd/$target"
-  done
-
-  if [ "${#install_targets[@]}" -gt 0 ]; then
-    printf '\n%s\n' "$(yel7 '==> Validate compiled utility versions')"
-  fi
-  index=0
-  for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-    compiled_path="$_build_owned_dir/$target$ext"
-    _validate_utility_version_output "$compiled_path" "$target" "${install_versions[$index]}" || return 1
-    _validate_utility_help_output "$compiled_path" "$target" "${install_versions[$index]}" || return 1
-    index=$((index + 1))
-  done
-
-  if [ "${#install_targets[@]}" -gt 0 ]; then
-    printf '\n%s\n' "$(yel7 '==> Install validated utilities')"
-  fi
-  for target in "${install_targets[@]+"${install_targets[@]}"}"; do
-    compiled_path="$_build_owned_dir/$target$ext"
-    output_path="$install_dir/$target$ext"
-    _install_validated_utility "$compiled_path" "$output_path" "$target" || return 1
-    if [ "$sandboxed" -eq 1 ]; then
-      printf '    not updated: %s\n' "$(cya4 "$bin_dir/$target$ext")"
-    else
-      printf '    installed: %s\n' "$(cya4 "$output_path")"
-    fi
-  done
-  if [ "$sandboxed" -eq 1 ] && [ "${#install_targets[@]}" -gt 0 ]; then
-    printf '    %s\n' 'Codex sandbox: installed commands were not updated; run ./build.sh outside the sandbox to install.'
-  fi
-  if ! _cleanup_build_owned; then
-    trap - EXIT HUP INT TERM
-    return 1
-  fi
-  trap - EXIT HUP INT TERM
 }
 
 # Read the version constant without invoking Go during prep. Track its byte
@@ -774,141 +658,6 @@ _install_validated_utility() { # $1=compiled $2=destination $3=utility ID
   chmod 0755 "$install_tmp" || { rm -f "$install_tmp"; return 1; }
   mv -f "$install_tmp" "$output" || { rm -f "$install_tmp"; return 1; }
   _build_install_temps[$temp_index]=''
-}
-
-# _sandbox_cache_writable succeeds when DIR is an absolute path that the build
-# can create and can write a subfolder and a file in. It prints nothing and
-# removes its probe.
-_sandbox_cache_writable() { # $1=dir
-  local dir="$1" rc=0
-  case "$dir" in /*) ;; *) return 1 ;; esac
-  mkdir -p -- "$dir" 2>/dev/null || return 1
-  _build_probe_dir=$(mktemp -d "$dir/.gavel-probe.XXXXXX" 2>/dev/null) || { _build_probe_dir=''; return 1; }
-  { : >"$_build_probe_dir/probe"; } 2>/dev/null || rc=1
-  rm -rf -- "$_build_probe_dir" 2>/dev/null || rc=1
-  [ "$rc" -ne 0 ] || _build_probe_dir=''
-  return "$rc"
-}
-
-# _sandbox_build_setup prepares a build inside the Codex macOS sandbox. It
-# keeps each inherited cache that the build can write to and moves each other
-# one into the build's own temporary folder, which a handled exit removes.
-_sandbox_build_setup() {
-  local owned="$_build_owned_dir" go_cache static_cache
-  case "$owned" in /*) ;; *) owned="$PWD/$owned" ;; esac
-  printf '%s\n' "$(yel7 "==> Codex sandbox: command installs use this build's temporary folder")"
-  go_cache=$(go env GOCACHE 2>/dev/null) || go_cache=''
-  if ! _sandbox_cache_writable "$go_cache"; then
-    go_cache="$owned/go-cache"
-    mkdir -p -- "$go_cache" || { printf 'build: create temporary Go build cache failed: %s\n' "$go_cache" >&2; return 1; }
-    export GOCACHE="$go_cache"
-  fi
-  static_cache="${STATICCHECK_CACHE:-}"
-  [ -n "$static_cache" ] || static_cache="${HOME:-}/Library/Caches/staticcheck"
-  if ! _sandbox_cache_writable "$static_cache"; then
-    static_cache="$owned/staticcheck-cache"
-    mkdir -p -- "$static_cache" || { printf 'build: create temporary staticcheck cache failed: %s\n' "$static_cache" >&2; return 1; }
-    export STATICCHECK_CACHE="$static_cache"
-  fi
-  printf '    Go build cache: %s\n' "$go_cache"
-  printf '    staticcheck cache: %s\n\n' "$static_cache"
-}
-
-# _staticcheck_is_pinned succeeds when PATH is the pinned staticcheck: its
-# build information names the pin's package and module version with no
-# replacement, a patch version of the active Go minor version built it, and it
-# starts. A release version reads go<major>.<minor> or go<major>.<minor>.<patch>;
-# when either version is anything else, such as a release candidate, the two
-# must be equal.
-_staticcheck_is_pinned() { # $1=path
-  local path="$1" package="${_staticcheck_pin%@*}" version="${_staticcheck_pin##*@}" info go_version
-  [ -f "$path" ] && [ -x "$path" ] || return 1
-  info=$(go version -m "$path" 2>/dev/null) || return 1
-  go_version=$(go env GOVERSION 2>/dev/null) || return 1
-  [ -n "$go_version" ] || return 1
-  printf '%s\n' "$info" | LC_ALL=C awk -F '\t' -v package="$package" -v module="${package%/cmd/staticcheck}" \
-    -v version="$version" -v go_version="$go_version" '
-    # minor_line returns <major>.<minor> for a release version, or nothing.
-    function minor_line(v,   part) {
-      if (v !~ /^go[0-9]+\.[0-9]+(\.[0-9]+)?$/) return ""
-      split(substr(v, 3), part, ".")
-      return part[1] "." part[2]
-    }
-    NR == 1 {
-      n = split($0, head, ": ")
-      built = (head[n] == go_version || (minor_line(go_version) != "" && minor_line(head[n]) == minor_line(go_version)))
-      next
-    }
-    $2 == "=>" { if (last == "mod") replaced = 1; next }
-    { last = $2 }
-    $2 == "path" { named = ($3 == package) }
-    $2 == "mod" { pinned = ($3 == module && $4 == version) }
-    END { exit !(built && named && pinned && !replaced) }
-  ' || return 1
-  "$path" -version >/dev/null 2>&1 || return 1
-}
-
-_ensure_staticcheck() { # $1=bin_dir $2=ext $3=sandboxed -> sets _staticcheck_path; stdout msgs
-  # Run only the pinned version, never PATH's staticcheck or @latest. The
-  # install needs the network, so it is skipped when the bin folder holds the
-  # pin. The path comes back in a global, so no command substitution hides the
-  # step's messages.
-  local bin_dir="$1" ext="$2" sandboxed="${3:-0}" tools_dir
-  _staticcheck_path="$bin_dir/staticcheck$ext"
-  if _staticcheck_is_pinned "$_staticcheck_path"; then
-    printf '    already installed: %s\n' "$(grn3 "$_staticcheck_pin")"
-    return 0
-  fi
-  printf '    installing: %s\n' "$(grn3 "$_staticcheck_pin")"
-  if [ "$sandboxed" -ne 1 ]; then
-    run_streaming grn3 go install "$_staticcheck_pin" || return 1
-    return 0
-  fi
-  # A sandboxed build never writes to the real bin folder.
-  tools_dir="$_build_owned_dir/tools"
-  case "$tools_dir" in /*) ;; *) tools_dir="$PWD/$tools_dir" ;; esac
-  if ! mkdir -p -- "$tools_dir" || ! (export GOBIN="$tools_dir" && run_streaming grn3 go install "$_staticcheck_pin"); then
-    printf 'Codex sandbox: run ./build.sh outside the sandbox once to install staticcheck.\n' >&2
-    return 1
-  fi
-  _staticcheck_path="$tools_dir/staticcheck$ext"
-}
-
-_staticcheck_failure_hint() { # $1=staticcheck output -> stderr: export-data hint, or the plain failure line
-  # A Go toolchain whose export data the pinned staticcheck cannot decode fails
-  # every import with the same message. Name the pin, the active toolchain, and
-  # both remedies instead of reporting it as ordinary findings.
-  local version="${_staticcheck_pin##*@}"
-  if printf '%s\n' "$1" | LC_ALL=C grep -Eq 'export data version [0-9]+ is greater than maximum supported version [0-9]+'; then
-    printf 'staticcheck %s cannot decode export data from GOTOOLCHAIN=%s\n' "$version" "${GOTOOLCHAIN:-auto}" >&2
-    printf 'fix: keep go.mod on a Go version this staticcheck release supports, or bump the staticcheck pin in build.sh after its release notes name this Go version\n' >&2
-  else
-    printf 'staticcheck found issues\n' >&2
-  fi
-}
-
-# _lint_test_naming FILE... prints each line, outside comment lines and
-# Historical: tails, with an _at<N> or _ac<N> identifier or a t.Run label that
-# starts with an AT or AC number. Build such fixture strings from parts.
-_lint_test_naming() {
-  local found=0 file hits line
-  local pattern='_[Aa][Tt][0-9]|_[Aa][Cc][0-9]|(^|[({;[:space:]])t[.]Run[(]["`]([Aa][Tt]|[Aa][Cc])[0-9]'
-  for file in "$@"; do
-    [ -f "$file" ] || continue
-    hits=$(sed '
-      s/^[[:space:]]*\/\/.*$//
-      s/^[[:space:]]*\/[*].*$//
-      s/^[[:space:]]*[*].*$//
-      s/[[:space:]]*\/\/[[:space:]]*Historical:.*$//
-      s/[[:space:]]*\/[*][[:space:]]*Historical:.*$//
-    ' "$file" | grep -nE "$pattern" || true)
-    [ -n "$hits" ] || continue
-    printf '%s\n' "$hits" | while IFS= read -r line; do
-      printf '%s:%s\n' "$file" "$line"
-    done
-    found=1
-  done
-  return "$found"
 }
 
 # --- release path ---
@@ -1785,26 +1534,6 @@ _go_workspace_uses() { # $1=go.work path
       print path
     }
   ' "$1"
-}
-
-# _go_workspace_child prints the first declared child that the go.work
-# workspace uses, or nothing.
-_go_workspace_child() {
-  local children work path entry
-  children=$(_children_dirs build) || return 1
-  [ -n "$children" ] || return 0
-  work=$(_go_workspace_file)
-  [ -n "$work" ] || return 0
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    entry=$(_children_owner "$children" "$path")
-    if [ -n "$entry" ]; then
-      printf '%s\n' "$entry"
-      return 0
-    fi
-  done <<EOF
-$(_go_workspace_uses "$work")
-EOF
 }
 
 # _child_override_candidates prints "<override><TAB><path>" for each Go local
@@ -3073,6 +2802,12 @@ _prep_emit_package_report() { # $1=version $2=message
 
 main() {
   _color_init
+  # The build runs in gavel, which pins the toolchain itself. Installing gavel
+  # must not take this repository's pin, which can be older than gavel's.
+  if [ "${1:-}" != prep ] && [[ ${1:-} != v*.*.* ]]; then
+    build_launch "$@"
+    return $?
+  fi
   _pin_go_toolchain
 
   if [ "${1:-}" = prep ]; then
@@ -3081,87 +2816,7 @@ main() {
     return $?
   fi
 
-  if [[ ${1:-} == v*.*.* ]]; then
-    rel_main "$@"
-    return $?
-  fi
-
-  build_main "$@"
-}
-
-# _markdown_change_set lists every path that differs from HEAD, plus every
-# untracked path, or every listed path when HEAD does not exist yet.
-_markdown_change_set() {
-  if git rev-parse -q --verify HEAD >/dev/null 2>&1; then
-    # This read-only diff never writes converted content.
-    _markdown_git -c core.quotePath=false -c core.safecrlf=false diff --name-only --no-renames HEAD -- || return 1
-    _markdown_git -c core.quotePath=false ls-files -o --exclude-standard || return 1
-  else
-    _markdown_git -c core.quotePath=false ls-files -co --exclude-standard || return 1
-  fi
-}
-
-# _markdown_only_check refuses --markdown unless every changed path is Markdown.
-_markdown_only_check() {
-  local changes path
-  git rev-parse --is-inside-work-tree >/dev/null 2>&1 ||
-    { printf 'build: --markdown needs a Git work tree; run ./build.sh\n' >&2; return 1; }
-  changes=$(_markdown_change_set) ||
-    { printf 'build: --markdown could not list the changed files; check Git diagnostics and file access, then retry\n' >&2; return 1; }
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    case "$path" in
-    *.md) ;;
-    *)
-      printf 'build: --markdown covers Markdown-only changes; %s changed; run ./build.sh\n' "$path" >&2
-      return 1
-      ;;
-    esac
-  done <<EOF_CHANGES
-$changes
-EOF_CHANGES
-}
-
-# markdown_run runs only the Markdown checks for a Markdown-only change set;
-# it is never Package evidence.
-markdown_run() {
-  _markdown_only_check || return 1
-  printf '\n%s\n\n' "$(yel7 '==> Markdown checks only; run ./build.sh before Package')"
-  _markdown_checks || return 1
-}
-
-build_main() {
-  # Skip optional index refreshes, so an ordinary build writes nothing to Git metadata.
-  export GIT_OPTIONAL_LOCKS=0
-  # Help only when it is the sole argument; mixed with other args it is an error.
-  if [ "$#" -eq 1 ]; then
-    case "$1" in -h | -\? | --help) build_usage; return 0 ;; esac
-  fi
-  local verbose=0 markdown=0
-  local arg
-  for arg in "$@"; do
-    case "$arg" in
-    -v | --verbose) verbose=1 ;;
-    -m | --markdown) markdown=1 ;;
-    -h | -\? | --help)
-      printf 'help flags must be used by themselves\n' >&2
-      return 2
-      ;;
-    -*)
-      printf 'unsupported option %s; use -v, --verbose or -m, --markdown\n' "$(_go_quote "$arg")" >&2
-      return 2
-      ;;
-    *)
-      printf 'unsupported argument %s; run ./build.sh with no target names\n' "$(_go_quote "$arg")" >&2
-      return 2
-      ;;
-    esac
-  done
-  if [ "$markdown" -eq 1 ]; then
-    markdown_run || return $?
-    return 0
-  fi
-  build_run "$verbose"
+  rel_main "$@"
 }
 
 rel_main() {
