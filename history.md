@@ -2,6 +2,17 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.32.0
+
+Changed:
+- The note after each answer now says `reported <H> High, <M> Medium, <L> Low in TIME`, not
+  `1 High, 2 Medium, 0 Low`. Callers read the old numbers as real counts.
+- The `parle guide` example keeps real numbers, since it is marked as an example.
+
+Risks:
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.32.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.31.4
 
 Changed:

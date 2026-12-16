@@ -937,7 +937,7 @@ func (c *capture) stage(scratch string) error {
 const reminder = "parle: address every point: apply it, explain the disagreement, or bring it to your user as a decision; " +
 	"ask again only to send revisions or clarify a finding; finish with one report to your user that attributes " +
 	"the reviewer's final answer and lists every unresolved finding. Start with REVIEWER MODEL EFFORT reported " +
-	"1 High, 2 Medium, 0 Low in TIME on its final review. Use the actual counts and time since the first ask. " +
+	"<H> High, <M> Medium, <L> Low in TIME on its final review. Use the actual counts and time since the first ask. " +
 	"Use 'reported no findings' only for a complete review with no findings of any kind. " +
 	"Say 'unknown model' when needed and identify requested-only settings in the next sentence. " +
 	"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed. " +
