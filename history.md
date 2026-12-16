@@ -2,6 +2,20 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.32.1
+
+Changed:
+- The shared build moves to gavel v0.50.0. `parle` commands, defaults and tests are unchanged.
+- `build.sh` is now a short launcher. It runs the pinned gavel binary from a cache that only the user can
+  write, and installs that binary on first use.
+- `AGENTS.md` has one new review rule. When a kind of finding recurs in a later round, the agent shows why
+  the next fix covers every case in scope, or asks the Director first.
+
+Risks:
+- The first build on a machine needs the network, to install the pinned gavel.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.32.1` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.32.0
 
 Changed:

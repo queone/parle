@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.32.1 | Update gavel shared files to v0.50.0 |
 | 0.32.0 | Use count placeholders in the after-answer report note |
 | 0.31.4 | AC47 Update gavel shared files to v0.36.0 |
 | 0.31.3 | AC46 Pass the environment to consult via Config and run its tests in parallel |
