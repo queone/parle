@@ -2,6 +2,21 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.31.4
+
+Changed:
+- The shared build moves to gavel v0.36.0. `parle` commands, defaults and tests are unchanged.
+- The build now prints a drift notice on stderr when the `gavel` on `PATH` is a newer clean release.
+  The notice never fails a build, and the build still runs only the pinned gavel from its cache.
+
+Decisions:
+- Run `gavel update` only with a clean gavel release. This update used one installed into a private
+  temporary folder, since another session rebuilds the `gavel` on `PATH`.
+
+Risks:
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.31.4` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.31.3
 
 Added:

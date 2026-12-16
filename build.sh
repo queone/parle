@@ -143,7 +143,7 @@ _validate_release_message() { # $1=prefix $2=message
 # --- build launcher ---
 # gavel build runs the build. _build_pin names the gavel version that builds
 # this repository; it moves only in a release that changes what gavel build does.
-_build_pin=v0.34.0
+_build_pin=v0.36.0
 _build_stack=go
 _build_module=github.com/queone/gavel
 
@@ -2800,8 +2800,78 @@ _prep_emit_package_report() { # $1=version $2=message
 
 # --- end release core ---
 
+# --- drift notice (one fragment in every build script) ---
+# _drift_notice prints one line to descriptor 3 when the gavel file on PATH is
+# newer than the version in this project's AGENTS.md ownership line and its
+# gavel drift names a file here. main passes the build's stderr as 3 and
+# discards the check's own stderr, so no probe or shell message reaches the
+# build. It uses only local files and commands and leaves the build's status
+# alone. gavel's own source tree skips it.
+_drift_notice() {
+  local LC_ALL=C nl=$'\n'
+  local semver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+  local owner reply line gavel module i a b words=() project=() installed=()
+  owner='^`gavel` v'"$semver"' owns '
+  # An unreadable go.mod cannot name gavel, so the check goes on.
+  if [ -f cmd/gavel/main.go ] && [ -f go.mod ] && [ -r go.mod ]; then
+    # A last line without a newline still counts.
+    while read -r -a words || [ "${#words[@]}" -gt 0 ]; do
+      if [ "${words[0]:-}" = module ]; then
+        module=${words[1]:-}
+        module=${module%$'\r'}
+        [[ $module != \"*\" ]] || module=${module:1:-1}
+        [ "$module" != github.com/queone/gavel ] || return 0
+        break
+      fi
+    done <go.mod
+  fi
+  [ -f AGENTS.md ] && [ -r AGENTS.md ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    [ "$line" != '## Project Rules' ] || break
+    if [[ $line =~ $owner ]]; then
+      project=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+      break
+    fi
+  done <AGENTS.md
+  [ "${#project[@]}" -eq 3 ] || return 0
+  # type -P finds only a file on PATH, never a shell function.
+  gavel=$(type -P gavel) || return 0
+  # Each reply keeps its exact bytes and ends with gavel's own status on a line
+  # of its own. tr turns a NUL byte, which Bash would drop, into a record
+  # separator, which fails the reply. Neither command gets descriptor 3.
+  reply=$("$gavel" version </dev/null 2>/dev/null 3>&- | tr '\000' '\036' 2>/dev/null 3>&-; printf '\n%s' "${PIPESTATUS[0]}")
+  [[ $reply =~ ^gavel\ v${semver}${nl}${nl}0$ ]] || return 0
+  installed=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")
+  # Only a newer gavel runs drift. The numbers have no leading zeros, so a
+  # longer one is larger, and at equal length byte order decides, at any size.
+  for i in 0 1 2; do
+    a=${installed[i]} b=${project[i]}
+    if [ "$a" = "$b" ]; then
+      [ "$i" -lt 2 ] || return 0
+      continue
+    fi
+    if [ "${#a}" -gt "${#b}" ] || { [ "${#a}" -eq "${#b}" ] && [[ $a > $b ]]; }; then
+      break
+    fi
+    return 0
+  done
+  reply=$("$gavel" drift </dev/null 2>/dev/null 3>&- | tr '\000' '\036' 2>/dev/null 3>&-; printf '\n%s' "${PIPESTATUS[0]}")
+  [[ $reply != *$'\036'* ]] && [ "${reply##*$'\n'}" = 1 ] || return 0
+  reply=${reply%$'\n'*}
+  while IFS= read -r line; do
+    if [[ $line == 'drift '?* ]]; then
+      printf 'build.sh: gavel v%s.%s.%s on PATH finds drift in this project, which has gavel v%s.%s.%s; ask the Director about gavel update\n' \
+        "${installed[@]}" "${project[@]}" >&3
+      return 0
+    fi
+  done <<<"$reply"
+}
+# --- end drift notice ---
+
 main() {
   _color_init
+  _drift_notice 3>&2 2>/dev/null || :
   # The build runs in gavel, which pins the toolchain itself. Installing gavel
   # must not take this repository's pin, which can be older than gavel's.
   if [ "${1:-}" != prep ] && [[ ${1:-} != v*.*.* ]]; then
