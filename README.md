@@ -54,6 +54,7 @@ parle end
 | `-p, --plan PLAN` | Attaches a plan and adds plan review questions. |
 | `-d, --diff` | Attaches the working tree's diff against the last commit and adds change review questions. |
 | `-b, --base REV` | With `-d`, compares with this commit instead. |
+| `--full` | With `-d`, sends the full diff again. A later `ask -d` of an exchange sends only the edits since the last one. |
 | `-m, --model MODEL` | Names the reviewer's model; needs a named REVIEWER. |
 | `-c, --caller AGENT` | Selects the inherited `claude` or `codex` session. |
 

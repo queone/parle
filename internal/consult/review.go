@@ -122,6 +122,9 @@ type review struct {
 	left       []leftOut
 	// added lists the untracked files in the diff.
 	added []string
+	// snap is what the ask compared, for a later ask -d of the same exchange;
+	// nil when parle compared no working tree.
+	snap *reviewedSnap
 }
 
 // rows are the lines that the header lists under headerBuilt, and that
@@ -491,10 +494,14 @@ var placeholder = regexp.MustCompile(`\[REDACTED:([a-z0-9-]+)\]`)
 // or diff program that a repository names can run, and no unmasked byte
 // reaches the diff.
 //
+// With prior, the copies that the exchange's last delivered ask -d kept, the
+// diff holds only the edits since that ask: each kept path is compared with
+// its kept copy, and every other path with the base of that ask.
+//
 // An error means that the ask must stop. A review with noDiff set means that
 // the ask goes on without a diff. made learns of the temp folder, so the
 // caller can remove it when the build is stuck.
-func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *review, err error) {
+func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, made func(tmp string)) (_ *review, err error) {
 	none := func(format string, args ...any) (*review, error) {
 		if cfg.Base != "" {
 			return nil, fmt.Errorf("cannot compare with base %s: %s", showPath(cfg.Base), fmt.Sprintf(format, args...))
@@ -574,6 +581,10 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	if named != top {
 		return none("git names %s as the top folder, and the nearest folder that holds a .git entry is %s.", showPath(named), showPath(top))
 	}
+	if prior != nil && string(prior.Top) != top {
+		return nil, fmt.Errorf("the last ask -d of this exchange compared the working tree %s, not %s; %s",
+			showPath(string(prior.Top)), showPath(top), fullHint)
+	}
 	if contains(cfg.StateRoot, cfg.tempDir()) {
 		return nil, fmt.Errorf("the temp folder %s is inside parle's state folder %s, where retirement could remove the diff; "+
 			"point TMPDIR or PARLE_STATE elsewhere in the operator setup before starting the agent", cfg.tempDir(), cfg.StateRoot)
@@ -594,8 +605,29 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	}
 
 	r := &review{top: showPath(top)}
-	var base string
-	if cfg.Base != "" {
+	// base is what git compares with; kept is the same as a later ask -d
+	// needs it, with "" for the empty tree.
+	var base, kept string
+	emptyTree := func() error {
+		out, _, err := g.run(top, "hash-object", "-t", "tree", os.DevNull)
+		base = strings.TrimSpace(string(out))
+		return err
+	}
+	if prior != nil {
+		label := "the empty tree"
+		if kept = prior.Base; kept == "" {
+			if err := emptyTree(); err != nil {
+				return fail(err)
+			}
+		} else {
+			if out, _, err = g.run(top, "rev-parse", "--verify", kept+"^{commit}"); err != nil {
+				return fail(fmt.Errorf("the last ask -d of this exchange compared with %s, which names no commit now: %w; %s", kept, err, fullHint))
+			}
+			base = strings.TrimSpace(string(out))
+			label = "the commit " + base
+		}
+		r.base = "the copies that parle kept at this session's last ask -d, and " + label + " for each other file"
+	} else if cfg.Base != "" {
 		out, _, err = g.run(top, "rev-parse", "--verify", "--end-of-options", cfg.Base)
 		if err == nil {
 			// rev-parse can echo an exclusion such as ^HEAD as a negated ID.
@@ -609,6 +641,7 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 			return fail(fmt.Errorf("cannot resolve base %s to a commit: %w", showPath(cfg.Base), err))
 		}
 		base = strings.TrimSpace(string(out))
+		kept = base
 		r.base = "the caller's chosen commit " + base
 	} else {
 		out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
@@ -620,13 +653,13 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 				return fail(err)
 			}
 			base = strings.TrimSpace(string(out))
+			kept = base
 			r.base = "the last commit " + base
 		case status == 1 && base == "" && ctx.Err() == nil:
 			// No commit yet: every file on disk is new against the empty tree.
-			if out, _, err = g.run(top, "hash-object", "-t", "tree", os.DevNull); err != nil {
+			if err := emptyTree(); err != nil {
 				return fail(err)
 			}
-			base = strings.TrimSpace(string(out))
 			r.base = "the empty tree, since the repository has no commit"
 		default:
 			return fail(err)
@@ -672,16 +705,38 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 			changes = append(changes, change{path: p, oldMode: modeNone, untracked: true})
 		}
 	}
+	// A kept path that equals the base again is no change for git, and is one
+	// for the reviewer, who last saw the kept copy.
+	if prior != nil {
+		for _, p := range prior.Paths {
+			path := string(p.Path)
+			e, tracked := entries[path]
+			if listed[path] || (tracked && e.tag != 'H') {
+				continue
+			}
+			listed[path] = true
+			c := change{path: path, oldMode: modeNone, newMode: modeNone}
+			if tracked {
+				c.newMode = e.mode
+			}
+			changes = append(changes, c)
+		}
+	}
 	for i, c := range changes {
 		_, tracked := entries[c.path]
 		changes[i].baseOnly = !tracked && !untracked[c.path]
 	}
-	b := &diffBuilder{cfg: cfg, ctx: ctx, root: root, tmp: tmp, review: r, names: map[string]bool{}, folds: cfg.foldCase || foldsCase(tmp)}
+	b := &diffBuilder{cfg: cfg, ctx: ctx, root: root, tmp: tmp, review: r, prior: prior, names: map[string]bool{}, folds: cfg.foldCase || foldsCase(tmp)}
 	limit := cfg.sourceLimit
 	if limit == 0 {
 		limit = defaultSourceLimit
 	}
 	b.budget = sourceBudget{limit: limit, remaining: limit}
+	if prior != nil {
+		if err := prior.verify(&b.budget); err != nil {
+			return nil, err
+		}
+	}
 	racy, err := b.racyChanges(entries, stamp, listed)
 	if err != nil {
 		return nil, err
@@ -716,7 +771,9 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	}
 	slices.SortFunc(r.left, func(a, b leftOut) int { return strings.Compare(a.path, b.path) })
 	r.partial = len(r.left) > 0
+	snap := &reviewedSnap{top: top, base: kept, paths: b.reviewed}
 	if r.files == 0 {
+		r.snap = snap
 		switch {
 		case len(r.left) > 0 || len(r.maskedOnly) > 0:
 			r.noDiff = fmt.Sprintf("no changed file could go into a diff against %s, in the working tree %s.", r.base, r.top)
@@ -735,6 +792,7 @@ func (cfg Config) buildReview(ctx context.Context, made func(tmp string)) (_ *re
 	for _, m := range placeholder.FindAllSubmatch(r.diff, -1) {
 		r.counts[string(m[1])]++
 	}
+	r.snap = snap
 	return r, nil
 }
 
@@ -748,6 +806,11 @@ type diffBuilder struct {
 	tmp    string
 	review *review
 	blobs  *blobReader
+	// prior holds the copies of the exchange's last delivered ask -d, which
+	// take the base's place for their paths; nil for a full diff.
+	prior *reviewedState
+	// reviewed lists each path that went into the diff, with its masked copy.
+	reviewed []reviewedCopy
 	// names holds each name used in the temp folder, folded when folds is
 	// set, so two paths never share one temp file.
 	names map[string]bool
@@ -775,6 +838,11 @@ func (b *diffBuilder) add(g *gitRunner, top string, c change) error {
 	}
 	if strings.HasSuffix(c.path, "/") {
 		return leave("a nested repository")
+	}
+	if b.prior != nil {
+		if kept, ok := b.prior.byPath[c.path]; ok {
+			return b.addKept(c, kept, leave)
+		}
 	}
 	for _, mode := range []string{c.oldMode, c.newMode} {
 		switch mode {
@@ -839,6 +907,60 @@ func (b *diffBuilder) add(g *gitRunner, top string, c change) error {
 		b.review.maskedOnly = append(b.review.maskedOnly, shown)
 		return nil
 	}
+	return b.put(c, leave, hadBefore, hasAfter, maskedBefore, maskedAfter, oldMode, newMode)
+}
+
+// addKept is add for a path that the exchange's last delivered ask -d kept:
+// the kept copy takes the base's place. The copy is masked, so a change that
+// lies only inside masked values does not show here.
+func (b *diffBuilder) addKept(c change, kept reviewedPath, leave func(reason string) error) error {
+	switch c.newMode {
+	case modeSymlink:
+		return leave("a symlink")
+	case modeGitlink:
+		return leave("a submodule")
+	}
+	hadBefore := kept.Mode != ""
+	before := b.prior.data[c.path]
+	var after []byte
+	var executable, hasAfter bool
+	var reason string
+	// A path that git neither tracks nor lists as untracked is gone or
+	// ignored, and parle reads no ignored file.
+	if !c.baseOnly {
+		after, executable, hasAfter, reason = b.readDisk(c.path)
+		if b.budget.remaining < 0 {
+			return b.budget.exceeded()
+		}
+	}
+	if reason == belowSymlink && !c.untracked {
+		reason, hasAfter = "", false
+	}
+	if reason != "" {
+		return leave(reason)
+	}
+	newMode := c.newMode
+	if !hasAfter {
+		newMode = modeNone
+	} else if c.untracked || newMode == modeNone {
+		newMode = modeFile
+		if executable {
+			newMode = modeExec
+		}
+	}
+	maskedAfter, _ := maskSecrets(after)
+	switch {
+	case !hadBefore && !hasAfter:
+		return nil
+	case hadBefore && hasAfter && kept.Mode == newMode && bytes.Equal(before, maskedAfter):
+		return nil
+	}
+	return b.put(c, leave, hadBefore, hasAfter, before, maskedAfter, kept.Mode, newMode)
+}
+
+// put writes the masked copies of one changed path into the temp folder, and
+// notes the path as part of the diff.
+func (b *diffBuilder) put(c change, leave func(reason string) error, hadBefore, hasAfter bool, maskedBefore, maskedAfter []byte, oldMode, newMode string) error {
 	nameBytes, _ := maskSecrets([]byte(c.path))
 	name := string(nameBytes)
 	key := name
@@ -862,8 +984,13 @@ func (b *diffBuilder) add(g *gitRunner, top string, c change) error {
 	}
 	b.review.files++
 	if c.untracked {
-		b.review.added = append(b.review.added, shown)
+		b.review.added = append(b.review.added, showPath(c.path))
 	}
+	copy := reviewedCopy{path: c.path}
+	if hasAfter {
+		copy.mode, copy.data = newMode, maskedAfter
+	}
+	b.reviewed = append(b.reviewed, copy)
 	return nil
 }
 
@@ -1127,6 +1254,9 @@ func sizeLimit(n int64) string {
 type ownFolders struct {
 	dirs  []string
 	roots []string
+	// state is the state folder, whose kept copies of an ask -d are told by
+	// name.
+	state string
 }
 
 // ownFolders gathers parle's own folders. A folder that holds the whole
@@ -1141,6 +1271,11 @@ func (cfg Config) ownFolders(top string) (ownFolders, error) {
 		}
 	}
 	add(cfg.StateRoot)
+	// The kept copies of an ask -d are parle's own even when the state folder
+	// holds the whole tree: their record names paths unmasked. They are told
+	// by name, so a record that git holds and the disk lacks stays out too,
+	// and so does a whole tree that lies inside them.
+	own.state = physical(cfg.StateRoot)
 	near := false
 	for _, r := range append(cfg.roots(), tempRoot{resolved: physical(cfg.tempDir())}) {
 		near = near || below(top, r.resolved) || below(r.resolved, top)
@@ -1171,6 +1306,9 @@ func (cfg Config) ownFolders(top string) (ownFolders, error) {
 // parle's own folders, or in a capture or diff folder that parle made
 // directly below a temp folder.
 func (o ownFolders) holds(path string) bool {
+	if keptCopies(o.state, path) {
+		return true
+	}
 	for _, dir := range o.dirs {
 		if below(dir, path) {
 			return true
@@ -1178,6 +1316,28 @@ func (o ownFolders) holds(path string) bool {
 	}
 	for _, root := range o.roots {
 		if ownTemp(root, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// keptCopies reports whether path is, or lies in, the kept copies of an
+// ask -d, their next record, or their mark, in a caller's folder below the
+// state folder. The name alone decides, with or without a file on disk, and
+// in any letter case, since git may spell a folder of a volume that folds
+// case in another way than parle does.
+func keptCopies(state, path string) bool {
+	rel, ok := belowRel(state, path)
+	if !ok {
+		return false
+	}
+	parts := strings.SplitN(rel, string(filepath.Separator), 3)
+	if len(parts) < 2 || !isCallerKey(strings.ToLower(parts[0])) {
+		return false
+	}
+	for _, name := range []string{reviewedDir, reviewedOpen, reviewedStale} {
+		if strings.EqualFold(parts[1], name) {
 			return true
 		}
 	}

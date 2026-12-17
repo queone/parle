@@ -197,6 +197,10 @@ type Config struct {
 	Diff bool
 	// Base names the commit for a diff. An empty value uses the default base.
 	Base string
+	// Full makes an ask send the full diff against the base. Without Full
+	// and Base, a later ask -d of an exchange sends only the edits since the
+	// last delivered one.
+	Full bool
 	// Plan names the shared file that ask's plan questions refer to.
 	Plan   string
 	Stdout io.Writer
@@ -937,7 +941,8 @@ func (c *capture) stage(scratch string) error {
 const reminder = "parle: address every point: apply it, explain the disagreement, or bring it to your user as a decision; " +
 	"ask again only to send revisions or clarify a finding; finish with one report to your user that attributes " +
 	"the reviewer's final answer and lists every unresolved finding. Start with REVIEWER MODEL EFFORT reported " +
-	"<H> High, <M> Medium, <L> Low in TIME on its final review. Use the actual counts and time since the first ask. " +
+	"<H> High, <M> Medium, <L> Low in TIME on its final review. Use the actual counts, and for TIME the time that the final call took. " +
+	"Give the time since the first ask in a sentence of its own, since it holds your work between asks. " +
 	"Use 'reported no findings' only for a complete review with no findings of any kind. " +
 	"Say 'unknown model' when needed and identify requested-only settings in the next sentence. " +
 	"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed. " +
@@ -1146,6 +1151,9 @@ func (cfg Config) CheckBase() error {
 	if cfg.Base != "" && !cfg.Diff {
 		return errors.New("a base revision needs ask -d")
 	}
+	if cfg.Full && !cfg.Diff {
+		return errors.New("--full needs ask -d")
+	}
 	if strings.HasPrefix(cfg.Base, "-") {
 		return errors.New("a base revision cannot start with a dash")
 	}
@@ -1220,9 +1228,17 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	if !now.Before(deadline) {
 		return &LimitError{Reason: windowReason}
 	}
+	// prior holds the copies that the exchange's last delivered ask -d kept.
+	// Only an ask -d with neither --full nor a base reads them.
 	var built *review
+	var prior *reviewedState
 	if cfg.Diff {
-		if built, err = cfg.review(ctx, shared, deadline.Sub(now), windowReason); err != nil {
+		if !cfg.Full && cfg.Base == "" {
+			if prior, err = loadReviewed(dir); err != nil {
+				return err
+			}
+		}
+		if built, err = cfg.review(ctx, shared, prior, deadline.Sub(now), windowReason); err != nil {
 			return err
 		}
 	}
@@ -1258,8 +1274,20 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	var modelLabel string
 	var started bool
 	spec.modelLabel, spec.started = &modelLabel, &started
+	// The kept copies are out of date from the moment a reviewer can answer
+	// on another diff. An ask whose reviewer gave no answer takes its own
+	// mark back, since the reviewer then passed nothing new.
+	marked := false
+	if built != nil && built.snap != nil {
+		if marked, err = openReviewed(dir); err != nil {
+			return err
+		}
+	}
 	used, err := cfg.pick(caller, spec)
 	if err != nil {
+		if marked {
+			os.Remove(filepath.Join(dir, reviewedStale))
+		}
 		// An ask that started no reviewer prints its error alone.
 		if started {
 			cfg.reportMemory(memory)
@@ -1280,6 +1308,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 			return fmt.Errorf("write the answer: %w", err)
 		}
 		cfg.saveMemory(memory)
+		cfg.keepReviewed(dir, prior, built)
 		return nil
 	}
 	cfg.hookAt("before-publish", answerPath)
@@ -1289,8 +1318,11 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		return fmt.Errorf("%w; the answer is kept in %s; run parle answer %s:%s before the next ask, end, or retiring sweep", err, staged, caller.Type, caller.ID)
 	}
 	// The record is saved only once the answer is delivered, so an ask that
-	// fails lists the same files again.
+	// fails lists the same files again. The reviewed copies are saved then
+	// too. An answer that was not delivered leaves the older copies marked as
+	// out of date, since parle answer can still deliver it.
 	cfg.saveMemory(memory)
+	cfg.keepReviewed(dir, prior, built)
 	return nil
 }
 
@@ -1298,7 +1330,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 // capture, and reports it on stderr. The build stops at its own time limit
 // or at the exchange's deadline, which is untilDeadline away; the deadline
 // wins when both end together, since the exchange is then over.
-func (cfg Config) review(ctx context.Context, shared *capture, untilDeadline time.Duration, windowReason string) (*review, error) {
+func (cfg Config) review(ctx context.Context, shared *capture, prior *reviewedState, untilDeadline time.Duration, windowReason string) (*review, error) {
 	limit := cfg.buildTimeout()
 	bctx, cancel := context.WithTimeout(ctx, min(limit, untilDeadline))
 	defer cancel()
@@ -1311,7 +1343,7 @@ func (cfg Config) review(ctx context.Context, shared *capture, untilDeadline tim
 	done := make(chan outcome, 1)
 	made := make(chan string, 1)
 	go func() {
-		built, err := cfg.buildReview(bctx, func(tmp string) { made <- tmp })
+		built, err := cfg.buildReview(bctx, prior, func(tmp string) { made <- tmp })
 		done <- outcome{built, err}
 	}()
 	var res outcome

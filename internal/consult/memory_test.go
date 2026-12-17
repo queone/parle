@@ -1071,6 +1071,8 @@ func TestStateFolderAtATreesTopGetsNoMemoryReport(t *testing.T) {
 		t.Run(fmt.Sprintf("the caller's tree, existing=%v", existing), func(t *testing.T) {
 			g := newGitEnv(t)
 			g.cfg.StateRoot = g.work
+			// The second ask sends the full diff again, which the test reads.
+			g.cfg.Full = true
 			m := memEnvOn(t, g.fakeEnv)
 			m.put("MEMORY.md", "x")
 			// A file with the record's name, and one with the name of its

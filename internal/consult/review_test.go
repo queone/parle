@@ -392,7 +392,7 @@ func TestDiffRootQueryFailures(t *testing.T) {
 				}
 			}
 			g.cfg.opened = func(name string, _ fs.FileInfo) { t.Errorf("unexpected file read: %q", name) }
-			r, err := g.cfg.buildReview(ctx, func(string) { t.Error("created diff scratch after discovery failed") })
+			r, err := g.cfg.buildReview(ctx, nil, func(string) { t.Error("created diff scratch after discovery failed") })
 			want := map[string]string{
 				"partial": "incomplete working tree root", "failed": "fatal: root lookup",
 				"cancelled": "context canceled", "replaced": "was replaced while parle read it",
@@ -1361,6 +1361,7 @@ func TestDiffLimitIsExact(t *testing.T) {
 	g.write("t.txt", "one\n")
 	g.commitAll()
 	g.write("t.txt", "two\n")
+	g.cfg.Full = true
 	size := int64(len(g.ask().good(t).diff))
 	g.cfg.diffLimit = size
 	if a := g.ask().good(t); int64(len(a.diff)) != size {
@@ -2017,6 +2018,7 @@ func TestDiffAskResumesAndAFallbackGetsTheSameDiff(t *testing.T) {
 func TestEveryDiffRequestPassesTheHeaderCheck(t *testing.T) {
 	t.Parallel()
 	g := newGitEnv(t)
+	g.cfg.Full = true
 	g.write("t.txt", "changed\n")
 	if err := os.Symlink("t.txt", filepath.Join(g.work, "link")); err != nil {
 		t.Fatal(err)

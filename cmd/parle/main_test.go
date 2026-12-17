@@ -688,6 +688,7 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "parle: answered by codex; model requested \"gpt-6.2-astra\"; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
 		!strings.Contains(errOut, "Start with REVIEWER MODEL EFFORT reported <H> High, <M> Medium, <L> Low in TIME on its final review.") ||
+		!strings.Contains(errOut, "Use the actual counts, and for TIME the time that the final call took. Give the time since the first ask in a sentence of its own, since it holds your work between asks.") ||
 		!strings.Contains(errOut, "Use 'reported no findings' only for a complete review") ||
 		strings.Contains(errOut, "PARLE_") || strings.Contains(errOut, "econds") ||
 		!strings.Contains(errOut, "Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.") {
@@ -824,8 +825,11 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Each later round requires a High finding.",
 		"If the last round still finds a High, stop and ask in that report whether to continue.",
 		"List every unresolved finding.", "Then run parle end.",
-		"codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s\n    on its final review.",
-		"codex gpt-6.2-astra high reported no findings in 2m 20.677s\n    on its final review.",
+		"Use the final reviewer's name, model and effort, and the time\n  that the final call took.",
+		"codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 0m 47.530s\n    on its final review.",
+		"codex gpt-6.2-astra high reported no findings in 0m 47.530s\n    on its final review.",
+		"Give the time since the first ask in a sentence of its own. It holds your work\n  between asks.",
+		"The exchange took 9m 43.000s since the first ask.",
 		"Identify requested-only settings in the next sentence.",
 		"Count unlabeled findings separately. Never guess a label.",
 		"Use one line per finding. Say what was wrong and what changed.",
@@ -1517,10 +1521,17 @@ func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
 	if code != 0 || out != "codex answer" || !strings.Contains(errOut, attached) {
 		t.Errorf("stdin form = %d, stdout %q, stderr %q", code, out, errOut)
 	}
+	// A later ask -d of the exchange sends only the edits since the last one,
+	// and the tree has none. --full sends the whole diff again.
+	const since = "parle: parle attached no diff: no checked file is new or differs from the copies that parle kept at this session's last ask -d"
+	later := filepath.Join(e.out, "answer-later.md")
+	if _, errOut, code := runParleIn(t, strings.NewReader(""), "ask", "-d", e.request, later); code != 0 || !strings.Contains(errOut, since) || strings.Contains(errOut, attached) {
+		t.Errorf("a later ask -d = %d, stderr %q, want no diff since the last ask", code, errOut)
+	}
 	for i, args := range [][]string{
-		{"ask", "-d", e.request},
-		{"ask", "-d", "codex", e.request},
-		{"ask", "--diff", "claude:s1", "codex", e.request},
+		{"ask", "-d", "--full", e.request},
+		{"ask", "--full", "-d", "codex", e.request},
+		{"ask", "--diff", "--full", "claude:s1", "codex", e.request},
 	} {
 		answer := filepath.Join(e.out, fmt.Sprintf("answer-%d.md", i))
 		out, errOut, code := runParleIn(t, strings.NewReader(""), append(args, answer)...)
@@ -1529,8 +1540,17 @@ func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
 			t.Errorf("%q = %d, stdout %q, answer %q, stderr %q", args, code, out, readFile(answer), errOut)
 		}
 	}
-	if got := readFile(filepath.Join(e.log, "order")); got != "codex\ncodex\ncodex\ncodex" {
-		t.Errorf("reviewer calls = %q, want four of codex", got)
+	if got := readFile(filepath.Join(e.log, "order")); got != "codex\ncodex\ncodex\ncodex\ncodex" {
+		t.Errorf("reviewer calls = %q, want five of codex", got)
+	}
+	// --full names a form of the diff, so it needs -d, like a base.
+	for _, args := range [][]string{{"ask", "--full", e.request, later}, {"ask", "-d", "--full=1", e.request, later}} {
+		if _, errOut, code := runParleIn(t, strings.NewReader(""), args...); code != 2 || !strings.Contains(errOut, "--full") {
+			t.Errorf("%q = %d, stderr %q, want a refusal that names --full", args, code, errOut)
+		}
+	}
+	if got := readFile(filepath.Join(e.log, "order")); got != "codex\ncodex\ncodex\ncodex\ncodex" {
+		t.Errorf("a refused --full started a reviewer: %q", got)
 	}
 	// A Codex caller that names its reviewer gets the diff the same way.
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
@@ -1664,6 +1684,16 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"The diff includes new files that git does not ignore. On fallback, a second provider can receive the diff.",
 		"It excludes ignored files, submodules and entries listed as omitted on stderr.",
 		"ask -d needs git 2.45 or newer. Without it, the review runs without a diff and the header explains why.")
+	// Each text names --full, and the guide says which form each round uses.
+	check("help", help, "--full For ask -d, send the full diff again in a later ask of an exchange. A base set with -b does the same.",
+		"A later ask -d of an exchange attaches only the edits since the last one.")
+	check("the guide's section", section,
+		"The first ask -d of each exchange sends the full diff. That holds after parle end, and after the time window or the ask limit ended the last exchange.",
+		"Each later ask -d sends only the edits since the last answered ask -d, in any file.",
+		"Use ask -d --full or -b REV when the reviewer must get the whole change again.",
+		"If parle cannot use the copies it kept, the ask stops and names --full.")
+	check("README Ask Options", docSection(t, "README.md", "## Ask Options"),
+		"| `--full` | With `-d`, sends the full diff again. A later `ask -d` of an exchange sends only the edits since the last one. |")
 	check("the guide", guide, "The reviewer cannot read your other files. A Codex reviewer can also read system files and the folders "+
 		"that hold the codex binary. With ask -d, parle adds the diff for you.")
 	check("README Quick Start", docSection(t, "README.md", "## Quick Start"),

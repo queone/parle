@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.32.1"
+const programVersion = "0.33.0"
 
 const programName = "parle"
 
@@ -76,7 +76,8 @@ read system files and the folders holding the codex binary.`,
 			{Form: "-c, --caller AGENT", Meaning: "For ask, compare, answer or end, select the inherited\nclaude or codex session."},
 			{Form: "-p, --plan PLAN", Meaning: "For ask, attach a plan under the -f rules and add plan review questions."},
 			{Form: "-b, --base REV", Meaning: "For ask -d, compare directly with this commit instead of the last commit.\nEach diff can read up to 100 MiB of source data."},
-			{Form: "-d, --diff", Meaning: "For ask, attach the working tree diff against the last commit, including\nnew files that git does not ignore. Requires git 2.45 or newer.\nAn attached diff adds change review questions.\nList the caller's new or changed agent memory files on stderr.\nWrite memory.json in the state folder."},
+			{Form: "-d, --diff", Meaning: "For ask, attach the working tree diff against the last commit, including\nnew files that git does not ignore. Requires git 2.45 or newer.\nAn attached diff adds change review questions.\nList the caller's new or changed agent memory files on stderr.\nWrite memory.json in the state folder.\nA later ask -d of an exchange attaches only the edits since the last one.\nKeep masked copies of the reviewed files in the state folder."},
+			{Form: "--full", Meaning: "For ask -d, send the full diff again in a later ask of an exchange.\nA base set with -b does the same."},
 			{Form: "-k, --keep", Meaning: "For end, keep the exchange's registered folders."},
 			{Form: "-m, --model MODEL", Meaning: "For ask, set the reviewer's model. Requires REVIEWER.\nDefault claude-opus-5-5 for claude, gpt-6.2-astra for codex.\nA resumed session keeps its original model."},
 			{Form: "-o, --own-model MODEL", Meaning: "For compare, set the model for the reviewer of CALLER's type."},
@@ -152,6 +153,13 @@ Reviewing a change
   provider can receive the diff. It excludes ignored files, submodules and entries
   listed as omitted on stderr. The header describes the diff and any omissions.
 
+  The first ask -d of each exchange sends the full diff. That holds after parle end,
+  and after the time window or the ask limit ended the last exchange.
+  Each later ask -d sends only the edits since the last answered ask -d, in any file.
+  The header names that base. Use it to send revisions.
+  Use ask -d --full or -b REV when the reviewer must get the whole change again.
+  If parle cannot use the copies it kept, the ask stops and names --full.
+
   ask -d needs git 2.45 or newer. Without it, the review runs without a diff
   and the header explains why.
   Use -b REV or --base REV to compare directly with that commit. A diverged base
@@ -192,11 +200,14 @@ Handling the answer
   Each later round requires a High finding.
 
   Give your user one report. Use the final reviewer's name, model and effort, and the time
-  since the first ask. For example,
-    codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 2m 20.677s
+  that the final call took. For example,
+    codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 0m 47.530s
     on its final review.
-    codex gpt-6.2-astra high reported no findings in 2m 20.677s
+    codex gpt-6.2-astra high reported no findings in 0m 47.530s
     on its final review.
+  Give the time since the first ask in a sentence of its own. It holds your work
+  between asks. For example,
+    The exchange took 9m 43.000s since the first ask.
   Use the same format for claude. Say "unknown model" when no model is available.
   Identify requested-only settings in the next sentence. Use "no findings" only for a
   complete review with no findings of any kind. Identify failed or incomplete reviews.
@@ -344,13 +355,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	const use = "use parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
 	opts, rest, err := parseOptions(args, map[string]string{
-		"-c": "caller", "--caller": "caller", "-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "-b": "base", "--base": "base", "--diff": "diff",
-	}, "diff")
+		"-c": "caller", "--caller": "caller", "-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "-b": "base", "--base": "base", "--diff": "diff", "--full": "full",
+	}, "diff", "full")
 	if err != nil {
 		fmt.Fprintf(stderr, "parle: %v; %s\n", err, use)
 		return 2
 	}
 	cfg.Diff = len(opts["diff"]) > 0
+	cfg.Full = len(opts["full"]) > 0
 	cfg.Base = last(opts["base"])
 	if len(opts["base"]) > 1 {
 		fmt.Fprintln(stderr, "parle: repeated base option; "+use)

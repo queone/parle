@@ -89,6 +89,9 @@ model, tokens, and time.
    With the default base the ask can proceed without a diff. It stops when a git call fails, at the source read
    limit's first overflow, when the diff passes 10 MiB, when building it takes more than 60 seconds, or
    when the top folder is replaced.
+   Once the answer is delivered, parle keeps the masked copy of each file in the diff in the caller's state
+   folder, under `reviewed`. A later `ask -d` of the exchange, with neither `--full` nor `-b`, compares each kept
+   path with its kept copy and every other path with the base of that ask, so its diff holds only the edits since.
    With `ask -d`, parle also builds a memory report, for the caller only. Before any reviewer starts, it lists
    the memory folders of the caller's own agent type. For Claude that is `<config>/projects/<project>/memory`,
    where `<config>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<project>` is the main working tree's path,
@@ -121,7 +124,8 @@ model, tokens, and time.
    of turns or commands, and prints on stderr the reviewer's name, the call's time, the time since the first ask,
    the budget left, and how to handle the answer. Each printed time has minutes and seconds to the millisecond.
 6. The working agent addresses each point and reports the exchange to its user, with the final
-   reviewer's name, model, effort, findings and time since the first ask in the opening sentence.
+   reviewer's name, model, effort, findings and the time of the final call in the opening sentence. The time
+   since the first ask holds the agent's own work between asks, so it goes in a sentence apart.
    The answer line labels a model as reported, requested or unknown and labels effort as requested.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
    exchange's total time and asks used. `parle sweep` also removes the `parle-capture-<digits>` and
@@ -284,6 +288,37 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - Checking timestamps or rereading files in a restored checkout can exhaust the 100 MiB source read limit even
   for a small diff.
 - Commit, stash, or ignore the work that the review does not cover.
+- The first `ask -d` of an exchange sends the full diff. That holds after `parle end`, and after the window or
+  the ask limit ended the last exchange.
+- A later `ask -d` sends only the edits since the exchange's last delivered `ask -d`, in any file. The header
+  and stderr name the kept copies as the base. `--full` or `-b REV` sends the full diff again.
+- parle keeps a file's masked copy only when the file was in a delivered diff. A file that it left out, or that
+  changed only inside masked values, is compared with the base again, and so is named again.
+- A later `ask -d` reads each kept path on disk, so a file that went back to its base content shows as an edit.
+  It reads no kept path that git now ignores or is told to skip; an ignored one shows as removed.
+- A kept copy is masked. A later `ask -d` cannot see a change that lies only inside a masked value of a kept
+  file, and does not name that file.
+- A plain `ask`, a failed `ask -d`, and an `ask -d` that compared no working tree leave the kept copies as
+  they are. A delivered full diff replaces them all, also on a clean tree.
+- When parle cannot read the kept copies, their base names no commit, or they belong to another working tree,
+  the ask stops before any reviewer starts and counts no ask. Its error names `--full`.
+- The record holds the size and SHA-256 of each kept copy. A later `ask -d` checks every kept copy against
+  them before it builds its diff, also a copy whose file the diff then leaves out. A copy that is missing or
+  changed stops the ask.
+- Each kept copy counts once toward the 100 MiB source read limit of a later `ask -d`.
+- parle marks the kept copies as out of date with a `reviewed.stale` file, from just before a reviewer starts
+  on a compared diff until that ask's own copies have taken their place. An ask whose reviewer gives no answer
+  takes its mark back. While the mark is there, a later `ask -d` stops and names `--full`.
+- So a save that fails, or an ask that ends between the reviewer's answer and the end of the save, stops the
+  next `ask -d`. Without the stop, a revert to an older kept copy would show as no edit. A failed save stops
+  no ask by itself; stderr reports it.
+- An answer that parle could not deliver leaves the mark as well, since `parle answer` can still deliver it.
+- With no kept copies there is nothing to mark: after a first `ask -d` whose save did not finish, the next
+  `ask -d` sends the full diff.
+- The kept copies stay in the state folder until `parle end` or `parle sweep` clears the exchange. Their record
+  holds each kept path as git names it, unmasked. They stay out of every diff by their names, in any letter
+  case, also when the state folder holds the working tree, and when only a commit still holds them. A working
+  tree inside them sends no file.
 
 ### Memory Report
 
@@ -318,7 +353,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An argument that starts with `claude:` or `codex:` is always CALLER.
 - `ask`, `compare`, and `end` refuse a CALLER that the session variables do not name with exit status 1.
 - After a successful ask, stderr names the answering reviewer, its reported or requested model, the requested
-  effort, and the time since the first ask. Use those details when summarizing the final answer.
+  effort, the call's time, and the time since the first ask. Use those details when summarizing the final answer:
+  the final call's time in the report line, and the time since the first ask in a sentence of its own.
 - Codex does not report its model, so a Codex summary line names the requested model. A session that started
   before parle had default models has no model on record; write `unknown model` for it.
 - Before a fallback, parle retires the failed session and says so on stderr, with the reason the failed CLI gave,

@@ -2,6 +2,42 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.33.0
+
+Added:
+- A later `parle ask -d` of an exchange sends only the edits since the exchange's last delivered `ask -d`.
+  Before, each review round sent the whole diff again, so the reviewer read passed work twice.
+- `ask -d --full` sends the whole diff again in a later round. `-b REV` does the same.
+- After a delivered `ask -d`, parle keeps a masked copy of each reviewed file in the caller's state folder,
+  with the base commit. A later `ask -d` compares each kept path with its copy, and every other path with
+  that base. It checks every kept path, so a revert shows.
+
+Changed:
+- The report line gives the time that the final ask took. The time since the first ask goes in a sentence
+  of its own, since it holds the caller's work between asks. An audit of one long session showed that
+  readers took the old total for the reviewer's time.
+
+Decisions:
+- parle keeps its own masked copies, not a git tree. `git add` can pass raw bytes to a clean filter, and can
+  save an edit that the reviewer never saw. Nothing goes into `.git`.
+- Kept copies that parle cannot use stop the ask, and the error names `--full`. parle sends no silent full diff.
+- The kept copies end with the exchange, so the first `ask -d` of each exchange is full.
+- A `reviewed.stale` file marks the kept copies as out of date, from before a reviewer starts until the new
+  copies are in place. While it is there, the next `ask -d` stops and names `--full`.
+- An answer that parle could not deliver keeps that mark, since `parle answer` can still deliver it.
+- A first `ask -d` whose save did not finish leaves no mark. The next `ask -d` sends the full diff.
+- The record holds the size and SHA-256 of each kept copy, and a later `ask -d` checks each copy first.
+  Kept copies count toward the source read limit, and stay out of every diff by their names.
+- This reopens the v0.7.0 decision that the report uses the running total since the first ask.
+
+Risks:
+- A change that lies only inside masked values of a kept file does not show in a later diff.
+- The record holds each kept path unmasked, in the state folder only.
+- No reviewer saw the last three fixes: the name rule in any letter case, the name rule for a tree inside
+  the kept copies, and a save that writes the checked bytes.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.33.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.32.1
 
 Changed:
