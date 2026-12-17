@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.36.0 | AC51 Fail an ask on a blank answer; tag AOES trial records; add plan ideas |
 | 0.35.0 | AC50 Keep the base in ask -d --full; add AOES trial rules and a plan idea |
 | 0.34.1 | Update gavel shared files to v0.52.0 |
 | 0.34.0 | AC49 Pair renames in ask -d and tell callers when to stop a review loop |

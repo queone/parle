@@ -59,8 +59,21 @@ sleep) exec sleep 5 ;;
 limit) printf '{"type":"result","is_error":true,"result":"You have hit your limit"}\n'; exit 1 ;;
 esac
 [ "$FAKE_FAIL_CLAUDE" = 1 ] && { echo boom >&2; exit 3; }
-printf '{"type":"result",%s"is_error":false,"result":"claude answer","usage":{"input_tokens":10,"cache_creation_input_tokens":2,"cache_read_input_tokens":5,"output_tokens":7},"modelUsage":{"claude-test-model":{}}}\n' "$FAKE_CLAUDE_EXTRA"
+case "$FAKE_ANSWER_CLAUDE" in
+missing) result='' ;;
+empty) result='"result":"",' ;;
+space) result='"result":" \n\t\u00a0",' ;;
+*) result='"result":"claude answer",' ;;
+esac
+printf '{"type":"result",%s"is_error":false,%s"usage":{"input_tokens":10,"cache_creation_input_tokens":2,"cache_read_input_tokens":5,"output_tokens":7},"modelUsage":{"claude-test-model":{}}}\n' "$FAKE_CLAUDE_EXTRA" "$result"
 `
+
+// The blank forms that the fake reviewers give for FAKE_ANSWER_CLAUDE and
+// FAKE_ANSWER_CODEX. Each is no answer.
+var (
+	blankForms     = []string{"missing", "empty", "space"}
+	fakeAnswerVars = map[string]string{"claude": "FAKE_ANSWER_CLAUDE", "codex": "FAKE_ANSWER_CODEX"}
+)
 
 const fakeCodex = `#!/bin/sh
 if [ "$1" = --version ]; then
@@ -113,7 +126,12 @@ linger)
 	;;
 esac
 [ -n "$FAKE_EVENTS" ] && printf '%s\n' "$FAKE_EVENTS"
-printf 'codex answer' > "$out"
+case "$FAKE_ANSWER_CODEX" in
+missing) ;;
+empty) : > "$out" ;;
+space) printf ' \n\t\302\240' > "$out" ;;
+*) printf 'codex answer' > "$out" ;;
+esac
 echo '{"type":"turn.completed","usage":{"input_tokens":20,"cached_input_tokens":4,"output_tokens":9}}'
 `
 
@@ -176,7 +194,8 @@ func newFakeEnv(t testing.TB) *fakeEnv {
 	for _, v := range []string{"FAKE_MODE", "FAKE_ARCHIVE", "FAKE_FAIL_CLAUDE", "FAKE_FAIL_CODEX", "FAKE_MUTATE", "FAKE_DELAY_CODEX",
 		"FAKE_CHECK", "FAKE_VERSION", "FAKE_VERSION_MODE", "FAKE_WAIT", "FAKE_ARCHIVE_SWAP",
 		"FAKE_CLAUDE_EXTRA", "FAKE_FIRST_DELAY", "FAKE_EVENTS", "FAKE_GIT_VERSION", "FAKE_GIT_TRACE", "FAKE_GIT_TOP",
-		"FAKE_GIT_SLOW", "FAKE_GIT_FAIL", "FAKE_GIT_STATUS", "FAKE_GIT_QUIET", "FAKE_GIT_NOISE"} {
+		"FAKE_GIT_SLOW", "FAKE_GIT_FAIL", "FAKE_GIT_STATUS", "FAKE_GIT_QUIET", "FAKE_GIT_NOISE",
+		"FAKE_ANSWER_CLAUDE", "FAKE_ANSWER_CODEX"} {
 		env = append(env, v+"=")
 	}
 	request := filepath.Join(work, "request.md")
@@ -6183,5 +6202,107 @@ func checkFolderFiles(t *testing.T, root string, want ...string) {
 	slices.Sort(want)
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("state in %s: %v, %v, want %v", root, got, err, want)
+	}
+}
+
+// A reviewer call that ends well and leaves no answer is a failed ask. The
+// caller gets no byte and no answered-by line, the record holds the exit code
+// of output that parle cannot use, and the same ask, once answered, resumes
+// the session with the same diff and the same questions.
+func TestBlankAnswerFailsTheAskAndTheSameAskRecovers(t *testing.T) {
+	t.Parallel()
+	for _, reviewer := range []string{"claude", "codex"} {
+		for _, form := range blankForms {
+			t.Run(reviewer+"/"+form, func(t *testing.T) {
+				t.Parallel()
+				g := newGitEnv(t)
+				g.write("a.txt", "a-old\n")
+				g.commitAll()
+				g.write("a.txt", "a-new\n")
+				g.cfg.Plan = g.write("../plan.md", "The plan.\n")
+				g.setenv(fakeAnswerVars[reviewer], form)
+				first := g.askAs(context.Background(), reviewer)
+				_, blank := errors.AsType[*noAnswerError](first.err)
+				if !blank || !first.ran || first.answer != "" || strings.Contains(first.stderr, "answered by") ||
+					!strings.HasSuffix(first.err.Error(), "; run the same parle ask command again") {
+					t.Fatalf("a blank answer: ran=%v, stdout %q, err=%v\nstderr: %s", first.ran, first.answer, first.err, first.stderr)
+				}
+				wantKeys(t, lastExchange(t, g.cfg.StateRoot), map[string]any{"exit_code": float64(-1), "error": nil})
+				if g.asks() != 1 || exists(g.cfg.answerFile(g.caller)) || exists(g.reviewedPath()) {
+					t.Errorf("after a blank answer: %d asks counted, saved answer left = %v, copies kept = %v",
+						g.asks(), exists(g.cfg.answerFile(g.caller)), exists(g.reviewedPath()))
+				}
+				g.setenv(fakeAnswerVars[reviewer], "")
+				second := g.askAs(context.Background(), reviewer).good(t)
+				if second.answer != reviewer+" answer" || first.diff == "" || second.diff != first.diff || second.body != first.body ||
+					!strings.Contains(second.body, planQuestions) || !strings.Contains(second.body, changeQuestions) {
+					t.Errorf("the same ask sent another diff or other questions, or delivered %q:\n%s\n%s\nwant\n%s\n%s",
+						second.answer, second.body, second.diff, first.body, first.diff)
+				}
+				args, err := os.ReadFile(filepath.Join(g.log, reviewer+"-1.args"))
+				resume := map[string]string{"claude": "--resume", "codex": "resume"}[reviewer]
+				if err != nil || !hasLines(string(args), resume) || g.asks() != 2 {
+					t.Errorf("the same ask did not resume the session, or %d asks are counted: %v\n%s", g.asks(), err, args)
+				}
+				// A blank answer to a later ask -d leaves the kept copies as they
+				// are and takes its mark back, so the same ask sends the same edits.
+				g.write("a.txt", "a-newer\n")
+				g.setenv(fakeAnswerVars[reviewer], form)
+				third := g.askAs(context.Background(), reviewer)
+				if _, blank := errors.AsType[*noAnswerError](third.err); !blank || exists(filepath.Join(g.cfg.callerDir(g.caller), reviewedStale)) {
+					t.Fatalf("a blank answer to a later ask -d: err=%v, mark left = %v", third.err, exists(filepath.Join(g.cfg.callerDir(g.caller), reviewedStale)))
+				}
+				g.setenv(fakeAnswerVars[reviewer], "")
+				fourth := g.askAs(context.Background(), reviewer).good(t)
+				if !hasLines(section(fourth.diff, "a.txt"), "-a-new", "+a-newer") || fourth.diff != third.diff || !strings.Contains(builtRow(fourth.header), "parle kept") {
+					t.Errorf("the same later ask did not send the same edits since the kept copies:\n%s\n%s", builtRow(fourth.header), fourth.diff)
+				}
+			})
+		}
+	}
+}
+
+// The caller gets the bytes that parle judged before the answered-by line,
+// also when the saved file changes after that line.
+func TestAskDeliversTheAnswerThatItJudged(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	var stderr bytes.Buffer
+	e.cfg.Stderr = writerFunc(func(p []byte) (int, error) {
+		if bytes.Contains(p, []byte("answered by")) {
+			requireOK(t, os.WriteFile(e.cfg.answerFile(caller), nil, 0o600))
+		}
+		return stderr.Write(p)
+	})
+	var out bytes.Buffer
+	if err := AskStream(context.Background(), e.cfg, caller, "codex", "", []byte("Review this.\n"), &out); err != nil || out.String() != "codex answer" ||
+		!strings.Contains(stderr.String(), "answered by codex") {
+		t.Errorf("ask = %v, stdout %q, stderr %q, want the judged answer", err, out.String(), stderr.String())
+	}
+}
+
+// A file at the saved answer path that an earlier call left is no answer of
+// this call, such as the answer of a fallback's first reviewer.
+func TestAnswerLeftByAnEarlierCallIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	for _, reviewer := range []string{"claude", "codex"} {
+		t.Run(reviewer, func(t *testing.T) {
+			t.Parallel()
+			g := newGitEnv(t)
+			g.write("a.txt", "a-new\n")
+			saved := g.cfg.answerFile(g.caller)
+			// The ask clears the path at its start; the file appears after that.
+			g.cfg.hook = func(event, _ string) {
+				if event == "review-root-result" {
+					requireOK(t, os.WriteFile(saved, []byte("an earlier answer"), 0o600))
+				}
+			}
+			g.setenv(fakeAnswerVars[reviewer], "missing")
+			a := g.askAs(context.Background(), reviewer)
+			if _, blank := errors.AsType[*noAnswerError](a.err); !blank || !a.ran || a.answer != "" || exists(saved) {
+				t.Errorf("an earlier answer and a missing one: ran=%v, stdout %q, saved answer left = %v, err=%v", a.ran, a.answer, exists(saved), a.err)
+			}
+		})
 	}
 }

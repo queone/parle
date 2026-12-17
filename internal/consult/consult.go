@@ -1068,6 +1068,9 @@ type askSpec struct {
 	// began is when the ask or compare work started. Only the command's first
 	// reviewer call carries it, so only that call records setup_ms.
 	began time.Time
+	// answered, when set, receives the answer of the successful attempt as
+	// parle judged it, so the caller gets those bytes and no later ones.
+	answered *[]byte
 }
 
 func checkAskArgs(reviewer, model string) error {
@@ -1297,7 +1300,10 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	}
 	var modelLabel string
 	var started bool
-	spec.modelLabel, spec.started = &modelLabel, &started
+	// answer is what parle judged before the answered-by line. The caller
+	// gets these bytes, whatever the saved file holds afterwards.
+	var answer []byte
+	spec.modelLabel, spec.started, spec.answered = &modelLabel, &started, &answer
 	// The kept copies are out of date from the moment a reviewer can answer
 	// on another diff. An ask whose reviewer gave no answer takes its own
 	// mark back, since the reviewer then passed nothing new.
@@ -1316,6 +1322,9 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		if started {
 			cfg.reportMemory(memory)
 		}
+		if _, ok := errors.AsType[*noAnswerError](err); ok {
+			err = fmt.Errorf("%w; %s", err, askRetry)
+		}
 		return err
 	}
 	done := cfg.now()
@@ -1323,10 +1332,6 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		used, modelLabel, cfg.effort(), counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), took(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
 	cfg.reportMemory(memory)
-	answer, err := os.ReadFile(staged)
-	if err != nil {
-		return fmt.Errorf("read the answer: %w", err)
-	}
 	if out != nil {
 		if _, err := out.Write(answer); err != nil {
 			return fmt.Errorf("write the answer: %w", err)
@@ -1595,6 +1600,10 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 		}
 		active.Close()
 	}
+	// The recovery goes last, after the error of each side.
+	if _, ok := errors.AsType[*noAnswerError](errors.Join(errs...)); ok {
+		errs = append(errs, errors.New(compareRetry))
+	}
 	return cmp, errors.Join(errs...)
 }
 
@@ -1603,6 +1612,35 @@ func (cfg Config) note(format string, args ...any) {
 	if cfg.Stderr != nil {
 		fmt.Fprintf(cfg.Stderr, format, args...)
 	}
+}
+
+// noAnswerError is the failure of a reviewer call that ended without an error
+// and left no answer for the caller. Its type lets ask and compare end the
+// error with the command that recovers, which differs between them.
+type noAnswerError struct{ reviewer, log string }
+
+func (e *noAnswerError) Error() string {
+	return fmt.Sprintf("%s gave no answer: its answer is missing or holds only white space; see %s", e.reviewer, e.log)
+}
+
+// The command that recovers from a reviewer that gave no answer.
+const (
+	askRetry     = "run the same parle ask command again"
+	compareRetry = "run the same parle compare command again with a new OUTDIR"
+)
+
+// answerGiven reads the answer that a reviewer call left at path. given
+// reports whether it holds a byte other than white space. parle delivers
+// such an answer as it is, and no other.
+func answerGiven(path string) (answer []byte, given bool, _ error) {
+	answer, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return answer, len(bytes.TrimSpace(answer)) != 0, nil
 }
 
 // askOnce asks one named reviewer. ran reports whether the reviewer CLI
@@ -1689,6 +1727,11 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// The answer that parle judges must be this call's own. A fallback's first
+	// reviewer writes to the same path.
+	if err := os.Remove(answerPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("remove the old answer file %s: %w", answerPath, err)
+	}
 	call := reviewerCall{ctx: ctx, cfg: cfg, bin: bin, model: model, dir: dir, scratch: scratch, id: id, request: spec.request,
 		answer: answerPath, deadline: spec.deadline, windowReason: spec.windowReason, afterStart: spec.countAsk}
 	start := cfg.now()
@@ -1697,6 +1740,20 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 		res = call.claude()
 	} else {
 		res = call.codex()
+	}
+	// A call that ended well and left no answer is a failed call, with the
+	// exit code of output that parle cannot use. Every caller of askOnce then
+	// treats the ask as it treats any failed ask.
+	if res.err == nil {
+		answer, given, err := answerGiven(answerPath)
+		switch {
+		case err != nil:
+			res.exitCode, res.err = -1, fmt.Errorf("read the answer of %s: %w", spec.reviewer, err)
+		case !given:
+			res.exitCode, res.err = -1, &noAnswerError{reviewer: spec.reviewer, log: filepath.Join(dir, logFile)}
+		case spec.answered != nil:
+			*spec.answered = answer
+		}
 	}
 	if res.id != "" {
 		if err := writeLine(filepath.Join(dir, idFile), res.id); err != nil && res.err == nil {

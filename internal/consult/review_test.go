@@ -68,6 +68,8 @@ type diffAsk struct {
 	header, body, stderr string
 	diff                 string
 	files                []string
+	// answer is what the ask wrote to stdout.
+	answer string
 }
 
 func newGitEnv(t *testing.T) *gitEnv {
@@ -139,22 +141,28 @@ func (g *gitEnv) ask(files ...string) diffAsk {
 
 func (g *gitEnv) askCtx(ctx context.Context, files ...string) diffAsk {
 	g.t.Helper()
+	return g.askAs(ctx, "codex", files...)
+}
+
+// askAs runs one stdin-form ask of the named reviewer.
+func (g *gitEnv) askAs(ctx context.Context, reviewer string, files ...string) diffAsk {
+	g.t.Helper()
 	g.stderr.Reset()
-	before := g.calls("codex")
+	before := g.calls(reviewer)
 	var out bytes.Buffer
-	err := AskStream(ctx, g.cfg, g.caller, "codex", "", []byte("Review the change.\n"), &out, files...)
-	res := diffAsk{err: err, stderr: g.stderr.String()}
-	if g.calls("codex") == before {
+	err := AskStream(ctx, g.cfg, g.caller, reviewer, "", []byte("Review the change.\n"), &out, files...)
+	res := diffAsk{err: err, stderr: g.stderr.String(), answer: out.String()}
+	if g.calls(reviewer) == before {
 		return res
 	}
 	res.ran = true
-	stdin, rerr := os.ReadFile(filepath.Join(g.log, fmt.Sprintf("codex-%d.stdin", before)))
+	stdin, rerr := os.ReadFile(filepath.Join(g.log, fmt.Sprintf("%s-%d.stdin", reviewer, before)))
 	if rerr != nil {
 		g.t.Fatal(rerr)
 	}
 	res.header, res.body, _ = strings.Cut(string(stdin), "\n---\n")
-	res.files = g.sawFiles(g.t, "codex", before)
-	if diff, derr := os.ReadFile(filepath.Join(g.log, fmt.Sprintf("codex-%d.staged", before), reviewDiff)); derr == nil {
+	res.files = g.sawFiles(g.t, reviewer, before)
+	if diff, derr := os.ReadFile(filepath.Join(g.log, fmt.Sprintf("%s-%d.staged", reviewer, before), reviewDiff)); derr == nil {
 		res.diff = string(diff)
 	}
 	return res

@@ -2,6 +2,52 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.36.0
+
+Changed:
+- A reviewer call that ends without an error and leaves no answer, or one with no byte other than white
+  space, is a failed call. Before, parle delivered it with the `answered by` line and exit 0.
+- Each rule of a failed call applies. `parle ask` exits 1 and prints no `answered by` line, no byte reaches
+  stdout, and no ANSWER file appears. On a first ask that names no reviewer, the fallback runs.
+- After a blank answer to `ask -d`, the same command sends the same diff and questions again. Before, parle
+  kept the diff as reviewed and used up its questions, so the same command sent neither.
+- `parle compare` writes no file for a blank side and still writes the other side.
+- The error ends with the command that recovers: "run the same parle ask command again", or "run the same
+  parle compare command again with a new OUTDIR".
+- The exchange record holds exit code -1 for a blank answer. Before, it held 0.
+- parle removes the answer path before each reviewer call, so a file that an earlier call left is no answer.
+- `parle ask` delivers the bytes that it judged. Before, it read the saved answer a second time.
+- `arch.md` Behavior states the rule.
+- The trial section in `gavel/development-guidelines.md` tags each recorded mistake as found by the first
+  audit or later, names three more kinds of mistake to record, and records this change.
+
+Deferred:
+- `plan.md` holds four new ideas: help for each command, a Codex answer without a session ID, changes to
+  caller text, and the log that a failed call names. The reviewer-question idea gains its wording and evidence.
+
+Decisions:
+- A blank answer gets no rule of its own. It is a failed call, and nothing more.
+- Blank means no byte other than white space. parle delivers every other answer byte for byte.
+- `compare` judges each side before it publishes that side, and may publish one side before the other runs.
+- The record holds no `error` text of parle's own for a blank answer. A cause that the reviewer itself
+  reported stays in that field.
+- The error keeps the log path, as each failed reviewer call does.
+- When the exchange limit ends the ask during a fallback, the limit's own message wins, with no retry ending.
+- No stored format changes. The guide and help keep their text; the error names its own recovery.
+
+Risks:
+- `parle answer` still delivers a blank file that an earlier release, or a killed ask, left.
+- parle does not defend against a process that changes the saved answer after the judgment. `compare`, and
+  `parle answer` after a failed publish, read that file and trust it.
+- A reviewer that read the diff and then gave a blank answer keeps what it read in its session. A later revert
+  to the kept copies shows as no edit.
+- When the exchange has no ask or no time left, the same command stops at the exchange limit.
+- The error of a failed reviewer call names a log that `compare` and a fallback remove.
+- An answer that holds text and no review, such as a refusal, still passes.
+- The Codex message "named no session; its answer stands" is unchanged.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.36.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.35.0
 
 Changed:

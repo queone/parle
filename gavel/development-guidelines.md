@@ -60,6 +60,8 @@ the trial.
 Name in each report the rules here that changed the work. Under `#### Trial Record`, list each
 change made under the trial, and keep one line for each rule that prevented a mistake: the rule,
 the mistake, and the change it happened in.
+End each line with `(first audit)` when the audit of 2026-12-17 had already found the mistake,
+before these rules were written, or with `(later)` for any other.
 
 Applies to a utility that agents mainly run, and to every text it shows them.
 Goal: the lowest total cost of a correct result. Count reading, running, fixing and checking,
@@ -132,14 +134,28 @@ Work in this order. One wasted run costs more than any text you can cut.
 
 #### Trial Record
 
-Changes so far: the `--full` base change.
+Changes so far: the `--full` base change, the blank answer change.
+
+Also record each mistake of these kinds, though no rule here covers them yet: an escape code that
+reached an agent, a defect in one output form only, and a wrong option letter that ran as another
+option.
 
 - "Resolve a moving reference, such as `HEAD`, once": `ask -d --full` resolved `HEAD` again after
-  `ask -d -b REV`, and sent a different diff or none. The `--full` base change.
+  `ask -d -b REV`, and sent a different diff or none. The `--full` base change. (first audit)
 - "End each error with its cause and the exact command that recovers": the hint named `--full` alone
   and no base, so a caller could not tell which diff the recovery sends. The `--full` base change.
+  (first audit)
 - "Test each documented command by running it": the first plan held wording checks only, which pass
-  while `--full` sends the wrong diff. The `--full` base change.
+  while `--full` sends the wrong diff. The `--full` base change. (later)
 - "Test each failure together with its recovery command": the old test matched the hint against the
   program's own text, and ran no recovery against a base that differs from `HEAD`. The `--full` base
-  change.
+  change. (later)
+- "Check each result before reporting success": `parle` reported a missing or blank answer as
+  answered, and `compare` wrote it to a file. The blank answer change. (first audit)
+- "Change saved state only after the result reaches the caller": a blank answer to `ask -d` kept the
+  diff as reviewed and used up the questions. The blank answer change. (first audit)
+- "Check each result before reporting success: ... from the named input": the second reviewer of a
+  fallback could pass on the answer that the first one left. The blank answer change. (later)
+- "End each error with its cause and the exact command that recovers": the same `compare` command
+  cannot recover, since its OUTDIR is no longer empty; the error names a new one. The blank answer
+  change. (later)

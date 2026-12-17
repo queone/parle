@@ -376,6 +376,11 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 
 - The caller's first ask starts its reviewer session; each later ask resumes it.
 - An ask counts once it reaches a reviewer, even when the call fails or falls back.
+- A reviewer call that ends without an error and leaves no answer, or one with no byte other than white space,
+  is a failed call, and each rule of a failed call applies, the fallback included. No `answered by` line names
+  that reviewer, `compare` writes no file for that side, and the error ends with the command to run again.
+  parle delivers every other answer byte for byte. The exchange record holds exit code -1 when parle could not
+  use the reviewer's answer.
 - A spent exchange refuses the ask with one stderr line that starts `parle ask: exchange limit reached`.
 - A damaged exchange record refuses the ask until `parle end` clears it.
 - parle adds its plan questions to each `ask -p` until one is delivered, and its test and behavior questions

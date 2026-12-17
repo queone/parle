@@ -435,15 +435,165 @@ for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
 echo '{"type":"thread.started","thread_id":"thread-7"}'
 if [ "$FAKE_HANG" = 1 ]; then echo $$ > "$FAKE_LOG/pid"; : > "$FAKE_LOG/started"; exec sleep 30; fi
 if [ "$FAKE_FAIL" = 1 ]; then echo boom >&2; exit 3; fi
-printf 'codex answer' > "$out"
+case "$FAKE_ANSWER_CODEX" in
+missing) ;;
+empty) : > "$out" ;;
+space) printf ' \n\t\302\240' > "$out" ;;
+padded) printf '\n  codex answer\342\200\213 \n' > "$out" ;;
+*) printf 'codex answer' > "$out" ;;
+esac
 `
 
 const cmdFakeClaude = `#!/bin/sh
 if [ "$1" = --version ]; then echo "claude-fake 1.0"; exit 0; fi
 echo claude >> "$FAKE_LOG/order"
 cat > /dev/null
-printf '{"type":"result","is_error":false,"result":"claude answer"}\n'
+case "$FAKE_ANSWER_CLAUDE" in
+missing) result='' ;;
+empty) result=',"result":""' ;;
+space) result=',"result":" \n\t\u00a0"' ;;
+padded) result=',"result":"\n  claude answer\u200b \n"' ;;
+*) result=',"result":"claude answer"' ;;
+esac
+printf '{"type":"result","is_error":false%s}\n' "$result"
 `
+
+// The answers that the fake reviewers give for FAKE_ANSWER_CLAUDE and
+// FAKE_ANSWER_CODEX. A blank form is no answer; the padded answer holds white
+// space around its text, and a zero-width space, which is no white space.
+var (
+	blankForms   = []string{"missing", "empty", "space"}
+	paddedAnswer = map[string]string{"claude": "\n  claude answer\u200b \n", "codex": "\n  codex answer\u200b \n"}
+)
+
+// fakeAnswer makes the fake reviewer of one type give the named answer.
+func fakeAnswer(t *testing.T, reviewer, form string) {
+	t.Helper()
+	t.Setenv("FAKE_ANSWER_"+strings.ToUpper(reviewer), form)
+}
+
+// The error of an ask or a compare whose reviewer gave no answer ends with
+// the command that recovers.
+const (
+	askRetryEnding     = "; run the same parle ask command again\n"
+	compareRetryEnding = "\nrun the same parle compare command again with a new OUTDIR\n"
+)
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestBlankAnswerFailsAskInBothForms(t *testing.T) {
+	for _, reviewer := range []string{"claude", "codex"} {
+		for _, form := range blankForms {
+			t.Run(reviewer+"/"+form, func(t *testing.T) {
+				e := newCmdEnv(t)
+				useEnv(t, e)
+				t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+				fakeAnswer(t, reviewer, form)
+				failed := func(name, out, errOut string, code int) {
+					t.Helper()
+					if code != 1 || out != "" || strings.Contains(errOut, "answered by") ||
+						!strings.Contains(errOut, "parle ask: "+reviewer+" gave no answer: ") || !strings.HasSuffix(errOut, askRetryEnding) {
+						t.Errorf("%s form = %d, stdout %q, stderr %q, want exit 1, no answer, and the retry last", name, code, out, errOut)
+					}
+				}
+				out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "claude:s1", reviewer)
+				failed("stdin", out, errOut, code)
+				answer := filepath.Join(e.out, "answer.md")
+				out, errOut, code = runParleIn(t, strings.NewReader(""), "ask", "claude:s1", reviewer, e.request, answer)
+				failed("file", out, errOut, code)
+				if _, err := os.Lstat(answer); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("ANSWER exists after a blank answer: %v", err)
+				}
+			})
+		}
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestBlankFirstAnswerFallsBackToTheCallersType(t *testing.T) {
+	for _, tc := range []struct{ variable, id, own, other string }{
+		{"CLAUDE_CODE_SESSION_ID", "s1", "claude", "codex"},
+		{"CODEX_THREAD_ID", "c1", "codex", "claude"},
+	} {
+		for _, form := range blankForms {
+			t.Run(tc.other+"/"+form, func(t *testing.T) {
+				e := newCmdEnv(t)
+				useEnv(t, e)
+				t.Setenv(tc.variable, tc.id)
+				fakeAnswer(t, tc.other, form)
+				out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask")
+				if code != 0 || out != tc.own+" answer" || !strings.Contains(errOut, "parle: answered by "+tc.own) ||
+					!strings.Contains(errOut, "parle: "+tc.other+" failed its first ask ("+tc.other+" gave no answer: ") ||
+					!strings.Contains(errOut, "asking a fresh "+tc.own+" session instead") {
+					t.Errorf("ask = %d, stdout %q, stderr %q, want the answer of a fresh %s session", code, out, errOut, tc.own)
+				}
+				if got := readFile(filepath.Join(e.log, "order")); got != tc.other+"\n"+tc.own {
+					t.Errorf("reviewer calls = %q, want %s and then %s", got, tc.other, tc.own)
+				}
+			})
+		}
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestCompareWritesNoBlankSide(t *testing.T) {
+	for _, tc := range []struct{ side, reviewer string }{{"own", "claude"}, {"other", "codex"}} {
+		for _, form := range blankForms {
+			t.Run(tc.side+"/"+form, func(t *testing.T) {
+				e := newCmdEnv(t)
+				useEnv(t, e)
+				t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+				fakeAnswer(t, tc.reviewer, form)
+				files := func(dir string) map[string]string {
+					return map[string]string{"own": filepath.Join(dir, "own.md"), "other": filepath.Join(dir, "other.md")}
+				}
+				first := filepath.Join(e.tmp, "parle.cmp")
+				_, errOut, code := runParle(t, false, "compare", "claude:s1", e.request, first)
+				if code != 1 || !strings.Contains(errOut, "parle compare: "+tc.side+" review ("+tc.reviewer+"): "+tc.reviewer+" gave no answer: ") ||
+					!strings.HasSuffix(errOut, compareRetryEnding) {
+					t.Errorf("compare = %d, stderr %q, want exit 1, the %s side's failure, and the retry last", code, errOut, tc.side)
+				}
+				for side, path := range files(first) {
+					data, err := os.ReadFile(path)
+					if side == tc.side && !errors.Is(err, os.ErrNotExist) {
+						t.Errorf("the blank %s side has a file: %q %v", side, data, err)
+					}
+					if side != tc.side && (err != nil || len(strings.TrimSpace(string(data))) == 0) {
+						t.Errorf("the %s side has no answer: %q %v", side, data, err)
+					}
+				}
+				// The command that the error names recovers, once both answer.
+				fakeAnswer(t, tc.reviewer, "")
+				next := filepath.Join(e.tmp, "parle.cmp2")
+				if _, errOut, code := runParle(t, false, "compare", "claude:s1", e.request, next); code != 0 ||
+					readFile(files(next)["own"]) != "claude answer" || readFile(files(next)["other"]) != "codex answer" {
+					t.Errorf("compare with a new OUTDIR = %d, stderr %q, own %q, other %q", code, errOut,
+						readFile(files(next)["own"]), readFile(files(next)["other"]))
+				}
+			})
+		}
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestAnswerWithWhiteSpaceAroundItsTextArrivesUnchanged(t *testing.T) {
+	for _, reviewer := range []string{"claude", "codex"} {
+		t.Run(reviewer, func(t *testing.T) {
+			e := newCmdEnv(t)
+			useEnv(t, e)
+			t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+			fakeAnswer(t, reviewer, "padded")
+			out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "claude:s1", reviewer)
+			if code != 0 || out != paddedAnswer[reviewer] || !strings.Contains(errOut, "parle: answered by "+reviewer) {
+				t.Errorf("stdin form = %d, stdout %q, stderr %q, want %q", code, out, errOut, paddedAnswer[reviewer])
+			}
+			answer := filepath.Join(e.out, "answer.md")
+			_, errOut, code = runParleIn(t, strings.NewReader(""), "ask", "claude:s1", reviewer, e.request, answer)
+			if data, err := os.ReadFile(answer); code != 0 || err != nil || string(data) != paddedAnswer[reviewer] {
+				t.Errorf("file form = %d, ANSWER %q %v, stderr %q, want %q", code, data, err, errOut, paddedAnswer[reviewer])
+			}
+		})
+	}
+}
 
 type cmdEnv struct {
 	root, log, state, request string
