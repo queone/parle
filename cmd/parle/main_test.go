@@ -2110,6 +2110,46 @@ func TestEmptyRequestsWithPlan(t *testing.T) {
 	}
 }
 
+//gavel:serial sets PATH and other environment variables through newRepoEnv and changes the working folder
+func TestGuideNamesTheStderrLinesOfAPartialDiff(t *testing.T) {
+	newRepoEnv(t)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	const notAll, masked = "the reviewer is told that parle did not attach all of the work", "Changed only inside masked values"
+	flatten := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	guide, _, _ := runParle(t, false, "guide")
+	instruction := `After each ask -d, check stderr for "` + notAll + `" and for "` + masked + `". ` +
+		"Either means the reviewer may have missed part of the change. Tell your user what stderr names: the files it missed, or why parle attached no diff."
+	if !strings.Contains(flatten(guide), instruction) {
+		t.Fatalf("the guide lacks %q", instruction)
+	}
+	// A committed file whose only change lies inside a masked value, and a
+	// symlink that the diff leaves out, beside the change to t.txt.
+	if err := os.WriteFile("cfg.txt", []byte("token = ghp_"+strings.Repeat("A", 36)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "cfg.txt"}, {"commit", "-q", "-m", "cfg"}} {
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.WriteFile("cfg.txt", []byte("token = ghp_"+strings.Repeat("B", 36)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("t.txt", "link"); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "-d")
+	if strings.Contains(errOut, "is older than") {
+		t.Skip("the git on the test PATH is too old for ask -d")
+	}
+	for _, want := range []string{"parle: " + notAll + "\n", "parle: Left out: link (a symlink).\n", "parle: " + masked + ", with no line in the diff: cfg.txt.\n"} {
+		if code != 0 || !strings.Contains(errOut, want) {
+			t.Errorf("ask -d = %d, stderr lacks %q:\n%s", code, want, errOut)
+		}
+	}
+}
+
 //gavel:serial sets PATH and other environment variables through newRepoEnv
 func TestAskDiffWorksInEveryFormOfAsk(t *testing.T) {
 	e := newRepoEnv(t)

@@ -4,6 +4,19 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.41.0
+
+Decisions:
+- The guide's stderr check names two lines that parle already prints: "the reviewer is told that parle did
+  not attach all of the work" and "Changed only inside masked values". parle's output does not change.
+- It says what each line means when present, and claims no more: an old git prints the first line on any
+  tree, and a later `ask -d` shows no change inside masked values of a kept file.
+- This part shipped with no matched-case trial, by the Director: it adds one instruction to text the guide
+  already has.
+
+Risks:
+- No run shows that callers now report what the reviewer missed.
+
 ## v0.40.1
 
 Decisions:

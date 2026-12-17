@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.40.1"
+const programVersion = "0.41.0"
 
 const programName = "parle"
 
@@ -171,6 +171,10 @@ Reviewing a change
   The diff includes new files that git does not ignore. On fallback, a second
   provider can receive the diff. It excludes ignored files, submodules and entries
   listed as omitted on stderr. The header describes the diff and any omissions.
+  After each ask -d, check stderr for "the reviewer is told that parle did not
+  attach all of the work" and for "Changed only inside masked values". Either
+  means the reviewer may have missed part of the change. Tell your user what
+  stderr names: the files it missed, or why parle attached no diff.
 
   The first ask -d of each exchange sends the full diff. That holds after parle end,
   and after the time window or the ask limit ended the last exchange.
