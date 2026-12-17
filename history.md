@@ -4,6 +4,16 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.42.1
+
+Decisions:
+- A stdin-form ask whose answer cannot reach stdout keeps the saved answer, as a failed publish to ANSWER
+  does, since the ask is spent either way. Both errors end with one shared `parle answer` hint.
+
+Risks:
+- Part of the answer can reach stdout before the write fails. `parle answer` then prints the whole answer
+  again.
+
 ## v0.42.0
 
 Decisions:

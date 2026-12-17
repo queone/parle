@@ -359,6 +359,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - parle writes ANSWER as a new file of mode `0600`.
 - When ANSWER appears during the ask or cannot be written, the error gives the literal `parle answer` command for
   that caller.
+- When the stdin form cannot write the answer to stdout, parle keeps the saved answer too, and the error ends with
+  the same `parle answer` command. The ask is spent either way.
 - The stdin form refuses a terminal or an empty stdin.
 
 ### Callers And Reviewers

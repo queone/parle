@@ -1341,7 +1341,8 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	cfg.reportMemory(memory)
 	if out != nil {
 		if _, err := out.Write(answer); err != nil {
-			return fmt.Errorf("write the answer: %w", err)
+			keep = true
+			return fmt.Errorf("write the answer: %w; %s", err, keptAnswer(staged, caller))
 		}
 		cfg.saveMemory(memory)
 		cfg.keepReviewed(dir, prior, built)
@@ -1352,7 +1353,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	err = cfg.publish(answerPath, answer, claim.ID)
 	if err != nil {
 		keep = true
-		return fmt.Errorf("%w; the answer is kept in %s; run parle answer %s:%s before the next ask, end, or retiring sweep", err, staged, caller.Type, caller.ID)
+		return fmt.Errorf("%w; %s", err, keptAnswer(staged, caller))
 	}
 	// The record is saved only once the answer is delivered, so an ask that
 	// fails lists the same files again. The reviewed copies are saved then
@@ -1362,6 +1363,12 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	cfg.keepReviewed(dir, prior, built)
 	cfg.keepAsked(dir, counted, asked)
 	return nil
+}
+
+// keptAnswer ends the error of an ask whose answer did not reach the caller.
+// The saved file stays, and parle answer delivers it without another ask.
+func keptAnswer(staged string, caller Caller) string {
+	return fmt.Sprintf("the answer is kept in %s; run parle answer %s:%s before the next ask, end, or retiring sweep", staged, caller.Type, caller.ID)
 }
 
 // The questions that parle adds to an exchange's first delivered ask with a

@@ -2463,6 +2463,29 @@ func TestAnswerFileLeftByAKilledAskIsCleanedUp(t *testing.T) {
 	}
 }
 
+func TestStdinAskKeepsAnAnswerThatStdoutCannotTake(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	err := AskStream(context.Background(), e.cfg, caller, "codex", "", []byte("Review.\n"), failingWriter{})
+	want := "write the answer: stdout is closed; the answer is kept in " + e.cfg.answerFile(caller) +
+		"; run parle answer claude:s1 before the next ask, end, or retiring sweep"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if got := readBudget(t, e, caller); got.Asks != 1 {
+		t.Errorf("the ask counted %d times, want 1", got.Asks)
+	}
+	// The command that the error names delivers the answer, and spends no ask.
+	var out strings.Builder
+	if err := Answer(e.cfg, caller, &out); err != nil || out.String() != "codex answer" {
+		t.Errorf("parle answer = %v, stdout %q", err, out.String())
+	}
+	if got := readBudget(t, e, caller); got.Asks != 1 {
+		t.Errorf("parle answer spent an ask: %d", got.Asks)
+	}
+}
+
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

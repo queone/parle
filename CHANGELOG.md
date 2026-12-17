@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.42.1 | Keep a stdin-form answer that stdout cannot take |
 | 0.42.0 | AC60 Give the guide an order for writing a request |
 | 0.41.0 | AC59 Tell callers to check stderr for a missing or partial diff |
 | 0.40.1 | AC58 Update to gavel v0.60.0; trim history.md; cut the AOES trial |
