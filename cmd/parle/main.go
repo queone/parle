@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.33.0"
+const programVersion = "0.34.0"
 
 const programName = "parle"
 
@@ -131,10 +131,13 @@ const guideText = `Writing a request
 
   Reviewers label each finding High, Medium or Low. High covers lost data,
   an exposed secret or a broken promise of a shared plan in a setup it covers.
+  With an attached diff, reviewers also mark as pre-existing each finding that
+  the change did not introduce or expose.
 
 Reviewing a plan
   Use parle ask -p PLAN REQUEST ANSWER to attach the plan and add plan review questions.
   The reviewer checks which choices the original request did not name.
+  parle adds these questions once in an exchange, until an ask -p gets its answer.
   The same file rules apply to -p and -f. Add other files with -f and a diff with -d.
 
   Report the count for each label. Give each finding one line covering what was wrong,
@@ -143,8 +146,10 @@ Reviewing a plan
 Reviewing a change
   Use parle ask -d to review a change. Use plain parle ask for questions
   about neither a plan nor a change.
-  Each attached diff adds questions about whether each test can fail and which
-  behaviors the original request did not name.
+  The first attached diff of an exchange adds questions about whether each test
+  can fail and which behaviors the original request did not name. parle adds
+  them once, until an ask with a diff gets its answer.
+  A renamed file shows as one pair with only its changed lines.
   Use plain ask to follow up on the same evidence.
 
   parle compares the working tree with the last commit and attaches the diff.
@@ -197,7 +202,12 @@ Handling the answer
   Address every point. Apply it, explain why you disagree or ask your user to decide.
   Ask again only to send revisions or clarify a finding.
   Run at most two review rounds on a plan and three on a change.
-  Each later round requires a High finding.
+  Each later round requires a High finding. On a change, it must be a High that
+  the change introduced, exposed or left unfixed.
+  Report a pre-existing finding to your user as a follow-up. It starts no round.
+  If another round would repeat a finding without new evidence, stop and report
+  the risk and its trigger. Within the round limit, use plain ask for one
+  unresolved question, or ask -d for a specific fix.
 
   Give your user one report. Use the final reviewer's name, model and effort, and the time
   that the final call took. For example,

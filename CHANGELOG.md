@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.34.0 | AC49 Pair renames in ask -d and tell callers when to stop a review loop |
 | 0.33.0 | AC48 Send only the edits since the last review in a later ask -d |
 | 0.32.1 | Update gavel shared files to v0.50.0 |
 | 0.32.0 | Use count placeholders in the after-answer report note |

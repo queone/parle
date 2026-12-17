@@ -1187,11 +1187,40 @@ func (b *diffBuilder) write(rel string, data []byte, mode string) error {
 
 // render has git compare the two folders of masked copies. git reads no
 // configuration for this call and finds no repository, so the output is in
-// git's default format whatever the caller's settings are.
+// git's default format whatever the caller's settings are. git pairs a
+// removed copy with an added one that is much like it, so a renamed file
+// shows only its changed lines. Above its file limit git pairs only some
+// files and says so on stderr; the diff then goes out with no pair.
 func (b *diffBuilder) render(g *gitRunner) ([]byte, error) {
+	pair := []string{"--find-renames"}
+	if b.cfg.renameLimit > 0 {
+		pair = append(pair, "-l"+strconv.Itoa(b.cfg.renameLimit))
+	}
+	diff, warned, err := b.compare(g, pair...)
+	if err == nil && warned != "" {
+		diff, warned, err = b.compare(g, "--no-renames")
+	}
+	// git also exits 1 when it cannot read a folder, so the diff must hold
+	// each file that parle wrote, and git must report nothing. A pair holds
+	// two files below one header.
+	if err == nil {
+		lines := append([]byte("\n"), diff...)
+		if warned != "" || bytes.Count(lines, []byte("\ndiff --git "))+bytes.Count(lines, []byte("\nrename from ")) != b.review.files {
+			err = errors.New("the diff does not hold each changed file")
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("git diff failed on parle's masked copies: %w %s", err, clip(strings.TrimSpace(warned), maxRecordedError))
+	}
+	return diff, nil
+}
+
+// compare runs git diff on the two folders of masked copies, with renames
+// set as the caller says. warned is each byte that git wrote to stderr.
+func (b *diffBuilder) compare(g *gitRunner, renames ...string) (diff []byte, warned string, _ error) {
 	for _, side := range []string{"a", "b"} {
 		if err := os.MkdirAll(filepath.Join(b.tmp, side), 0o700); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 	}
 	ceiling := []string{filepath.Dir(b.tmp), filepath.Dir(physical(b.tmp))}
@@ -1204,22 +1233,23 @@ func (b *diffBuilder) render(g *gitRunner) ([]byte, error) {
 		// The user's own attributes file could hide a file's lines as binary.
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.attributesFile", "GIT_CONFIG_VALUE_0=" + os.DevNull,
 	}
-	cmd := g.command(b.tmp, env, "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-prefix", "a", "b")
+	args := append([]string{"diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv"}, renames...)
+	cmd := g.command(b.tmp, env, append(args, "--no-prefix", "a", "b")...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start git diff: %w", err)
+		return nil, "", fmt.Errorf("start git diff: %w", err)
 	}
 	limit := b.cfg.maxDiff()
 	diff, readErr := io.ReadAll(io.LimitReader(out, limit+1))
 	if int64(len(diff)) > limit {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return nil, fmt.Errorf("the diff of the working tree is above the %s limit for a shared file; "+
+		return nil, "", fmt.Errorf("the diff of the working tree is above the %s limit for a shared file; "+
 			"commit, stash, or ignore the work that this review does not cover", sizeLimit(limit))
 	}
 	err = cmd.Wait()
@@ -1230,15 +1260,7 @@ func (b *diffBuilder) render(g *gitRunner) ([]byte, error) {
 	if err == nil {
 		err = readErr
 	}
-	// git also exits 1 when it cannot read a folder, so the diff must hold
-	// one header for each file that parle wrote, and git must report nothing.
-	if err == nil && (stderr.Len() > 0 || bytes.Count(append([]byte("\n"), diff...), []byte("\ndiff --git ")) != b.review.files) {
-		err = errors.New("the diff does not hold each changed file")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("git diff failed on parle's masked copies: %w %s", err, clip(strings.TrimSpace(stderr.String()), maxRecordedError))
-	}
-	return diff, nil
+	return diff, stderr.String(), err
 }
 
 // sizeLimit prints a byte limit: whole MiB when it is one, else bytes.

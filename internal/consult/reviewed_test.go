@@ -94,8 +94,8 @@ func TestLaterDiffHoldsOnlyTheEditsSinceTheLastAsk(t *testing.T) {
 			if row := builtRow(second.header); !strings.Contains(row, want) || !strings.Contains(second.stderr, keptBase+base) {
 				t.Errorf("built row = %q, want %q, on stderr too:\n%s", row, want, second.stderr)
 			}
-			if !strings.HasSuffix(second.body, questions+" If the original request is missing, say so.") {
-				t.Errorf("the second request lacks the test and behavior questions: %q", second.body)
+			if !strings.Contains(first.body, questions) || second.body != "Review the change.\n\n\n"+wantPreExisting {
+				t.Errorf("the first request lacks the test and behavior questions, or the second holds more than the pre-existing mark: %q", second.body)
 			}
 
 			// parle end clears the exchange, and the next diff is full again.

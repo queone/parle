@@ -4839,6 +4839,11 @@ const wantPlanQuestions = "Is the scope right? What are the side effects? Does t
 
 const wantChangeQuestions = "Can each test fail? Which behaviors in the diff did the original request not name? If the original request is missing, say so."
 
+// wantPreExisting is what parle adds to each request that carries a diff.
+const wantPreExisting = "Mark as pre-existing each finding that the change did not introduce or expose. " +
+	"The change is all of the work under review, in each diff of this session, not only this diff."
+
+// The second ask -p of an exchange names the plan without the questions.
 func TestPlanRequestBody(t *testing.T) {
 	t.Parallel()
 	e := newFakeEnv(t)
@@ -4849,7 +4854,10 @@ func TestPlanRequestBody(t *testing.T) {
 		want := "Check [REDACTED:github-token]" + ending
 		if i < 2 {
 			e.cfg.Plan = plan
-			want += "\n\nReview the plan in \"files/plan\\nnotes\".\n" + wantPlanQuestions
+			want += "\n\nReview the plan in \"files/plan\\nnotes\"."
+			if i == 0 {
+				want += "\n" + wantPlanQuestions
+			}
 		} else {
 			e.cfg.Plan = ""
 		}
@@ -4876,7 +4884,7 @@ func TestPlanWithDiffAndExtraFile(t *testing.T) {
 	}
 	if !slices.Equal(a.files, []string{"files/notes", "files/plan.md", reviewDiff}) ||
 		!strings.Contains(a.diff, "+New notes.") || !strings.HasSuffix(a.header+"\n", wantRules) ||
-		a.body != "Review the change.\n\n\nReview the plan in files/plan.md.\n"+wantPlanQuestions+"\n\n"+wantChangeQuestions {
+		a.body != "Review the change.\n\n\nReview the plan in files/plan.md.\n"+wantPlanQuestions+"\n\n"+wantChangeQuestions+"\n"+wantPreExisting {
 		t.Fatalf("unexpected plan review: %+v", a)
 	}
 }

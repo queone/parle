@@ -2,6 +2,42 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.34.0
+
+Added:
+- The diff of `ask -d` pairs a renamed file: it shows `rename from` and `rename to` with only the changed
+  lines. Before, a renamed file showed as one removed file and one new file. In one review, about 1,000 old
+  lines looked new, and a High on that unchanged code kept the loop going to the three-round cap.
+- Each request with an attached diff asks the reviewer to mark as pre-existing each finding that the change
+  did not introduce or expose. The change is all of the work under review, not only a later diff's edits.
+- `parle guide` tells the caller when to stop a review loop. A later round on a change needs a High that the
+  change introduced, exposed, or left unfixed. A pre-existing finding goes to the report as a follow-up.
+  A round that would repeat a finding without new evidence does not run; the caller reports the risk and
+  its trigger. Within the round limit, a plain `ask` settles one question, and `ask -d` checks one fix.
+
+Changed:
+- parle adds its plan questions once in an exchange, and its test and behavior questions once, until an ask
+  that carried them is delivered. Before, every `ask -p` and every attached diff carried them, which drew
+  new findings on work that the reviewer had passed. This replaces the v0.33.0 rule that the questions stay
+  on each attached diff.
+
+Decisions:
+- git pairs the files in parle's masked copies only, with its default similarity. The step that reads the
+  repository still asks for no renames, so no filter, hook, or diff program of the repository runs.
+- When git writes anything to stderr while it pairs, such as above its file limit, the diff goes out with
+  no pair.
+- parle does not read findings or labels to spot a repeated finding; labels are too unreliable. The caller
+  decides, by the guide.
+- An ask whose reviewer gave no answer does not use up the questions.
+- When parle could not deliver an answer, or could not note the questions in the exchange record, the next
+  ask of that kind carries them once more, also after `parle answer` delivered the answer.
+
+Risks:
+- The tests check the text of the request. They do not show that a reviewer applies the pre-existing mark.
+- No reviewer saw the four fixes from the code review, and no test covers a note that parle could not write.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.34.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.33.0
 
 Added:

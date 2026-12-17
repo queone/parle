@@ -75,6 +75,9 @@ model, tokens, and time.
    or a broken promise of a shared plan in a setup it covers.
    A plan review asks which choices the original request did not name.
    With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
+   parle adds each of these two sets of questions once in an exchange; see Behavior, Exchanges.
+   Every request with an attached diff asks the reviewer to mark as pre-existing each finding that the change
+   did not introduce or expose, where the change is all of the work under review.
    With `ask -d`, parle then builds the diff of the working tree itself, after the budget check. It asks git only for the list of changed and untracked files and for the stored copy of each one, reads
    the files on disk through the top folder so that no path leads outside it, masks both sides, and has git compare
    the masked copies in a temp folder, with no configuration. git lists the changes from a private copy of its
@@ -280,6 +283,11 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - The diff of `ask -d` is the net change from the base to the files on disk. With the default base in a
   repository with no commit, every file is new.
 - parle masks a secret in a file's name too.
+- A renamed file shows as one pair, `rename from a/OLD` and `rename to b/NEW`, with only its changed lines.
+  git pairs the masked copies in parle's temp folder, with its default similarity. The step that reads the
+  repository still asks git for no renames, so no filter, hook, or diff program of the repository runs.
+- When git warns that it skipped pairing, which it does above its file limit, the diff goes out with no pair:
+  each renamed file is one removed file and one added file.
 - The diff also leaves out files that git is told to skip. It names on stderr and in the header each symlink,
   nested repository, unreadable file, and file above 10 MiB that it leaves out.
 - stderr names what parle attached before the reviewer starts, with each new file in the diff.
@@ -370,6 +378,12 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An ask counts once it reaches a reviewer, even when the call fails or falls back.
 - A spent exchange refuses the ask with one stderr line that starts `parle ask: exchange limit reached`.
 - A damaged exchange record refuses the ask until `parle end` clears it.
+- parle adds its plan questions to each `ask -p` until one is delivered, and its test and behavior questions
+  to each attached diff until one is delivered. A delivered ask is one whose answer reached stdout or ANSWER.
+  The exchange record notes both. A record from an earlier release has no note, so the questions go once more.
+  They also go once more when parle could not deliver the answer or could not write the note, also after
+  `parle answer` delivered that answer; stderr reports a note that parle could not write.
+- A later `ask -p` still names the plan, and every attached diff still asks for the pre-existing mark.
 - While one call holds a caller's lock file in the state folder, a second `ask` or `end` for that caller fails at
   once, and `sweep` skips that caller.
 - Every ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout or ANSWER.

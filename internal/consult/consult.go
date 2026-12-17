@@ -237,6 +237,8 @@ type Config struct {
 	// diffLimit is the largest diff that an ask sends; 0 means maxSharedFile.
 	diffLimit   int64
 	sourceLimit int64
+	// renameLimit is the file limit of git's rename pairing; 0 means git's own.
+	renameLimit int
 	// diskRead receives disk bytes for independent read counts in tests.
 	diskRead io.Writer
 	// foldCase makes the diff build treat its temp folder as one that folds case.
@@ -408,9 +410,14 @@ func isLimit(err error) bool {
 }
 
 // budget is a caller's exchange record: its first-ask time and ask count.
+// Plan and Diff note that a delivered ask of the exchange carried parle's
+// plan questions, or its test and behavior questions. A record from an
+// earlier release has neither, so the questions go out once more.
 type budget struct {
 	First time.Time `json:"first"`
 	Asks  int       `json:"asks"`
+	Plan  bool      `json:"plan,omitempty"`
+	Diff  bool      `json:"diff,omitempty"`
 }
 
 // loadBudget reads the caller's exchange record. A folder without one, such
@@ -1248,15 +1255,24 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	if cfg.Diff {
 		memory = cfg.scanMemory(caller)
 	}
-	counted := budget{First: b.First, Asks: b.Asks + 1}
+	counted := b
+	counted.Asks++
+	// parle's own questions go to the reviewer once in an exchange for each
+	// kind. asked is the record once this ask is delivered.
+	asked := counted
 	request := cfg.withReview(caller, shared.files, built, raw)
 	if cfg.Plan != "" {
-		request = fmt.Appendf(request, "\n\nReview the plan in %s.\n", headerPath(shared.files[0].staged))
-		request = append(request, "Is the scope right? What are the side effects? Does the plan cover each promise in its summary?\n"+
-			"What text could be cut from the plan? Which choices in the plan did the original request not name? If the original request is missing, say so."...)
+		request = fmt.Appendf(request, "\n\nReview the plan in %s.", headerPath(shared.files[0].staged))
+		if asked.Plan = true; !b.Plan {
+			request = append(request, "\n"+planQuestions...)
+		}
 	}
 	if built != nil && built.diff != nil {
-		request = append(request, "\n\nCan each test fail? Which behaviors in the diff did the original request not name? If the original request is missing, say so."...)
+		request = append(request, "\n\n"...)
+		if asked.Diff = true; !b.Diff {
+			request = append(request, changeQuestions+"\n"...)
+		}
+		request = append(request, preExisting...)
 	}
 	spec := askSpec{
 		ctx: ctx, dir: dir, reviewer: reviewer, model: model, shared: shared,
@@ -1309,6 +1325,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		}
 		cfg.saveMemory(memory)
 		cfg.keepReviewed(dir, prior, built)
+		cfg.keepAsked(dir, counted, asked)
 		return nil
 	}
 	cfg.hookAt("before-publish", answerPath)
@@ -1323,7 +1340,32 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	// out of date, since parle answer can still deliver it.
 	cfg.saveMemory(memory)
 	cfg.keepReviewed(dir, prior, built)
+	cfg.keepAsked(dir, counted, asked)
 	return nil
+}
+
+// The questions that parle adds to an exchange's first delivered ask with a
+// plan, and to its first delivered ask with an attached diff.
+const (
+	planQuestions = "Is the scope right? What are the side effects? Does the plan cover each promise in its summary?\n" +
+		"What text could be cut from the plan? Which choices in the plan did the original request not name? If the original request is missing, say so."
+	changeQuestions = "Can each test fail? Which behaviors in the diff did the original request not name? If the original request is missing, say so."
+)
+
+// preExisting goes with every attached diff. A later diff of an exchange
+// holds only the newest edits, so the change is named as all of the work.
+const preExisting = "Mark as pre-existing each finding that the change did not introduce or expose. " +
+	"The change is all of the work under review, in each diff of this session, not only this diff."
+
+// keepAsked notes in the exchange record that a delivered ask carried parle's
+// questions. A note that fails stops no ask: the next ask repeats them.
+func (cfg Config) keepAsked(dir string, counted, asked budget) {
+	if asked == counted {
+		return
+	}
+	if err := writeBudget(dir, asked); err != nil {
+		cfg.note("parle: %s; the next ask repeats parle's questions\n", err)
+	}
 }
 
 // review builds the diff of the working tree for one ask, puts it into the

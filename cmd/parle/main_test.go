@@ -822,7 +822,12 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Handling the answer", "Apply it, explain why you disagree or ask your user to decide.",
 		"Ask again only to send revisions or clarify a finding.",
 		"Run at most two review rounds on a plan and three on a change.",
-		"Each later round requires a High finding.",
+		"Each later round requires a High finding. On a change, it must be a High that\n  the change introduced, exposed or left unfixed.",
+		"Report a pre-existing finding to your user as a follow-up. It starts no round.",
+		"If another round would repeat a finding without new evidence, stop and report\n  the risk and its trigger. " +
+			"Within the round limit, use plain ask for one\n  unresolved question, or ask -d for a specific fix.",
+		"With an attached diff, reviewers also mark as pre-existing each finding that\n  the change did not introduce or expose.",
+		"parle adds these questions once in an exchange, until an ask -p gets its answer.",
 		"If the last round still finds a High, stop and ask in that report whether to continue.",
 		"List every unresolved finding.", "Then run parle end.",
 		"Use the final reviewer's name, model and effort, and the time\n  that the final call took.",
@@ -1683,7 +1688,10 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"attaches the diff. You do not select changed files. Use -f for any other files the reviewer needs.",
 		"The diff includes new files that git does not ignore. On fallback, a second provider can receive the diff.",
 		"It excludes ignored files, submodules and entries listed as omitted on stderr.",
-		"ask -d needs git 2.45 or newer. Without it, the review runs without a diff and the header explains why.")
+		"ask -d needs git 2.45 or newer. Without it, the review runs without a diff and the header explains why.",
+		"The first attached diff of an exchange adds questions about whether each test can fail and which behaviors the original request did not name. "+
+			"parle adds them once, until an ask with a diff gets its answer.",
+		"A renamed file shows as one pair with only its changed lines.")
 	// Each text names --full, and the guide says which form each round uses.
 	check("help", help, "--full For ask -d, send the full diff again in a later ask of an exchange. A base set with -b does the same.",
 		"A later ask -d of an exchange attaches only the edits since the last one.")

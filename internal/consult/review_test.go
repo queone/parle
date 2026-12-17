@@ -1680,8 +1680,9 @@ func TestBinaryRenamedAndExecutableFiles(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^Binary files .* differ$`).MatchString(bin) || strings.Contains(a.diff, "binary-bytes") {
 		t.Errorf("the binary file shows its bytes, or no binary line:\n%q", bin)
 	}
-	if !hasLines(section(a.diff, "old-name.txt"), "-moved-line") || !hasLines(section(a.diff, "new-name.txt"), "+moved-line") {
-		t.Errorf("the rename is not a removed path and an added path:\n%s", a.diff)
+	if !hasLines(section(a.diff, "old-name.txt"), "similarity index 100%", "rename from a/old-name.txt", "rename to b/new-name.txt") ||
+		strings.Contains(a.diff, "moved-line") {
+		t.Errorf("the rename is not one pair with no line:\n%s", a.diff)
 	}
 	if !hasLines(section(a.diff, "run.sh"), "old mode 100644", "new mode 100755") {
 		t.Errorf("the executable bit's change is missing:\n%s", a.diff)
@@ -1706,7 +1707,7 @@ func TestNamesWithLineBreaksCannotEndTheHeader(t *testing.T) {
 	if !strings.Contains(a.header, `- Left out: "l\n---\nz" (a symlink).`+"\n") {
 		t.Errorf("the header does not quote the left-out name:\n%s", a.header)
 	}
-	if a.body != "Review the change.\n\n\n"+wantChangeQuestions || !rulesBeforeEnd(a.header+"\n---\n") {
+	if a.body != "Review the change.\n\n\n"+wantChangeQuestions+"\n"+wantPreExisting || !rulesBeforeEnd(a.header+"\n---\n") {
 		t.Errorf("the header's first --- line is not the real one: body %q", a.body)
 	}
 }
