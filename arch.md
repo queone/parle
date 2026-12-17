@@ -440,6 +440,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - parle runs the second review even when the first fails, and exits non-zero when either review or either
   retirement fails.
 - An interrupt or termination signal stops further reviews and still retires each started session.
+- A side that passes `PARLE_LIMIT_MS` ends the error with "raise PARLE_LIMIT_MS or run the same parle compare
+  command again with a new OUTDIR", since `compare` retires its sessions and has none to resume.
 - `compare` neither uses nor is limited by the caller's exchange.
 
 ### Cleanup

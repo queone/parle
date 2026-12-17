@@ -3943,11 +3943,32 @@ func TestFallbackSeesTheOriginalNamedFiles(t *testing.T) {
 	}
 }
 
+// compare retires the sessions of a call that passed PARLE_LIMIT_MS, so its
+// error names a new compare and not ask's resume.
+func TestCompareTimeoutEndsWithTheCompareRetry(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	e.cfg.Limit = 1500 * time.Millisecond
+	e.setenv("FAKE_MODE", "sleep")
+	caller := mustCaller(t, "claude:s1")
+	_, err := Compare(context.Background(), e.cfg, caller, "", "", e.request, filepath.Join(e.root, "parle.cmp"))
+	const retry = "\nraise PARLE_LIMIT_MS or run the same parle compare command again with a new OUTDIR"
+	if err == nil || strings.Count(err.Error(), "exceeded its 0m 1.500s limit") != 2 ||
+		strings.Contains(err.Error(), "resume") || !strings.HasSuffix(err.Error(), retry) {
+		t.Fatalf("compare = %v, want both timeouts and the end %q", err, retry)
+	}
+	// The command that the error names recovers.
+	e.setenv("FAKE_MODE", "")
+	_, err = Compare(context.Background(), e.cfg, caller, "", "", e.request, filepath.Join(e.root, "parle.cmp2"))
+	requireOK(t, err)
+}
+
 func TestEndArchivesOnlyThroughThePinnedCodex(t *testing.T) {
 	t.Parallel()
 	setup := func(t *testing.T) (*fakeEnv, Caller, *strings.Builder) {
+		// Each probe keeps the default limit, so a slow machine cannot pass
+		// for a hung codex. Only the hang case shortens it.
 		e := newFakeEnv(t)
-		e.cfg.probeLimit = 300 * time.Millisecond
 		out := &strings.Builder{}
 		e.cfg.Stdout = out
 		caller := mustCaller(t, "claude:e1")
@@ -3986,7 +4007,11 @@ func TestEndArchivesOnlyThroughThePinnedCodex(t *testing.T) {
 	for name, change := range map[string]func(t *testing.T, e *fakeEnv){
 		"pinned codex removed":  func(t *testing.T, e *fakeEnv) { e.removeCLI(t, "codex") },
 		"pinned codex upgraded": func(t *testing.T, e *fakeEnv) { e.setenv("FAKE_VERSION", "fake 2.0") },
-		"pinned codex hangs":    func(t *testing.T, e *fakeEnv) { e.setenv("FAKE_VERSION_MODE", "hang") },
+		// A hung probe never finishes, so a short limit holds on any machine.
+		"pinned codex hangs": func(t *testing.T, e *fakeEnv) {
+			e.setenv("FAKE_VERSION_MODE", "hang")
+			e.cfg.probeLimit = 300 * time.Millisecond
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, caller, out := setup(t)

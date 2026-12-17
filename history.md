@@ -4,6 +4,15 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.43.3
+
+Decisions:
+- A `compare` side that passes `PARLE_LIMIT_MS` ends with "raise PARLE_LIMIT_MS or" and the compare retry,
+  by the Director. `compare` retires its sessions, so ask's "ask again to resume" was wrong there. `ask`
+  keeps its own wording, since its session stays.
+- The pinned-codex end test keeps the default probe limit, except in its hang case, by the Director. A slow
+  machine can no longer look like a hung codex, and a hung probe still ends at 300 ms.
+
 ## v0.43.2
 
 Decisions:

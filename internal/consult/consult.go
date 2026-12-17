@@ -1667,12 +1667,21 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 		active.Close()
 	}
 	// The recovery goes last, after the error of each side.
+	// A side that passed PARLE_LIMIT_MS loses ask's resume hint: compare
+	// retires its sessions, so only a new compare recovers.
 	retry, first := false, ""
-	for _, err := range errs {
+	for i, err := range errs {
 		if words, ok := retryOf(err); ok {
 			retry = true
 			if words != "" {
 				first = words
+			}
+		}
+		if _, ok := errors.AsType[*timeoutError](err); ok {
+			errs[i] = logChecked{err: err, text: strings.Replace(err.Error(), "; "+resumeHint, "", 1)}
+			retry = true
+			if first == "" {
+				first = "raise PARLE_LIMIT_MS or "
 			}
 		}
 	}

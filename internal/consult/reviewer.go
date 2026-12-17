@@ -30,6 +30,16 @@ const cancelExitCode = 130
 // `--version` probe of a reviewer CLI.
 const archiveLimit = 10 * time.Second
 
+// resumeHint ends the error of a reviewer call that passed PARLE_LIMIT_MS.
+// It fits ask, whose session stays; Compare puts its own retry in its place.
+const resumeHint = "raise PARLE_LIMIT_MS or ask again to resume"
+
+// timeoutError is a reviewer call that passed PARLE_LIMIT_MS.
+type timeoutError struct{ err error }
+
+func (e *timeoutError) Error() string { return e.err.Error() }
+func (e *timeoutError) Unwrap() error { return e.err }
+
 // claudeReading limits a Claude reviewer to the read tools, with no MCP
 // server and no MCP tool, in a new session and in a resumed one.
 // --restricted confines those tools to the working folder, the scratch
@@ -220,7 +230,7 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, 
 		return timeoutExitCode, true, &LimitError{Reason: c.windowReason}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return timeoutExitCode, true, fmt.Errorf("%s exceeded its %s limit; %s; raise PARLE_LIMIT_MS or ask again to resume", name, took(c.cfg.limit()), seeLog(filepath.Join(c.dir, logFile)))
+		return timeoutExitCode, true, &timeoutError{fmt.Errorf("%s exceeded its %s limit; %s; %s", name, took(c.cfg.limit()), seeLog(filepath.Join(c.dir, logFile)), resumeHint)}
 	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode(), true, fmt.Errorf("%s stopped with status %d; %s", name, exitErr.ExitCode(), seeLog(filepath.Join(c.dir, logFile)))
