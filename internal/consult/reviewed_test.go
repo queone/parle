@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -205,41 +206,201 @@ func TestFullDiffFormsReplaceTheKeptCopies(t *testing.T) {
 	g.write("a.txt", "a-new\n")
 	g.ask().good(t)
 	g.write("b.txt", "b-new\n")
-	full := func(a diffAsk, base, id, was string) {
+	// full checks the diff, and the base that the header and stderr name.
+	full := func(a diffAsk, base, id, was string) diffAsk {
 		t.Helper()
 		a.good(t)
 		if !hasLines(section(a.diff, "a.txt"), "-"+was, "+a-new") || !hasLines(section(a.diff, "b.txt"), "-b-old", "+b-new") ||
-			!strings.Contains(builtRow(a.header), "against "+base+" "+id+".") {
-			t.Errorf("want the full diff against %s %s:\n%s\n%s", base, id, builtRow(a.header), a.diff)
+			!strings.Contains(builtRow(a.header), "against "+base+" "+id+".") ||
+			!strings.Contains(a.stderr, "parle: attached "+reviewDiff+": the diff of 2 files in the working tree "+realPath(t, g.work)+" against "+base+" "+id+", ") {
+			t.Errorf("want the full diff against %s %s:\n%s\n%s\n%s", base, id, builtRow(a.header), a.stderr, a.diff)
 		}
+		return a
 	}
+	const recorded = "the base of this session's earlier ask -d, the commit"
+	// --full keeps the base of the exchange, which is the last commit here.
 	g.cfg.Full = true
-	full(g.ask(), "the last commit", head, "a-old")
+	full(g.ask(), recorded, head, "a-old")
 	g.cfg.Full = false
 	// The full diff replaced the kept copies, so nothing is new since.
 	g.ask().noDiff(t, "no checked file is new or differs from the copies that parle kept at this session's last ask -d, and the commit "+head)
 	// A base alone sends the full diff against that commit, and the asks
 	// after it compare every other file with that commit.
 	g.cfg.Base = first
-	full(g.ask(), "the caller's chosen commit", first, "a-first")
+	chosen := full(g.ask(), "the caller's chosen commit", first, "a-first")
 	g.cfg.Base = ""
 	g.ask().noDiff(t, "no checked file is new or differs from the copies that parle kept at this session's last ask -d, and the commit "+first)
-	g.cfg.Base, g.cfg.Full = first, true
+	// --full alone keeps that base: the reviewer gets the same diff again,
+	// not the diff against the last commit.
+	g.cfg.Full = true
+	if kept := full(g.ask(), recorded, first, "a-first"); kept.diff != chosen.diff {
+		t.Errorf("--full after a base sent another diff:\n%s\nwant\n%s", kept.diff, chosen.diff)
+	}
+	g.cfg.Base = first
 	full(g.ask(), "the caller's chosen commit", first, "a-first")
-	g.cfg.Base = ""
 
 	// A delivered full diff of a clean tree leaves no kept copy, so the next
 	// ask -d does not send the reverts.
+	g.cfg.Base = head
 	g.write("a.txt", "a-old\n")
 	g.write("b.txt", "b-old\n")
-	g.ask().noDiff(t, "no checked file is new or differs from the last commit")
-	g.cfg.Full = false
+	g.ask().noDiff(t, "no checked file is new or differs from the caller's chosen commit "+head)
+	g.cfg.Base, g.cfg.Full = "", false
 	g.ask().noDiff(t, "no checked file is new or differs from the copies that parle kept")
 
 	g.cfg.Diff, g.cfg.Full = false, true
 	calls, asks := g.calls("codex"), g.asks()
 	if a := g.ask(); a.err == nil || a.ran || !strings.Contains(a.err.Error(), "--full needs ask -d") || g.calls("codex") != calls || g.asks() != asks {
 		t.Errorf("--full without -d: ran=%v err=%v", a.ran, a.err)
+	}
+}
+
+// keptBehindHead leaves an exchange whose kept record holds a base behind the
+// last commit: a delivered ask -d compared a-new with first, where the last
+// commit holds a-old.
+func keptBehindHead(t *testing.T) (g *gitEnv, first, head string) {
+	t.Helper()
+	g = newGitEnv(t)
+	g.write("a.txt", "a-first\n")
+	g.commitAll()
+	first = g.git("rev-parse", "HEAD")
+	g.write("a.txt", "a-old\n")
+	g.commitAll()
+	head = g.git("rev-parse", "HEAD")
+	g.write("a.txt", "a-new\n")
+	g.cfg.Base = first
+	g.ask().good(t)
+	g.cfg.Base = ""
+	return g, first, head
+}
+
+// attachedAgainst is how stderr names the base of a diff of one file.
+func (g *gitEnv) attachedAgainst(base string) string {
+	g.t.Helper()
+	return "parle: attached " + reviewDiff + ": the diff of 1 file in the working tree " + realPath(g.t, g.work) + " against " + base + ", "
+}
+
+// The record of another working tree holds the base of other work, so --full
+// compares with the last commit there, also when git can read that base.
+func TestFullInAnotherWorkingTreeComparesWithTheLastCommit(t *testing.T) {
+	t.Parallel()
+	g, first, head := keptBehindHead(t)
+	linked := filepath.Join(g.root, "linked")
+	g.git("worktree", "add", "-q", "-b", "side", linked)
+	if got := g.gitIn(linked, "rev-parse", "HEAD"); got != head || g.gitIn(linked, "cat-file", "-t", first) != "commit" {
+		t.Fatalf("the linked tree is at %s, want %s, with the kept base readable", got, head)
+	}
+	g.cfg.Dir, g.work = linked, linked
+	g.write("a.txt", "a-side\n")
+	g.cfg.Full = true
+	a := g.ask().good(t)
+	if !hasLines(section(a.diff, "a.txt"), "-a-old", "+a-side") || strings.Contains(a.diff, "a-first") ||
+		!strings.Contains(a.stderr, g.attachedAgainst("the last commit "+head)) {
+		t.Errorf("--full in another working tree did not compare with the last commit %s:\n%s\n%s", head, a.stderr, a.diff)
+	}
+}
+
+// Each stop over the kept copies ends with one hint, and each command that
+// the hint names recovers from that stop with the base that the hint gives.
+// The mark of an unfinished save is about the copies: --full still keeps the
+// base of the record.
+func TestStopOverKeptCopiesNamesBothRecoveries(t *testing.T) {
+	t.Parallel()
+	const hint = "; run parle ask -d --full to send the full diff against the base of this exchange's earlier ask -d, " +
+		"or against the last commit when parle cannot use that base; or run parle ask -d -b REV to send it against the commit REV"
+	for _, recovery := range []string{"ask -d --full", "ask -d -b REV"} {
+		t.Run(recovery, func(t *testing.T) {
+			g, first, head := keptBehindHead(t)
+			g.write("a.txt", "a-newer\n")
+			if err := os.WriteFile(filepath.Join(g.cfg.callerDir(g.caller), reviewedStale), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			calls := g.calls("codex")
+			if a := g.ask(); a.err == nil || a.ran || g.calls("codex") != calls || !strings.HasSuffix(a.err.Error(), hint) {
+				t.Fatalf("ask -d: ran=%v err=%v, want a stop that ends with %q", a.ran, a.err, hint)
+			}
+			was, base := "a-first", "the base of this session's earlier ask -d, the commit "+first
+			if g.cfg.Full = true; recovery == "ask -d -b REV" {
+				g.cfg.Full, g.cfg.Base = false, head
+				was, base = "a-old", "the caller's chosen commit "+head
+			}
+			b := g.ask().good(t)
+			if !hasLines(section(b.diff, "a.txt"), "-"+was, "+a-newer") || !strings.Contains(b.stderr, g.attachedAgainst(base)) {
+				t.Errorf("%s did not send the full diff against %s:\n%s\n%s", recovery, base, b.stderr, b.diff)
+			}
+			// The recovery kept new copies, so a plain ask -d works again.
+			g.cfg.Full, g.cfg.Base = false, ""
+			g.ask().noDiff(t, "the copies that parle kept")
+		})
+	}
+}
+
+// --full reads the record's version, working tree, and base alone. A record
+// that it cannot read gives the last commit without a wait, and a git that
+// fails on the kept base stops the ask, so no passing fault changes the base.
+func TestFullReadsOnlyTheBaseOfTheRecord(t *testing.T) {
+	t.Parallel()
+	index := func(g *gitEnv) string { return filepath.Join(g.reviewedPath(), reviewedIndex) }
+	cases := map[string]struct {
+		harm func(g *gitEnv, first string)
+		// base is what stderr names; "" when the ask must stop with stop.
+		base func(first, head string) string
+		stop string
+	}{
+		"a record with a path that does not decode": {
+			harm: func(g *gitEnv, _ string) {
+				data, err := os.ReadFile(index(g))
+				var record map[string]any
+				if err == nil {
+					err = json.Unmarshal(data, &record)
+				}
+				if err != nil {
+					g.t.Fatal(err)
+				}
+				record["paths"] = []any{map[string]any{"path": "%"}}
+				if data, err = json.Marshal(record); err == nil {
+					err = os.WriteFile(index(g), data, 0o600)
+				}
+				if err != nil {
+					g.t.Fatal(err)
+				}
+			},
+			base: func(first, _ string) string { return "the base of this session's earlier ask -d, the commit " + first },
+		},
+		"a pipe in the record's place": {
+			harm: func(g *gitEnv, _ string) {
+				if err := os.Remove(index(g)); err != nil {
+					g.t.Fatal(err)
+				}
+				if err := syscall.Mkfifo(index(g), 0o600); err != nil {
+					g.t.Fatal(err)
+				}
+			},
+			base: func(_, head string) string { return "the last commit " + head },
+		},
+		"a git that fails on the kept base": {
+			harm: func(g *gitEnv, first string) { g.setenv("FAKE_GIT_FAIL", first+"^{commit}") },
+			stop: "git rev-parse failed in ",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			g, first, head := keptBehindHead(t)
+			g.write("a.txt", "a-newer\n")
+			tc.harm(g, first)
+			g.cfg.Full = true
+			calls := g.calls("codex")
+			a := g.ask()
+			if tc.stop != "" {
+				if a.err == nil || a.ran || g.calls("codex") != calls || g.asks() != 1 || !strings.Contains(a.err.Error(), tc.stop) {
+					t.Errorf("--full: ran=%v, %d asks counted, err=%v, want a stop with %q", a.ran, g.asks(), a.err, tc.stop)
+				}
+				return
+			}
+			if a.good(t); !strings.Contains(a.stderr, g.attachedAgainst(tc.base(first, head))) {
+				t.Errorf("--full did not compare with %s:\n%s", tc.base(first, head), a.stderr)
+			}
+		})
 	}
 }
 
@@ -495,6 +656,8 @@ func TestKeptCopiesStayOutOfTheDiff(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// --full alone would keep the base from before that commit.
+	g.cfg.Base = "HEAD"
 	b := g.ask().good(t)
 	if strings.Contains(b.diff, "claude-gone/"+reviewedDir) || strings.Contains(b.diff, "REVIEWED") {
 		t.Errorf("a removed caller's kept copies reached the diff:\n%.2000s", b.diff)

@@ -1588,6 +1588,13 @@ func TestAskBaseReachesDiffBuilder(t *testing.T) {
 				!strings.Contains(stderr, "caller's chosen commit "+strings.TrimSpace(string(base))) {
 				t.Fatalf("ask %s: exit %d, %s", flag, code, stderr)
 			}
+			// --full alone keeps that base. The tree is clean against the last
+			// commit, so a diff against it would attach nothing.
+			_, stderr, code = runParleIn(t, strings.NewReader("review"), "ask", "-d", "--full", "claude:s1")
+			if code != 0 || !strings.Contains(stderr, "attached review/changes.diff") ||
+				!strings.Contains(stderr, "against the base of this session's earlier ask -d, the commit "+strings.TrimSpace(string(base))+", ") {
+				t.Fatalf("ask -d --full after %s: exit %d, %s", flag, code, stderr)
+			}
 		})
 	}
 }
@@ -1698,8 +1705,13 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	check("the guide's section", section,
 		"The first ask -d of each exchange sends the full diff. That holds after parle end, and after the time window or the ask limit ended the last exchange.",
 		"Each later ask -d sends only the edits since the last answered ask -d, in any file.",
-		"Use ask -d --full or -b REV when the reviewer must get the whole change again.",
-		"If parle cannot use the copies it kept, the ask stops and names --full.")
+		"Use ask -d --full when the reviewer must get the whole change again. It compares with the base of the exchange's earlier ask -d, "+
+			"or with the last commit when parle cannot use that base. Use -b REV to compare with the commit REV instead.",
+		"If parle cannot use the copies it kept, the ask stops and names both commands.",
+		"Use plain ask to clarify an answer. It attaches no diff, and the reviewer gets only the files that this ask names with -f or -p.")
+	if strings.Contains(flatten(guide), "follow up on the same evidence") {
+		t.Error("the guide still says that a plain ask follows up on the same evidence")
+	}
 	check("README Ask Options", docSection(t, "README.md", "## Ask Options"),
 		"| `--full` | With `-d`, sends the full diff again. A later `ask -d` of an exchange sends only the edits since the last one. |")
 	check("the guide", guide, "The reviewer cannot read your other files. A Codex reviewer can also read system files and the folders "+

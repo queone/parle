@@ -197,9 +197,11 @@ type Config struct {
 	Diff bool
 	// Base names the commit for a diff. An empty value uses the default base.
 	Base string
-	// Full makes an ask send the full diff against the base. Without Full
-	// and Base, a later ask -d of an exchange sends only the edits since the
-	// last delivered one.
+	// Full makes an ask send the full diff against the base. Without Base,
+	// that is the base in the exchange's kept record, or the default base
+	// when the exchange holds none that parle can use. Without Full and Base,
+	// a later ask -d of an exchange sends only the edits since the last
+	// delivered one.
 	Full bool
 	// Plan names the shared file that ask's plan questions refer to.
 	Plan   string
@@ -1236,16 +1238,22 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		return &LimitError{Reason: windowReason}
 	}
 	// prior holds the copies that the exchange's last delivered ask -d kept.
-	// Only an ask -d with neither --full nor a base reads them.
+	// Only an ask -d with neither --full nor a base reads them. record is the
+	// base in the exchange's kept record, which --full without a base keeps.
 	var built *review
 	var prior *reviewedState
+	var record *recordBase
 	if cfg.Diff {
-		if !cfg.Full && cfg.Base == "" {
+		switch {
+		case cfg.Base != "":
+		case cfg.Full:
+			record = loadRecordBase(dir)
+		default:
 			if prior, err = loadReviewed(dir); err != nil {
 				return err
 			}
 		}
-		if built, err = cfg.review(ctx, shared, prior, deadline.Sub(now), windowReason); err != nil {
+		if built, err = cfg.review(ctx, shared, prior, record, deadline.Sub(now), windowReason); err != nil {
 			return err
 		}
 	}
@@ -1372,7 +1380,7 @@ func (cfg Config) keepAsked(dir string, counted, asked budget) {
 // capture, and reports it on stderr. The build stops at its own time limit
 // or at the exchange's deadline, which is untilDeadline away; the deadline
 // wins when both end together, since the exchange is then over.
-func (cfg Config) review(ctx context.Context, shared *capture, prior *reviewedState, untilDeadline time.Duration, windowReason string) (*review, error) {
+func (cfg Config) review(ctx context.Context, shared *capture, prior *reviewedState, record *recordBase, untilDeadline time.Duration, windowReason string) (*review, error) {
 	limit := cfg.buildTimeout()
 	bctx, cancel := context.WithTimeout(ctx, min(limit, untilDeadline))
 	defer cancel()
@@ -1385,7 +1393,7 @@ func (cfg Config) review(ctx context.Context, shared *capture, prior *reviewedSt
 	done := make(chan outcome, 1)
 	made := make(chan string, 1)
 	go func() {
-		built, err := cfg.buildReview(bctx, prior, func(tmp string) { made <- tmp })
+		built, err := cfg.buildReview(bctx, prior, record, func(tmp string) { made <- tmp })
 		done <- outcome{built, err}
 	}()
 	var res outcome

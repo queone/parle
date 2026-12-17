@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.34.1"
+const programVersion = "0.35.0"
 
 const programName = "parle"
 
@@ -150,7 +150,8 @@ Reviewing a change
   can fail and which behaviors the original request did not name. parle adds
   them once, until an ask with a diff gets its answer.
   A renamed file shows as one pair with only its changed lines.
-  Use plain ask to follow up on the same evidence.
+  Use plain ask to clarify an answer. It attaches no diff, and the reviewer
+  gets only the files that this ask names with -f or -p.
 
   parle compares the working tree with the last commit and attaches the diff.
   You do not select changed files. Use -f for any other files the reviewer needs.
@@ -162,8 +163,10 @@ Reviewing a change
   and after the time window or the ask limit ended the last exchange.
   Each later ask -d sends only the edits since the last answered ask -d, in any file.
   The header names that base. Use it to send revisions.
-  Use ask -d --full or -b REV when the reviewer must get the whole change again.
-  If parle cannot use the copies it kept, the ask stops and names --full.
+  Use ask -d --full when the reviewer must get the whole change again. It compares
+  with the base of the exchange's earlier ask -d, or with the last commit when
+  parle cannot use that base. Use -b REV to compare with the commit REV instead.
+  If parle cannot use the copies it kept, the ask stops and names both commands.
 
   ask -d needs git 2.45 or newer. Without it, the review runs without a diff
   and the header explains why.

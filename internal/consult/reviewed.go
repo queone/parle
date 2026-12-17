@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 )
 
 // The copies that a delivered ask -d keeps sit in the caller's state folder:
@@ -26,8 +27,11 @@ const (
 	reviewedIndex   = "index.json"
 	reviewedFiles   = "files"
 	reviewedVersion = 1
-	// fullHint ends each error of an ask that cannot use the kept copies.
-	fullHint = "run parle ask -d --full to send the full diff"
+	// fullHint ends each error of an ask that cannot use the kept copies. It
+	// names both commands that send the full diff, each with its base.
+	fullHint = "run parle ask -d --full to send the full diff against the base of this exchange's earlier ask -d, " +
+		"or against the last commit when parle cannot use that base; " +
+		"or run parle ask -d -b REV to send it against the commit REV"
 )
 
 // reviewedSnap is what one ask -d compared: the working tree, the base, and each
@@ -79,6 +83,52 @@ func reviewedSum(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// validRecordBase reports whether a record names a working tree, and a base
+// that is safe to hand to git: a commit ID, or "" for the empty tree.
+func validRecordBase(top []byte, base string) bool {
+	id, err := hex.DecodeString(base)
+	return len(top) != 0 && err == nil && (len(id) == 0 || len(id) == 20 || len(id) == 32)
+}
+
+// recordBase is the base in an exchange's kept record: the working tree's top
+// folder in its physical form, and the commit that its files were compared
+// with, where "" is the empty tree of a repository with no commit.
+type recordBase struct{ top, commit string }
+
+// loadRecordBase reads the base in the caller's kept record, for an ask -d
+// --full that names no base. It returns nil when the exchange has no record
+// or the record cannot be read, so that the ask compares with the last commit
+// and never waits or stops here. It reads the record's version, working tree,
+// and base, and no path or copy.
+//
+// The mark of openReviewed does not count: it is about the copies. A record
+// is replaced whole, so one that can be read holds a base that a delivered
+// ask -d of this exchange used.
+func loadRecordBase(callerDir string) *recordBase {
+	// A pipe in the record's place must not hold the ask.
+	f, err := os.OpenFile(filepath.Join(callerDir, reviewedDir, reviewedIndex), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil
+	}
+	var s struct {
+		Version int    `json:"version"`
+		Top     []byte `json:"top"`
+		Base    string `json:"base"`
+	}
+	if json.Unmarshal(data, &s) != nil || s.Version != reviewedVersion || !validRecordBase(s.Top, s.Base) {
+		return nil
+	}
+	return &recordBase{top: string(s.Top), commit: s.Base}
+}
+
 // loadReviewed reads the copies that the caller's last delivered ask -d kept.
 // It returns nil when the exchange holds none. An error names --full, which
 // sends the full diff and keeps new copies. Every kept copy must be there in
@@ -106,7 +156,7 @@ func loadReviewed(callerDir string) (*reviewedState, error) {
 	if s.Version != reviewedVersion {
 		return bad(fmt.Sprintf("the record has version %d, and this parle reads version %d", s.Version, reviewedVersion))
 	}
-	if id, err := hex.DecodeString(s.Base); len(s.Top) == 0 || err != nil || (len(id) != 0 && len(id) != 20 && len(id) != 32) {
+	if !validRecordBase(s.Top, s.Base) {
 		return bad("the record is damaged")
 	}
 	for _, p := range s.Paths {

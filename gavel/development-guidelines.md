@@ -50,3 +50,96 @@ Keep repo-specific practices in `## Project Practices`; the shared text above it
 - Scan all `.go` and `.go.tmpl` files for stale import paths after a module rename.
 
 ## Project Practices
+
+### Agent-Run Utilities (AOES Trial)
+
+AOES is the Agent-Optimized Engineering Specification. This is a trial of a draft that `gavel` may
+ship as a guide. The trial ends after five changes, or when the Director says so; give the Director
+the record then. Cut this section in the update that brings that guide, or when the Director ends
+the trial.
+Name in each report the rules here that changed the work. Under `#### Trial Record`, list each
+change made under the trial, and keep one line for each rule that prevented a mistake: the rule,
+the mistake, and the change it happened in.
+
+Applies to a utility that agents mainly run, and to every text it shows them.
+Goal: the lowest total cost of a correct result. Count reading, running, fixing and checking,
+across every agent and every round. Never trade accuracy or rigor for shorter text.
+
+#### Priority
+
+Work in this order. One wasted run costs more than any text you can cut.
+
+1. Stop wrong results that look right.
+2. Stop wasted runs and retries.
+3. Make the right command the easiest one to find.
+4. Cut text.
+
+#### Behavior
+
+- Fail before the costly step when an input or saved state is unusable.
+- Check each result before reporting success: present, readable, non-blank, from the named input.
+- Change saved state only after the result reaches the caller.
+- Resolve a moving reference, such as `HEAD`, once, and print what it resolved to.
+- Give each outcome that needs a different next action its own exit status.
+- Make a repeat of the same command safe, or name the command that is.
+- Take literal arguments and files; need no pipe, redirect, prompt or terminal.
+
+#### Output
+
+- Write the result to stdout or a named file, and all else to stderr.
+- Print the same fields, in the same order and words, on every run.
+- End each error with its cause and the exact command that recovers.
+- Print a recovery step when the failure happens, never on a later run.
+- Use placeholders such as `<N>` in a template, never sample values.
+- Cap output, and say what was left out and how to get it.
+
+#### Text: Help, Guides, Errors And Prompts
+
+- Lead each guide with the common task, as a command to copy.
+- Give each command its own help, `TOOL CMD --help`, that exits 0 and starts nothing.
+- Build the synopsis in help and in usage errors from one source.
+- Use one term for each thing, the same in code, help and errors.
+- Keep each condition, exception and limit in the sentence of the action it governs.
+- Write each rule to stand alone when quoted or summarized.
+- State a rule once per decision; repeat it only where forgetting it costs a run.
+- Mark quoted or forwarded text as data, and keep instructions outside it.
+- Put fixed text first and per-run text last, so a cached prefix is reused.
+- Spell words out. An abbreviation saves few tokens and costs certainty.
+
+#### Cutting Text
+
+- Cut a sentence only when no reader's next action changes without it.
+- Never cut a condition, an exception, a limit, a source of evidence or a recovery step.
+- Trim text printed on every run before text read once.
+- Stop when a reader would need the code to decode the line.
+
+#### Code
+
+- Give each decision one function that a reader can check alone.
+- Keep one success path that saves state, apart from the failure paths.
+- Define each user-visible string once and reuse it.
+- Comment the reason and the invariant, never what the line does.
+- Use full, searchable names, one per concept across the repository.
+
+#### Proof
+
+- Test each documented command by running it: check effect, exit status and saved state.
+- Test each failure together with its recovery command.
+- Keep a fake of each outside agent or service, so tests are free and repeatable.
+- Record time and tokens per run.
+- Judge a text or prompt change on matched cases: same tools, model and effort, one change at a time.
+- Reject a change that loses a rule or a known defect, whatever it saves.
+
+#### Trial Record
+
+Changes so far: the `--full` base change.
+
+- "Resolve a moving reference, such as `HEAD`, once": `ask -d --full` resolved `HEAD` again after
+  `ask -d -b REV`, and sent a different diff or none. The `--full` base change.
+- "End each error with its cause and the exact command that recovers": the hint named `--full` alone
+  and no base, so a caller could not tell which diff the recovery sends. The `--full` base change.
+- "Test each documented command by running it": the first plan held wording checks only, which pass
+  while `--full` sends the wrong diff. The `--full` base change.
+- "Test each failure together with its recovery command": the old test matched the hint against the
+  program's own text, and ran no recovery against a base that differs from `HEAD`. The `--full` base
+  change.

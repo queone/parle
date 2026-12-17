@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.35.0 | AC50 Keep the base in ask -d --full; add AOES trial rules and a plan idea |
 | 0.34.1 | Update gavel shared files to v0.52.0 |
 | 0.34.0 | AC49 Pair renames in ask -d and tell callers when to stop a review loop |
 | 0.33.0 | AC48 Send only the edits since the last review in a later ask -d |

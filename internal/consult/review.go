@@ -498,10 +498,15 @@ var placeholder = regexp.MustCompile(`\[REDACTED:([a-z0-9-]+)\]`)
 // diff holds only the edits since that ask: each kept path is compared with
 // its kept copy, and every other path with the base of that ask.
 //
+// With record, the base in the exchange's kept record, an ask -d --full that
+// names no base sends the full diff against that base. It compares with the
+// last commit, as an ask with neither does, when the record belongs to
+// another working tree or its base names no commit now.
+//
 // An error means that the ask must stop. A review with noDiff set means that
 // the ask goes on without a diff. made learns of the temp folder, so the
 // caller can remove it when the build is stuck.
-func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, made func(tmp string)) (_ *review, err error) {
+func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, record *recordBase, made func(tmp string)) (_ *review, err error) {
 	none := func(format string, args ...any) (*review, error) {
 		if cfg.Base != "" {
 			return nil, fmt.Errorf("cannot compare with base %s: %s", showPath(cfg.Base), fmt.Sprintf(format, args...))
@@ -613,6 +618,30 @@ func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, made fu
 		base = strings.TrimSpace(string(out))
 		return err
 	}
+	// recorded sets the base to the one in the exchange's kept record. ok is
+	// false when the ask must compare with the last commit instead: there is
+	// no record, it belongs to another working tree, where its base is the
+	// base of other work, or its base names no commit now.
+	recorded := func() (label string, ok bool, err error) {
+		if record == nil || record.top != top {
+			return "", false, nil
+		}
+		if record.commit == "" {
+			return "the empty tree", true, emptyTree()
+		}
+		out, status, err := g.run(top, "rev-parse", "--verify", "-q", record.commit+"^{commit}")
+		if err != nil {
+			// git exits with 1 for an ID that names no commit. Any other
+			// failure stops the ask, so no passing fault changes the base.
+			if _, stopped := fail(nil); stopped != nil || status != 1 {
+				return "", false, err
+			}
+			return "", false, nil
+		}
+		base = strings.TrimSpace(string(out))
+		kept = base
+		return "the commit " + base, true, nil
+	}
 	if prior != nil {
 		label := "the empty tree"
 		if kept = prior.Base; kept == "" {
@@ -643,6 +672,10 @@ func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, made fu
 		base = strings.TrimSpace(string(out))
 		kept = base
 		r.base = "the caller's chosen commit " + base
+	} else if label, ok, err := recorded(); err != nil {
+		return fail(err)
+	} else if ok {
+		r.base = "the base of this session's earlier ask -d, " + label
 	} else {
 		out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
 		base = strings.TrimSpace(string(out))

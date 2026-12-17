@@ -2,6 +2,50 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.35.0
+
+Changed:
+- `parle ask -d --full` without `-b` compares with the base in the exchange's kept record. Before, it always
+  compared with the last commit, so after `ask -d -b REV` it sent a different diff, or none on a clean tree.
+- `--full` compares with the last commit only when the exchange has no record, the record cannot be read, the
+  record belongs to another working tree, or its base names no commit now.
+- The header and stderr name the kept base as "the base of this session's earlier ask -d".
+- Each error of an `ask -d` that cannot use its kept copies ends with one hint that names both full-diff
+  commands: `parle ask -d --full` with the kept base, and `parle ask -d -b REV` with the commit `REV`. Before,
+  the hint named `--full` alone, and no base.
+- `parle guide` states the base rule. It no longer says that a plain `ask` follows up on the same evidence:
+  a plain `ask` attaches no diff, and the reviewer gets only the files that this ask names.
+- `gavel/development-guidelines.md` holds a trial section of rules for a utility that agents run, with a record
+  of the mistakes that each rule prevented.
+
+Deferred:
+- A reviewer question that asks to disprove each suspected defect waits for matched benchmark runs. `plan.md`
+  holds the idea.
+
+Decisions:
+- This reopens the v0.33.0 line that `--full` "sends the whole diff again", which then meant against the last
+  commit.
+- A record that parle has marked as out of date still gives its base to `--full`. The mark is about the copies,
+  and `--full` reads none. parle replaces a record whole, so a readable one holds a base that a delivered
+  `ask -d` of the exchange used.
+- A record of another working tree gives the last commit, also when git can read its base there.
+- `--full` reads the record's version, working tree, and base only, and never waits on a record that is no
+  regular file. A git failure other than a missing commit stops the ask, so no passing fault changes the base.
+- The format of the kept record does not change.
+- Help, `README.md`, and `arch.md` keep their text. The guide alone states the rule.
+
+Risks:
+- A caller who moves `HEAD` to other history inside an exchange, by a branch switch, reset, rebase, or pull,
+  gets a `--full` diff against the old base, which can show reversed changes. `-b HEAD` starts from the new one.
+- When the kept base is behind the last commit and a file goes back to the base's content, `--full` shows no
+  change for that file. `-b HEAD` shows the revert.
+- parle does not defend against a writer in the caller's state folder, or against a working tree replaced at
+  its path during an exchange. A plain `ask -d` trusts both the same way.
+- A record with no `base` field, or a null one, reads as the empty tree, as a plain `ask -d` reads it today.
+- The guide and the hint say "the last commit" where a repository with no commit gives the empty tree.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.35.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.34.1
 
 Changed:

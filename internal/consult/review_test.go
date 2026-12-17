@@ -392,7 +392,7 @@ func TestDiffRootQueryFailures(t *testing.T) {
 				}
 			}
 			g.cfg.opened = func(name string, _ fs.FileInfo) { t.Errorf("unexpected file read: %q", name) }
-			r, err := g.cfg.buildReview(ctx, nil, func(string) { t.Error("created diff scratch after discovery failed") })
+			r, err := g.cfg.buildReview(ctx, nil, nil, func(string) { t.Error("created diff scratch after discovery failed") })
 			want := map[string]string{
 				"partial": "incomplete working tree root", "failed": "fatal: root lookup",
 				"cancelled": "context canceled", "replaced": "was replaced while parle read it",
