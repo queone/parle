@@ -2,6 +2,34 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.39.0
+
+Added:
+- The plan review questions gain a third line: "Is the plan's cost in proportion to the fault it fixes or the
+  gain it can show? Count new files, mechanisms, runs and review rounds. Name what a smaller plan would lose,
+  and whether its result could be told from noise." Every earlier question stays.
+- `benchmarks/plan-size/` keeps the evidence: an over-built plan that the Director dropped, and three plan
+  reviews. Each review used a fresh exchange, codex at `gpt-6.2-astra` and `high`, and one fixed request that
+  names neither size nor cost.
+
+Decisions:
+- Two plans grew past what they could fix or show, and plan review questioned neither one's size.
+- Run 1 reviewed the over-built plan with v0.38.1 and did not question its size; it asked to cut repeated
+  labels and a copied protocol, a cut of words (`answer-1.md:20-21`).
+- Run 2 reviewed the same plan with the new question, and called it too large for its gain (`answer-2.md:1`,
+  lines 22-38).
+- Run 3 reviewed the plan of this change with the new question, and called its own three-review check too
+  costly for its evidence (`answer-3.md:2`, lines 30-32). That failed the rule set before the runs.
+- The Director shipped the question anyway: three single reviews cannot tell an effect from chance, so the
+  fault lay in the rule, not in the question. No run showed a loss.
+- Runs 2 and 3 used one build whose non-test source differed from v0.38.1 in the new line alone.
+
+Risks:
+- No run measured the question's effect apart from chance. `plan.md` holds an idea to watch it in use, and to
+  remove it if it flags a plan that the Director judges right for its fault or gain.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.39.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.38.1
 
 Changed:

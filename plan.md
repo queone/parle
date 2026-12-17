@@ -2,7 +2,7 @@
 
 ## Ideas To Explore
 
-Highest IE number used: 39
+Highest IE number used: 40
 
 ### Deferred
 
@@ -25,6 +25,10 @@ Highest IE number used: 39
     and a logged `parle end` that succeeds.
 
 ### Open
+
+- IE40: Watch the plan-size question in use. Each plan-review report says whether the question
+  flagged the plan's size. Remove the question if it flags a plan that the Director judges right
+  for its fault or gain. Evidence: `benchmarks/plan-size/`.
 
 - IE37: Change caller text, and judge each change on matched cases before it ships:
   - lead `parle guide` with the file workflow, now under "Running parle";

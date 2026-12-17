@@ -1368,7 +1368,9 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 // plan, and to its first delivered ask with an attached diff.
 const (
 	planQuestions = "Is the scope right? What are the side effects? Does the plan cover each promise in its summary?\n" +
-		"What text could be cut from the plan? Which choices in the plan did the original request not name? If the original request is missing, say so."
+		"What text could be cut from the plan? Which choices in the plan did the original request not name? If the original request is missing, say so.\n" +
+		"Is the plan's cost in proportion to the fault it fixes or the gain it can show? Count new files, mechanisms, runs and review rounds. " +
+		"Name what a smaller plan would lose, and whether its result could be told from noise."
 	changeQuestions = "Can each test fail? Which behaviors in the diff did the original request not name? If the original request is missing, say so."
 )
 
