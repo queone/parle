@@ -134,7 +134,7 @@ Work in this order. One wasted run costs more than any text you can cut.
 
 #### Trial Record
 
-Changes so far: the `--full` base change, the blank answer change.
+Changes so far: the `--full` base change, the blank answer change, the command help change.
 
 Also record each mistake of these kinds, though no rule here covers them yet: an escape code that
 reached an agent, a defect in one output form only, and a wrong option letter that ran as another
@@ -159,3 +159,8 @@ option.
 - "End each error with its cause and the exact command that recovers": the same `compare` command
   cannot recover, since its OUTDIR is no longer empty; the error names a new one. The blank answer
   change. (later)
+- "Give each command its own help, `TOOL CMD --help`, that exits 0 and starts nothing":
+  `parle ask --help` was a usage error, and `parle help ask` printed the full help. The command help
+  change. (first audit)
+- "Build the synopsis in help and in usage errors from one source": the `ask` synopsis lacked `--full`
+  in both of its copies. The command help change. (first audit)

@@ -68,6 +68,60 @@ Examples
 	}
 }
 
+func TestRenderCommandShowsOneCommandFromThePagesRows(t *testing.T) {
+	t.Parallel()
+	page := samplePage()
+	page.Commands[0].Form = "run [-f FILE] NAME"
+	page.Examples = []string{"tool run a.txt", "tool x", "tool runner", "tool run"}
+	command, ok := page.Command("run")
+	if _, short := page.Command("ru"); !ok || short {
+		t.Fatalf("Command found run = %t, and ru = %t", ok, short)
+	}
+	var b strings.Builder
+	if err := RenderCommand(&b, page, command, "See tool --help.", false); err != nil {
+		t.Fatal(err)
+	}
+	want := `tool v1.2.3
+Do one thing
+example.com/tool
+
+Usage
+  tool run [-f FILE] NAME
+    Run FILE
+
+    More detail.
+
+Options
+  -f FILE         Read FILE.
+
+                  Use once.
+  -h, -?, --help  Print this help. Change no files.
+
+Examples
+  tool run a.txt
+  tool run
+
+See tool --help.
+`
+	if b.String() != want {
+		t.Errorf("plain command help:\n%s\nwant:\n%s", b.String(), want)
+	}
+
+	// A command with no option and no example keeps Options, for the help row.
+	command, _ = samplePage().Command("x")
+	b.Reset()
+	if err := RenderCommand(&b, samplePage(), command, "See tool --help.", true); err != nil {
+		t.Fatal(err)
+	}
+	want = "\033[1;38;5;231mtool\033[0m v1.2.3\n\033[38;5;245mDo one thing\033[0m\n\033[38;5;242mexample.com/tool\033[0m\n" +
+		"\n\033[1;38;5;231mUsage\033[0m\n  tool x\n    Short\n" +
+		"\n\033[1;38;5;231mOptions\033[0m\n  -h, -?, --help  Print this help. Change no files.\n" +
+		"\nSee tool --help.\n"
+	if b.String() != want {
+		t.Errorf("colored command help = %q, want %q", b.String(), want)
+	}
+}
+
 func TestRenderColorsNameDescriptionURLAndHeadings(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder

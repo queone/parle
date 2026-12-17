@@ -2,6 +2,51 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.37.0
+
+Added:
+- `parle COMMAND --help`, `-h` or `-?`, and `parle help COMMAND`, print the help of that one command on stdout
+  and exit 0. Before, `parle ask --help` was a usage error, and `parle help ask` printed the full help.
+- A command's help holds the header of the full help, the command's row, each option row that its synopsis
+  names, the help option's row, and each example of that command. parle builds it from the rows of the full
+  help, so no text exists twice.
+- Each command's help ends with one fixed line: "Run parle guide before the first ask, and parle --help for
+  the notes and settings."
+- `arch.md` Behavior has a Help part.
+
+Changed:
+- Each usage error that shows a synopsis takes it from the command's row of the full help. Before, each
+  command held a second copy, and `sweep` a third.
+- The `ask` synopsis names `--full`, as `[-d [--full] [-b REV]]`, in help and in usage errors.
+- `parle help nosuch` is a usage error with exit 2. Before, it printed the full help and exited 0.
+- `parle version --help` prints the help of `version`. Before, it printed the version.
+- The `help` row of the full help names COMMAND.
+- `README.md` Quick Start says that its three example asks are alternatives, and More names
+  `parle COMMAND --help`.
+
+Decisions:
+- A help option counts only as the first argument after the command, and takes no argument after it. An
+  argument after it, or a second argument after `parle help`, is a usage error with exit 2.
+- Help comes before every `PARLE_*` setting and all state, so it works whatever they hold.
+- A command's help leaves out the notes and the settings. The fixed last line names the guide, since a caller
+  who reads only `parle ask --help` must still learn to run it before the first ask.
+- `help` has no page of its own: `parle help help` and `parle help --help` print the full help.
+- `guide`, `folder` and `version` have a help page too.
+- `parle --help`, `-h` and `-?` as the first argument print the full help and ignore what follows, as before.
+- The guide keeps its text, and so do the words of each usage error before its synopsis.
+
+Risks:
+- A help option after another argument, as in `parle ask -d --help`, stays an error that starts nothing.
+- The `ask` synopsis is 110 columns wide in the full help, and 116 in its own help. Each other help line
+  stays within 101.
+- The Claude Code rule `Bash(parle help)` in `README.md` does not cover `parle help ask`, so that call asks
+  for approval. `Bash(parle ask *)` covers `parle ask --help`.
+- The `parle help` row of the `README.md` Commands table does not name COMMAND.
+- No test proves that help reads no state, only that it changes none and works with a setting that `ask`
+  refuses. No test watches `/tmp`, where `parle folder` makes its folder.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.37.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.36.0
 
 Changed:

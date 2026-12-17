@@ -266,6 +266,14 @@ the session lifecycle, the read-only controls, one adapter per agent type, and t
 This part says how parle behaves, edge cases included. It adds to `parle --help`, `parle guide`, the sections
 above, and `README.md` Limits And Risks, and repeats none of them.
 
+### Help
+
+- `parle COMMAND --help` and `parle help COMMAND` print the help of one command. parle reads a help option,
+  `--help`, `-h` or `-?`, only as the first argument after the command, and takes no argument after it. It then
+  reads no `PARLE_*` setting and no state, starts no reviewer and changes no file. `parle help help` prints the
+  full help; a command that parle does not know, or one more argument, is a usage error with exit 2. parle
+  reads no help option after another argument: `parle ask -d --help` is an error and starts nothing.
+
 ### Masking
 
 - The reviewer header and stderr list masking counts only when masking occurs.

@@ -17,10 +17,6 @@ Highest IE number used: 38
   - Evidence: all 12 reviews of one frozen case missed a High cleanup defect; see
     `benchmarks/govna-release-safety/runs/2026-12-14/serial/assessment.md`.
 
-- IE35: Give each command its own help: `parle ask --help` and `parle help ask` print that command's
-  help, exit 0 and start nothing. Build the `ask` synopsis in help and in usage errors from one
-  source, with `--full`. In `README.md`, label the three example asks as alternatives.
-
 - IE36: Settle a Codex answer that arrives without a session ID. Today the message says "its answer
   stands", yet the ask fails and `parle` discards the answer: deliver it, or correct the message.
   Also judge a saved answer in `parle answer` as an ask judges a new one, so a blank file that an

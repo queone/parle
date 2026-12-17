@@ -23,6 +23,8 @@ parle calls the `claude` and `codex` CLIs already signed in on the machine.
 
 The working agent writes its review request to a file in a private folder, and parle writes the answer beside it.
 Use the path printed by `parle folder` in place of `/tmp/parle.a1b2`, and read each answer before `parle end`.
+The three `parle ask` lines are alternatives: the first asks a question, `-d` reviews a change, and `-p` reviews a
+plan.
 
 ```bash
 parle folder
@@ -195,7 +197,7 @@ The rules let the caller read and write any file in any `parle.*` folder directl
 
 ## More
 
-- `parle --help` lists every command, option, and setting; `parle guide` shows how to write a request and handle
-  the answer.
+- `parle --help` lists every command, option, and setting; `parle COMMAND --help` shows one command; `parle guide`
+  shows how to write a request and handle the answer.
 - [The architecture](arch.md) describes how parle is built and how it behaves, edge cases included.
 - See [the project agreement](AGENTS.md) for the rules on planning, reviewing and releasing changes.

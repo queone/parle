@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -65,54 +66,132 @@ func ColorEnabled(f *os.File) bool {
 	return info.Mode()&os.ModeCharDevice != 0
 }
 
+// helpRow is the help option's row, the last of Options on every page.
+var helpRow = Row{"-h, -?, --help", "Print this help. Change no files."}
+
+// text builds one page, with color only when color is true.
+type text struct {
+	strings.Builder
+	color bool
+}
+
+func (t *text) paint(seq, s string) string {
+	if !t.color {
+		return s
+	}
+	return seq + s + reset
+}
+
+// header writes the three lines that open every page.
+func (t *text) header(p Page) {
+	t.WriteString(t.paint(boldWhite, p.Name) + " v" + p.Version + "\n")
+	t.WriteString(t.paint(gray, p.Description) + "\n")
+	t.WriteString(t.paint(darkGray, p.URL) + "\n")
+}
+
+func (t *text) heading(title string) {
+	t.WriteString("\n" + t.paint(boldWhite, title) + "\n")
+}
+
+func (t *text) examples(lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	t.heading("Examples")
+	for _, line := range lines {
+		t.WriteString("  " + line + "\n")
+	}
+}
+
 // Render writes the help page to w, with color only when color is true.
 func Render(w io.Writer, p Page, color bool) error {
-	paint := func(seq, s string) string {
-		if !color {
-			return s
-		}
-		return seq + s + reset
-	}
-	var b strings.Builder
-	b.WriteString(paint(boldWhite, p.Name) + " v" + p.Version + "\n")
-	b.WriteString(paint(gray, p.Description) + "\n")
-	b.WriteString(paint(darkGray, p.URL) + "\n")
-
-	heading := func(title string) {
-		b.WriteString("\n" + paint(boldWhite, title) + "\n")
-	}
-	heading("Usage")
+	b := &text{color: color}
+	b.header(p)
+	b.heading("Usage")
 	for _, line := range p.Usage {
 		b.WriteString("  " + line + "\n")
 	}
 	if len(p.Commands) > 0 {
-		heading("Commands")
+		b.heading("Commands")
 		for i, command := range p.Commands {
 			if i > 0 {
 				b.WriteByte('\n')
 			}
-			fmt.Fprintf(&b, "  %s\n", command.Form)
-			writeIndented(&b, command.Meaning, "    ")
+			fmt.Fprintf(b, "  %s\n", command.Form)
+			writeIndented(&b.Builder, command.Meaning, "    ")
 		}
-		writeParagraph(&b, p.CommandsNote)
+		writeParagraph(&b.Builder, p.CommandsNote)
 	}
-	heading("Options")
+	b.heading("Options")
 	options := append(append([]Row{}, p.Options...),
 		Row{"-v, --version", "Print the version. Change no files."},
-		Row{"-h, -?, --help", "Print this help. Change no files."},
+		helpRow,
 	)
-	writeRows(&b, options)
+	writeRows(&b.Builder, options)
 	if p.Extra != nil {
-		heading(p.Extra.Title)
-		writeRows(&b, p.Extra.Rows)
-		writeParagraph(&b, p.Extra.Paragraph)
+		b.heading(p.Extra.Title)
+		writeRows(&b.Builder, p.Extra.Rows)
+		writeParagraph(&b.Builder, p.Extra.Paragraph)
 	}
-	if len(p.Examples) > 0 {
-		heading("Examples")
-		for _, line := range p.Examples {
-			b.WriteString("  " + line + "\n")
+	b.examples(p.Examples)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// Command returns the row of the command called name, which is the first
+// word of the row's form.
+func (p Page) Command(name string) (Row, bool) {
+	for _, row := range p.Commands {
+		if first, _, _ := strings.Cut(row.Form, " "); first == name {
+			return row, true
 		}
 	}
+	return Row{}, false
+}
+
+// optionNames lists each option spelling in a synopsis or an option row's
+// form, such as -c and --caller in "-c, --caller AGENT".
+func optionNames(form string) []string {
+	var names []string
+	for _, word := range strings.FieldsFunc(form, func(r rune) bool { return strings.ContainsRune(" [],.", r) }) {
+		if strings.HasPrefix(word, "-") {
+			names = append(names, word)
+		}
+	}
+	return names
+}
+
+// RenderCommand writes the help of one command of p: the page header, the
+// command's row, each option row that its synopsis names, and each example
+// that runs the command, then end as the last line. Every line but end comes
+// from p, so the full help and this page cannot differ in their words.
+func RenderCommand(w io.Writer, p Page, command Row, end string, color bool) error {
+	b := &text{color: color}
+	b.header(p)
+	b.heading("Usage")
+	fmt.Fprintf(b, "  %s %s\n", p.Name, command.Form)
+	writeIndented(&b.Builder, command.Meaning, "    ")
+
+	named := optionNames(command.Form)
+	var options []Row
+	for _, row := range p.Options {
+		if slices.ContainsFunc(optionNames(row.Form), func(name string) bool { return slices.Contains(named, name) }) {
+			options = append(options, row)
+		}
+	}
+	b.heading("Options")
+	writeRows(&b.Builder, append(options, helpRow))
+
+	name, _, _ := strings.Cut(command.Form, " ")
+	run := p.Name + " " + name
+	var examples []string
+	for _, line := range p.Examples {
+		if line == run || strings.HasPrefix(line, run+" ") {
+			examples = append(examples, line)
+		}
+	}
+	b.examples(examples)
+	b.WriteString("\n" + end + "\n")
 	_, err := io.WriteString(w, b.String())
 	return err
 }

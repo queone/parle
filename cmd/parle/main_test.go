@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,7 +53,7 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 		t.Errorf("description ends with a period: %q", lines[1])
 	}
 	for _, form := range []string{
-		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-c AGENT] [-k] [CALLER]", "\n  guide\n", "PARLE_ASKS ", "PARLE_WINDOW_MS ", "PARLE_LIMIT_MS ",
+		"ask [-c AGENT] [-d [--full] [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", "end [-c AGENT] [-k] [CALLER]", "\n  guide\n", "PARLE_ASKS ", "PARLE_WINDOW_MS ", "PARLE_LIMIT_MS ",
 		"Milliseconds per reviewer call. Default 600000.", "Asks per exchange. Default 5.",
 		"Milliseconds from the first ask to the exchange deadline. Default 1800000.",
 		"within PARLE_WINDOW_MS milliseconds of the first ask", "can take twice PARLE_LIMIT_MS",
@@ -71,6 +72,302 @@ func TestHelpCommandAndFlagsPrintTheSameHelp(t *testing.T) {
 	}
 	if !strings.Contains(colored, "\033[1;38;5;231mparle\033[0m v"+programVersion) {
 		t.Errorf("colored help lacks the bold white name: %q", strings.SplitN(colored, "\n", 2)[0])
+	}
+}
+
+// commandNames lists the first word of each command row of the full help.
+func commandNames() []string {
+	var names []string
+	for _, row := range helpPage().Commands {
+		name, _, _ := strings.Cut(row.Form, " ")
+		names = append(names, name)
+	}
+	return names
+}
+
+// tree maps each path under dir to its bytes, so two calls show any change.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			got[path] = "folder"
+			return err
+		}
+		data, err := os.ReadFile(path)
+		got[path] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// helpEnv is a command environment in which help must still work and change
+// nothing: PARLE_ASKS holds a value that ask refuses, and the state folder
+// holds a record.
+func helpEnv(t *testing.T) cmdEnv {
+	t.Helper()
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	t.Setenv("PARLE_ASKS", "none")
+	if err := os.Mkdir(e.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.state, "exchanges.jsonl"), []byte("{\"exit_code\":0}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask"); code != 1 || !strings.Contains(errOut, "PARLE_ASKS") {
+		t.Fatalf("ask under the refused setting = %d, %q; want exit 1 over PARLE_ASKS", code, errOut)
+	}
+	return e
+}
+
+// untouched reports through t when a call started a reviewer or changed the
+// state folder or the temp folder since before was taken.
+func untouched(t *testing.T, e cmdEnv, before [2]map[string]string) {
+	t.Helper()
+	if started, _ := os.ReadDir(e.log); len(started) != 0 {
+		t.Errorf("a reviewer started: %v", started)
+	}
+	if !maps.Equal(tree(t, e.state), before[0]) {
+		t.Error("the state folder changed")
+	}
+	if !maps.Equal(tree(t, e.tmp), before[1]) {
+		t.Error("the temp folder changed")
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestEachCommandHasItsOwnHelpThatStartsNothing(t *testing.T) {
+	e := helpEnv(t)
+	before := [2]map[string]string{tree(t, e.state), tree(t, e.tmp)}
+	full, _, _ := runParleIn(t, strings.NewReader(""), "--help")
+	for _, name := range commandNames() {
+		want, errOut, code := runParleIn(t, strings.NewReader(""), "help", name)
+		untouched(t, e, before)
+		if code != 0 || errOut != "" || want == "" || strings.Contains(want, "\033") {
+			t.Errorf("help %s = %d, stderr %q, %d bytes; want exit 0, an empty stderr and a page with no escape sequence", name, code, errOut, len(want))
+		}
+		if (want == full) != (name == "help") {
+			t.Errorf("help %s: the page is the full help = %t", name, want == full)
+		}
+		for _, option := range []string{"--help", "-h", "-?"} {
+			got, errOut, code := runParleIn(t, strings.NewReader(""), name, option)
+			untouched(t, e, before)
+			if code != 0 || errOut != "" || got != want {
+				t.Errorf("%s %s = %d, stderr %q; want exit 0, an empty stderr and the page of help %s", name, option, code, errOut, name)
+			}
+		}
+		colored, _, _ := runParle(t, true, name, "--help")
+		untouched(t, e, before)
+		if regexp.MustCompile(`\x1b\[[0-9;]*m`).ReplaceAllString(colored, "") != want || !strings.Contains(colored, "\033[1;38;5;231mUsage\033[0m") {
+			t.Errorf("%s --help: color changes the text, or colors no heading", name)
+		}
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestWrongHelpCallIsAUsageError(t *testing.T) {
+	e := helpEnv(t)
+	before := [2]map[string]string{tree(t, e.state), tree(t, e.tmp)}
+	for _, c := range []struct {
+		args []string
+		end  string
+	}{
+		{[]string{"help", "nosuch"}, `unknown command "nosuch"; run parle --help for usage`},
+		{[]string{"help", "ask", "more"}, "use parle help [COMMAND]"},
+		{[]string{"help", "--help", "more"}, "use parle help [COMMAND]"},
+		{[]string{"ask", "--help", "more"}, "run parle ask --help"},
+		{[]string{"sweep", "-h", "1"}, "run parle sweep -h"},
+		{[]string{"version", "-?", "more"}, "run parle version -?"},
+	} {
+		out, errOut, code := runParleIn(t, strings.NewReader(""), c.args...)
+		untouched(t, e, before)
+		if code != 2 || out != "" || !strings.HasPrefix(errOut, "parle: ") || !strings.HasSuffix(errOut, c.end+"\n") {
+			t.Errorf("%q = %d, stdout %q, stderr %q; want exit 2, no stdout and an error that ends with %q", c.args, code, out, errOut, c.end)
+		}
+	}
+}
+
+func TestCommandHelpHoldsOnlyItsRowsOfTheFullHelp(t *testing.T) {
+	t.Parallel()
+	page := helpPage()
+	full, _, _ := runParle(t, false, "--help")
+	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	fullLines := map[string]bool{}
+	for line := range strings.SplitSeq(full, "\n") {
+		fullLines[flat(line)] = true
+	}
+	for _, command := range page.Commands {
+		name, _, _ := strings.Cut(command.Form, " ")
+		if name == "help" {
+			continue
+		}
+		help, _, _ := runParle(t, false, name, "--help")
+		lines := strings.Split(strings.TrimSuffix(help, "\n"), "\n")
+		has := func(want string) bool {
+			return slices.ContainsFunc(lines, func(line string) bool { return strings.TrimSpace(line) == want })
+		}
+		if n := len(lines); n < 2 || lines[n-1] != commandHelpEnd || lines[n-2] != "" {
+			t.Errorf("%s --help does not end with the fixed line after a blank one: %q", name, lines[max(0, len(lines)-2):])
+		}
+		for _, word := range []string{"parle guide", "parle --help"} {
+			if !strings.Contains(commandHelpEnd, word) {
+				t.Errorf("the fixed last line does not name %s", word)
+			}
+		}
+		// Every other line is a line of the full help, but for the program
+		// name before the synopsis and the width of a column.
+		for _, line := range lines[:len(lines)-1] {
+			if !fullLines[flat(strings.Replace(line, "  parle "+command.Form, "  "+command.Form, 1))] {
+				t.Errorf("%s --help holds a line that the full help lacks: %q", name, line)
+			}
+			// The synopsis alone may run past 101 columns, by the program name too.
+			width := 101
+			if line == "  parle "+command.Form {
+				width = 116
+			}
+			if len(line) > width || strings.TrimRight(line, " \t") != line {
+				t.Errorf("%s --help: bad width or trailing space in %q", name, line)
+			}
+		}
+		if !has("parle " + command.Form) {
+			t.Errorf("%s --help lacks its synopsis", name)
+		}
+		for line := range strings.SplitSeq(command.Meaning, "\n") {
+			if line != "" && !has(line) {
+				t.Errorf("%s --help lacks the meaning line %q", name, line)
+			}
+		}
+		for _, other := range page.Commands {
+			first, _, _ := strings.Cut(other.Meaning, "\n")
+			if other.Form != command.Form && (has("parle "+other.Form) || has(other.Form) || has(first)) {
+				t.Errorf("%s --help holds the command %q", name, other.Form)
+			}
+		}
+		named := optionSpellings(command.Form)
+		for _, option := range page.Options {
+			mine := slices.ContainsFunc(optionSpellings(option.Form), func(s string) bool { return slices.Contains(named, s) })
+			if shown := strings.Count(flat(help), flat(option.Form+" "+option.Meaning)); (shown == 1) != mine || shown > 1 {
+				t.Errorf("%s --help shows the option row %q %d times, and its synopsis names it = %t", name, option.Form, shown, mine)
+			}
+		}
+		if !strings.Contains(help, "\n  -h, -?, --help") || strings.Contains(help, "--version") {
+			t.Errorf("%s --help lacks the help row, or holds the version row", name)
+		}
+		for _, example := range page.Examples {
+			mine := example == "parle "+name || strings.HasPrefix(example, "parle "+name+" ")
+			if has(example) != mine {
+				t.Errorf("%s --help shows the example %q = %t, want %t", name, example, !mine, mine)
+			}
+		}
+		for line := range strings.SplitSeq(page.CommandsNote, "\n") {
+			if line != "" && has(line) {
+				t.Errorf("%s --help holds the note line %q", name, line)
+			}
+		}
+		for _, setting := range page.Extra.Rows {
+			if strings.Contains(help, setting.Form) {
+				t.Errorf("%s --help holds the setting %s", name, setting.Form)
+			}
+		}
+	}
+}
+
+// optionSpellings lists each option that a synopsis or an option row's form
+// names, such as -c and --caller.
+func optionSpellings(form string) []string {
+	var spellings []string
+	for _, match := range regexp.MustCompile(`(?:^|[\s\[,])(--?[A-Za-z][A-Za-z-]*)`).FindAllStringSubmatch(form, -1) {
+		spellings = append(spellings, match[1])
+	}
+	return spellings
+}
+
+func TestSynopsesAndOptionRowsAgree(t *testing.T) {
+	t.Parallel()
+	page := helpPage()
+	var inSynopses, inRows []string
+	for _, command := range page.Commands {
+		inSynopses = append(inSynopses, optionSpellings(command.Form)...)
+	}
+	for _, option := range page.Options {
+		spellings := optionSpellings(option.Form)
+		if !slices.ContainsFunc(spellings, func(s string) bool { return slices.Contains(inSynopses, s) }) {
+			t.Errorf("no synopsis names the option row %q", option.Form)
+		}
+		inRows = append(inRows, spellings...)
+	}
+	for _, spelling := range inSynopses {
+		if !slices.Contains(inRows, spelling) {
+			t.Errorf("a synopsis names %s, which has no option row", spelling)
+		}
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestEachUsageErrorEndsWithTheSynopsisOfHelp(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	page := helpPage()
+	for _, args := range [][]string{
+		{"ask", "--nosuch"},
+		{"ask", "--full"},
+		{"ask", "-b", "HEAD"},
+		{"ask", "-d", "-b", "HEAD", "--base", "main"},
+		{"ask", "one", "two", "three", "four", "five"},
+		{"ask", "claude:s1", "nosuch"},
+		{"compare", "--nosuch"},
+		{"compare", "one"},
+		{"end", "--nosuch"},
+		{"end", "one", "two"},
+		{"answer", "--nosuch"},
+		{"answer", "one", "two"},
+		{"sweep", "1", "2"},
+		{"sweep", "soon"},
+		{"guide", "more"},
+		{"folder", "more"},
+		{"help", "ask", "more"},
+	} {
+		row, _ := page.Command(args[0])
+		out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), args...)
+		if code != 2 || out != "" || !strings.HasPrefix(errOut, "parle: ") || !strings.HasSuffix(errOut, "use parle "+row.Form+"\n") {
+			t.Errorf("%q = %d, stdout %q, stderr %q; want exit 2 and an error that ends with the synopsis %q", args, code, out, errOut, row.Form)
+		}
+	}
+	if ask, _ := page.Command("ask"); !strings.Contains(ask.Form, " [-d [--full] [-b REV]] ") {
+		t.Errorf("the ask synopsis %q does not hold --full in its -d group", ask.Form)
+	}
+	// Each command takes the options that its own synopsis names, and no
+	// other. The extra arguments end each call in a usage error, before any work.
+	for _, name := range []string{"ask", "compare", "end", "answer"} {
+		row, _ := page.Command(name)
+		named := optionSpellings(row.Form)
+		for _, option := range page.Options {
+			spellings := optionSpellings(option.Form)
+			mine := slices.ContainsFunc(spellings, func(s string) bool { return slices.Contains(named, s) })
+			for _, spelling := range spellings {
+				args := []string{name, spelling, "one", "two", "three", "four", "five", "six"}
+				_, errOut, code := runParleIn(t, strings.NewReader(""), args...)
+				if taken := !strings.Contains(errOut, "unknown option"); code != 2 || taken != mine {
+					t.Errorf("%s takes %s = %t with exit %d, but its synopsis names that option = %t", name, spelling, taken, code, mine)
+				}
+			}
+		}
+	}
+	// One source: main.go spells the words that open a synopsis once, in the
+	// function that reads the help row.
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(source), `"use parle `); n != 1 {
+		t.Errorf("main.go opens a synopsis in %d places, want 1", n)
+	}
+	if exists(filepath.Join(e.log, "order")) || exists(e.state) {
+		t.Error("a refused command started a reviewer or wrote state")
 	}
 }
 
@@ -95,6 +392,12 @@ func TestScreenLayout(t *testing.T) {
 	}
 	check(guide, 92, "Writing a request", "Reviewing a plan", "Reviewing a change", "Running parle", "Handling the answer")
 	_, body, _ := strings.Cut(help, "\n\n")
+	// The ask synopsis alone may run past 101 columns, to 110.
+	askRow, _ := helpPage().Command("ask")
+	if line := "  " + askRow.Form; len(line) > 110 || strings.Count(body, line+"\n") != 1 {
+		t.Errorf("the ask synopsis is %d columns wide, or is not one line of help", len(line))
+	}
+	body = strings.Replace(body, askRow.Form, "ask", 1)
 	check(body, 101, "Usage", "Commands", "Options", "Environment", "Examples")
 	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report.", "For example,\n    codex"} {
 		if !strings.Contains(guide, part) {
@@ -1184,7 +1487,7 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 	}
 	flat := strings.Join(strings.Fields(help), " ")
 	for _, want := range []string{
-		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]...",
+		"ask [-c AGENT] [-d [--full] [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]...", "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]...",
 		"-f, --file PATH For ask or compare, share a copy in the reviewer's scratch folder.",
 		"Repeat for each file. Limit each file to 10 MiB.",
 		"Reviewer effort for Claude or Codex",
@@ -1511,7 +1814,7 @@ func TestReadmeCoversTheBasics(t *testing.T) {
 			subs = append(subs, line)
 		}
 	}
-	wantSubs := []string{"### Masking", "### Files", "### Diffs", "### Memory Report", "### Answers And Folders",
+	wantSubs := []string{"### Help", "### Masking", "### Files", "### Diffs", "### Memory Report", "### Answers And Folders",
 		"### Callers And Reviewers", "### Exchanges", "### Compare", "### Cleanup", "### Reviewer Limits", "### Records"}
 	if !slices.Equal(subs, wantSubs) {
 		t.Errorf("arch.md Behavior subsections = %q, want %q", subs, wantSubs)
@@ -1827,7 +2130,7 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	check("help", help,
 		"-b, --base REV", "Each diff can read up to 100 MiB of source data.",
 		"-p, --plan PLAN For ask, attach a plan under the -f rules and add plan review questions.",
-		"ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
+		"ask [-c AGENT] [-d [--full] [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]",
 		"-d, --diff For ask, attach the working tree diff against the last commit, including new files that git does not ignore. Requires git 2.45 or newer. An attached diff adds change review questions.",
 		"parle ask -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/answer-6.md",
 		"with copies of files named by -f or -p. With ask -d, parle adds the diff as review/changes.diff.")

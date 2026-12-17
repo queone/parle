@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.36.0"
+const programVersion = "0.37.0"
 
 const programName = "parle"
 
@@ -35,14 +35,14 @@ func helpPage() usage.Page {
 		URL:         "github.com/queone/parle",
 		Usage:       []string{"parle COMMAND [ARGUMENTS]"},
 		Commands: []usage.Row{
-			{Form: "ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer. Write the answer to ANSWER or stdout.\nUpdate parle state."},
+			{Form: "ask [-c AGENT] [-d [--full] [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]", Meaning: "Send the request to CALLER's reviewer. Write the answer to ANSWER or stdout.\nUpdate parle state."},
 			{Form: "compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR", Meaning: "Ask a fresh reviewer of CALLER's type, then one of the other type.\nWrite OUTDIR/own.md and OUTDIR/other.md and update parle state."},
 			{Form: "end [-c AGENT] [-k] [CALLER]", Meaning: "Retire CALLER's reviewer session and clear its exchange in parle state.\nRemove registered folders, including those from failed asks.\nAlso remove CALLER's saved compare answers, even with -k."},
 			{Form: "sweep [HOURS]", Meaning: "Retire sessions whose caller ended or that sat idle for HOURS (default 24).\nUpdate parle state and remove their registered folders.\nAlso remove old parle.* folders and leftover parle-capture-* and parle-diff-*\nfolders from killed calls directly under a temp folder. The age threshold for\nthis cleanup is HOURS, with a minimum of one hour.\nThe same threshold applies to saved compare answers of every caller."},
 			{Form: "folder", Meaning: "Create a private request folder under /tmp and print its path."},
 			{Form: "answer [-c AGENT] [CALLER]", Meaning: "Print CALLER's saved ask answer."},
 			{Form: "guide", Meaning: "Print how to write a request and handle the answer. Change no files."},
-			{Form: "help", Meaning: "Print this help. Change no files."},
+			{Form: "help [COMMAND]", Meaning: "Print this help, or the help of COMMAND. Change no files."},
 			{Form: "version", Meaning: "Print the version. Change no files."},
 		},
 		CommandsNote: `Run parle guide before the first ask.
@@ -246,25 +246,43 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 		fmt.Fprintln(stderr, "parle: missing command; run parle --help for usage")
 		return 2
 	}
-	switch args[0] {
-	case "-h", "-?", "--help", "help":
-		if err := usage.Render(stdout, helpPage(), color); err != nil {
+	// Help comes before every setting and all state, so it works whatever
+	// they hold and changes nothing.
+	page := helpPage()
+	_, known := page.Command(args[0])
+	switch {
+	case helpOption(args[0]), args[0] == "help" && (len(args) == 1 || len(args) == 2 && (args[1] == "help" || helpOption(args[1]))):
+		if err := usage.Render(stdout, page, color); err != nil {
 			return 1
 		}
 		return 0
+	case args[0] == "help":
+		if len(args) > 2 {
+			fmt.Fprintln(stderr, "parle: "+synopsis("help"))
+			return 2
+		}
+		return commandHelp(page, args[1], stdout, stderr, color)
+	case known && len(args) > 1 && helpOption(args[1]):
+		if len(args) > 2 {
+			fmt.Fprintf(stderr, "parle: a help option takes no other argument; run parle %s %s\n", args[0], args[1])
+			return 2
+		}
+		return commandHelp(page, args[0], stdout, stderr, color)
+	}
+	switch args[0] {
 	case "-v", "--version", "version":
 		fmt.Fprintln(stdout, usage.VersionLine(programName, programVersion))
 		return 0
 	case "guide":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "parle: use parle guide")
+			fmt.Fprintln(stderr, "parle: "+synopsis("guide"))
 			return 2
 		}
 		fmt.Fprint(stdout, guideText)
 		return 0
 	case "folder":
 		if len(args) != 1 {
-			fmt.Fprintln(stderr, "parle: use parle folder")
+			fmt.Fprintln(stderr, "parle: "+synopsis("folder"))
 			return 2
 		}
 		dir, err := consult.NewFolder()
@@ -274,7 +292,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 		return fail(stderr, "folder", err)
 	case "ask", "compare", "end", "answer", "sweep":
 	default:
-		fmt.Fprintf(stderr, "parle: unknown command %q; run parle --help for usage\n", args[0])
+		fmt.Fprintln(stderr, unknownCommand(args[0]))
 		return 2
 	}
 
@@ -290,7 +308,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 	case "ask":
 		return runAsk(cfg, args[1:], stdin, stdout, stderr)
 	case "compare":
-		const use = "use parle compare [-c AGENT] [-o MODEL] [-t MODEL] [-f PATH]... [CALLER] REQUEST OUTDIR"
+		use := synopsis("compare")
 		opts, rest, err := parseOptions(args[1:], map[string]string{
 			"-c": "caller", "--caller": "caller", "-o": "own", "--own-model": "own", "-t": "other", "--other-model": "other", "-f": "file", "--file": "file",
 		})
@@ -321,10 +339,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 		return fail(stderr, "compare", err)
 	case "end", "answer":
 		op := args[0]
-		use := "use parle answer [-c AGENT] [CALLER]"
+		use := synopsis(op)
 		forms := map[string]string{"-c": "caller", "--caller": "caller"}
 		if op == "end" {
-			use = "use parle end [-c AGENT] [-k] [CALLER]"
 			forms["-k"], forms["--keep"] = "keep", "keep"
 		}
 		opts, rest, err := parseOptions(args[1:], forms, "keep")
@@ -347,13 +364,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 	default:
 		hours := 24
 		if len(args) > 2 {
-			fmt.Fprintln(stderr, "parle: use parle sweep [HOURS]")
+			fmt.Fprintln(stderr, "parle: "+synopsis("sweep"))
 			return 2
 		}
 		if len(args) == 2 {
 			n, err := strconv.Atoi(args[1])
 			if err != nil || n < 0 {
-				fmt.Fprintf(stderr, "parle: hours %q is not a whole number; use parle sweep [HOURS]\n", args[1])
+				fmt.Fprintf(stderr, "parle: hours %q is not a whole number; %s\n", args[1], synopsis("sweep"))
 				return 2
 			}
 			hours = n
@@ -362,11 +379,44 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 	}
 }
 
+// commandHelpEnd is the last line of each command's help. It keeps the one
+// instruction of the full help's notes that costs a caller a run to miss.
+const commandHelpEnd = "Run parle guide before the first ask, and parle --help for the notes and settings."
+
+// helpOption reports whether arg asks for help.
+func helpOption(arg string) bool {
+	return arg == "-h" || arg == "-?" || arg == "--help"
+}
+
+func unknownCommand(name string) string {
+	return fmt.Sprintf("parle: unknown command %q; run parle --help for usage", name)
+}
+
+// synopsis is the usage line that ends a command's usage errors. It comes
+// from the command's row of the full help, so the two cannot differ.
+func synopsis(command string) string {
+	row, _ := helpPage().Command(command)
+	return "use parle " + row.Form
+}
+
+// commandHelp prints the help of the one command called name.
+func commandHelp(page usage.Page, name string, stdout, stderr io.Writer, color bool) int {
+	command, ok := page.Command(name)
+	if !ok {
+		fmt.Fprintln(stderr, unknownCommand(name))
+		return 2
+	}
+	if err := usage.RenderCommand(stdout, page, command, commandHelpEnd, color); err != nil {
+		return 1
+	}
+	return 0
+}
+
 // runAsk parses ask's arguments: after an optional CALLER come none,
 // REVIEWER, REQUEST ANSWER, or REVIEWER REQUEST ANSWER. Without REQUEST and
 // ANSWER the request comes on stdin and the answer goes to stdout.
 func runAsk(cfg consult.Config, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	const use = "use parle ask [-c AGENT] [-d [-b REV]] [-p PLAN] [-m MODEL] [-f PATH]... [CALLER] [REVIEWER] [REQUEST ANSWER]"
+	use := synopsis("ask")
 	opts, rest, err := parseOptions(args, map[string]string{
 		"-c": "caller", "--caller": "caller", "-p": "plan", "--plan": "plan", "-m": "model", "--model": "model", "-f": "file", "--file": "file", "-d": "diff", "-b": "base", "--base": "base", "--diff": "diff", "--full": "full",
 	}, "diff", "full")
