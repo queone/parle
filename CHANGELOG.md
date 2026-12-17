@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.43.2 | AC63 Update to gavel v0.65.0 |
 | 0.43.1 | AC62 Update to gavel v0.64.0 |
 | 0.43.0 | AC61 End each caller error with its recovery; keep every undelivered answer |
 | 0.42.2 | Keep a reviewer's good answer when a later local write fails |

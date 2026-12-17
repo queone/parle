@@ -4,6 +4,14 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.43.2
+
+Decisions:
+- parle moves to gavel v0.65.0. Its `AGENTS.md` gains the rule that a request to run `gavel update`
+  approves the run and the steps it prints under `finish by hand`. A step that needs a project rule, a
+  release and a publication still wait for the Director.
+- The update ran with gavel v0.65.0 installed into a private temporary folder, as v0.31.4 requires.
+
 ## v0.43.1
 
 Decisions:
