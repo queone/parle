@@ -4,6 +4,21 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.42.2
+
+Decisions:
+- Once a reviewer gives a good answer, a failed local write of the exchange record or the session ID keeps
+  that answer and starts no fallback, by the Director. A second reviewer would replace an answer that parle
+  already has. The `ask` error ends with the `parle answer` command, as in v0.42.1.
+- `compare` follows the same rule. It keeps that side's answer beside its folder and names it, as when it
+  cannot write to OUTDIR, since the same loss applied there.
+- The idea to watch the plan-size question closes after 10 plan reviews with no false flag, and the
+  question stays, by the Director.
+
+Risks:
+- After a failed session-ID write, the next ask cannot resume that session. After a failed exchange-record
+  write, the record lacks that exchange. The answer matters more than either.
+
 ## v0.42.1
 
 Decisions:

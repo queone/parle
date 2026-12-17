@@ -2486,6 +2486,45 @@ func TestStdinAskKeepsAnAnswerThatStdoutCannotTake(t *testing.T) {
 	}
 }
 
+// A local write that fails after a good answer keeps that answer and starts no
+// fallback. A folder where parle writes a file makes the write fail.
+func TestAGoodAnswerSurvivesALaterLocalWriteFailure(t *testing.T) {
+	t.Parallel()
+	blocks := map[string]func(e *fakeEnv, c Caller) string{
+		"exchange record": func(e *fakeEnv, _ Caller) string { return filepath.Join(e.cfg.StateRoot, exchangesFile) },
+		"session id":      func(e *fakeEnv, c Caller) string { return filepath.Join(e.cfg.callerDir(c), idFile) },
+	}
+	for name, block := range blocks {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEnv(t)
+			caller := mustCaller(t, "claude:s1")
+			requireOK(t, os.MkdirAll(block(e, caller), 0o700))
+			err := Ask(context.Background(), e.cfg, caller, "", "", e.request, e.answer())
+			if want := "; " + keptAnswer(e.cfg.answerFile(caller), caller); err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Fatalf("err = %v, want it to end with %q", err, want)
+			}
+			if e.calls("codex") != 1 || e.calls("claude") != 0 {
+				t.Errorf("calls: codex %d, claude %d; want one codex call and no fallback", e.calls("codex"), e.calls("claude"))
+			}
+			var out strings.Builder
+			if err := Answer(e.cfg, caller, &out); err != nil || out.String() != "codex answer" {
+				t.Errorf("parle answer = %v, stdout %q", err, out.String())
+			}
+		})
+	}
+	t.Run("compare", func(t *testing.T) {
+		t.Parallel()
+		e := newFakeEnv(t)
+		requireOK(t, os.MkdirAll(filepath.Join(e.cfg.StateRoot, exchangesFile), 0o700))
+		_, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"))
+		kept, _ := filepath.Glob(filepath.Join(e.cfg.StateRoot, "*"+compareMark+"*"+answerSuffix))
+		if err == nil || strings.Count(err.Error(), "the answer is kept in ") != 2 || len(kept) != 2 {
+			t.Fatalf("compare = %v, kept %q; want both answers kept and named", err, kept)
+		}
+	})
+}
+
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil

@@ -286,6 +286,12 @@ func (cfg Config) publish(path string, data []byte, expected folderID) error {
 	return fmt.Errorf("write %s: %w", abs, werr)
 }
 
+// compareKept ends the error of a compare side whose answer did not reach
+// OUTDIR. The staged file stays until parle end or a sweep clears it.
+func compareKept(staged string) string {
+	return fmt.Sprintf("the answer is kept in %s; read it there before parle end, which clears it; parle sweep clears old ones", staged)
+}
+
 // publishStaged publishes a compare side's staged answer to path and removes
 // the staged file. When publication fails, the staged file stays, and the
 // error names it.
@@ -295,7 +301,7 @@ func (cfg Config) publishStaged(staged, path string, expected folderID) error {
 		return fmt.Errorf("read the answer: %w", err)
 	}
 	if err := cfg.publish(path, data, expected); err != nil {
-		return fmt.Errorf("%w; the answer is kept in %s; read it there before parle end, which clears it; parle sweep clears old ones", err, staged)
+		return fmt.Errorf("%w; %s", err, compareKept(staged))
 	}
 	_ = os.Remove(staged)
 	return nil

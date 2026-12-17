@@ -361,6 +361,9 @@ above, and `README.md` Limits And Risks, and repeats none of them.
   that caller.
 - When the stdin form cannot write the answer to stdout, parle keeps the saved answer too, and the error ends with
   the same `parle answer` command. The ask is spent either way.
+- Once a reviewer gives a good answer, a local write that then fails, of the exchange record or the session ID,
+  keeps that answer and starts no fallback. The error of `ask` ends with the same `parle answer` command; `compare`
+  keeps that side's answer beside its folder and names it, as when it cannot write to OUTDIR.
 - The stdin form refuses a terminal or an empty stdin.
 
 ### Callers And Reviewers

@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.42.2 | Keep a reviewer's good answer when a later local write fails |
 | 0.42.1 | Keep a stdin-form answer that stdout cannot take |
 | 0.42.0 | AC60 Give the guide an order for writing a request |
 | 0.41.0 | AC59 Tell callers to check stderr for a missing or partial diff |

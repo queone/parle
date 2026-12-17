@@ -1321,6 +1321,13 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		}
 	}
 	used, err := cfg.pick(caller, spec)
+	if isAnswerKept(err) {
+		// As with a failed publish, the answer and the out-of-date mark stay,
+		// so parle answer can still deliver it.
+		cfg.reportMemory(memory)
+		keep = true
+		return fmt.Errorf("%w; %s", err, keptAnswer(staged, caller))
+	}
 	if err != nil {
 		if marked {
 			os.Remove(filepath.Join(dir, reviewedStale))
@@ -1486,7 +1493,7 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 	spec.reviewer = other
 	ran, err := askOnce(cfg, caller, spec)
 	// A cancelled ask keeps its session for the next ask to resume.
-	if err == nil || !ran || isLimit(err) || (spec.ctx != nil && spec.ctx.Err() != nil) || !cfg.onPath(own) {
+	if err == nil || !ran || isLimit(err) || isAnswerKept(err) || (spec.ctx != nil && spec.ctx.Err() != nil) || !cfg.onPath(own) {
 		return other, err
 	}
 	// The ask goes on, so the retired-session line belongs on stderr.
@@ -1606,7 +1613,9 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 			continue
 		}
 		failed := -1
-		if _, err := askOnce(cfg, caller, spec); err != nil {
+		if _, err := askOnce(cfg, caller, spec); isAnswerKept(err) {
+			errs = append(errs, fmt.Errorf("%s review (%s): %w; %s", side.label, side.reviewer, err, compareKept(staged)))
+		} else if err != nil {
 			failed = len(errs)
 			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
 			_ = os.Remove(staged)
@@ -1810,9 +1819,11 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 			*spec.answered = answer
 		}
 	}
+	// From here on, res.err == nil means the reviewer gave a good answer, so a
+	// local write that fails keeps it.
 	if res.id != "" {
 		if err := writeLine(filepath.Join(dir, idFile), res.id); err != nil && res.err == nil {
-			res.err = fmt.Errorf("record session id: %w", err)
+			res.err = &answerKeptError{fmt.Errorf("record session id: %w", err)}
 		}
 	}
 	touch(dir)
@@ -1864,9 +1875,22 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 	}
 	err = appendExchange(cfg.StateRoot, rec)
 	if err != nil && res.err == nil {
-		return res.started, err
+		return res.started, &answerKeptError{err}
 	}
 	return res.started, res.err
+}
+
+// answerKeptError is a local write that failed after the reviewer gave a good
+// answer. The answer stays in its saved file, and no fallback starts, since a
+// second reviewer would replace an answer that parle already has.
+type answerKeptError struct{ err error }
+
+func (e *answerKeptError) Error() string { return e.err.Error() }
+func (e *answerKeptError) Unwrap() error { return e.err }
+
+func isAnswerKept(err error) bool {
+	_, ok := errors.AsType[*answerKeptError](err)
+	return ok
 }
 
 // pinBinary resolves the reviewer CLI through PATH and probes its version. A

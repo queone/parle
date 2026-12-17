@@ -28,4 +28,5 @@ Highest IE number used: 40
 
 - IE40: Watch the plan-size question in use. Each plan-review report says whether the question
   flagged the plan's size. Remove the question if it flags a plan that the Director judges right
-  for its fault or gain. Evidence: `benchmarks/plan-size/`.
+  for its fault or gain. Close this idea, and keep the question, after 10 plan reviews with no
+  false flag. Evidence: `benchmarks/plan-size/`.
