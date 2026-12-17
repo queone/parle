@@ -2,6 +2,29 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.38.1
+
+Changed:
+- An error names the failed reviewer's log only while that log exists. A fallback and `compare` remove the
+  failed session, and its log with it, so their messages now say "its log was removed with the failed session"
+  and name no path. Before, they named a path that was gone.
+- After a fallback, the note on the first reviewer's failure named the log path, which the second reviewer then
+  wrote to. The note now says that the first reviewer's log was removed.
+- An error after a failed retirement names the log only when the retirement left it.
+- A failed plain `ask` still names its log, and the file is there.
+
+Decisions:
+- parle keeps no new file and changes no stored state for this. Each message reads the log's state once the
+  failed session's retirement has ended.
+- A plan that kept each failed call's log as a stored file was dropped: its cost was far above that of one
+  error line.
+
+Risks:
+- After a fallback or a failed `compare` side, the failed reviewer's stderr is gone. The exchange record keeps
+  the cause that the reviewer reported, if any.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.38.1` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.38.0
 
 Changed:

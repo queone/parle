@@ -1485,9 +1485,11 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 	quiet.Stdout = cfg.Stderr
 	// The folder record and the exchange record stay in place throughout, so
 	// no claim or ask count is missing while the shared lock is free.
+	log := filepath.Join(spec.dir, logFile)
 	if rerr := quiet.retireState(spec.dir, true, func(remove func() error) error { return remove() }); rerr != nil {
-		return other, fmt.Errorf("%w; retiring the failed %s session failed: %v; no fallback was tried", err, other, rerr)
+		return other, fmt.Errorf("%w; retiring the failed %s session failed: %v; no fallback was tried", checkLog(err, log), other, rerr)
 	}
+	err = checkLog(err, log)
 	if !cfg.now().Before(spec.deadline) {
 		cfg.note("parle: %s failed its first ask (%v); the exchange deadline has passed, so no fallback starts\n", other, err)
 		return other, &LimitError{Reason: spec.windowReason}
@@ -1594,7 +1596,9 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 			errs = append(errs, fmt.Errorf("lock %s comparison session: %w", side.label, err))
 			continue
 		}
+		failed := -1
 		if _, err := askOnce(cfg, caller, spec); err != nil {
+			failed = len(errs)
 			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
 			_ = os.Remove(staged)
 		} else if err := cfg.publishStaged(staged, side.answer, target); err != nil {
@@ -1604,6 +1608,9 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 			if err := cfg.retire(dir); err != nil {
 				errs = append(errs, fmt.Errorf("retire the %s review session: %w", side.label, err))
 			}
+		}
+		if failed >= 0 {
+			errs[failed] = checkLog(errs[failed], filepath.Join(dir, logFile))
 		}
 		active.Close()
 	}
@@ -1627,8 +1634,37 @@ func (cfg Config) note(format string, args ...any) {
 type noAnswerError struct{ reviewer, log string }
 
 func (e *noAnswerError) Error() string {
-	return fmt.Sprintf("%s gave no answer: its answer is missing or holds only white space; see %s", e.reviewer, e.log)
+	return fmt.Sprintf("%s gave no answer: its answer is missing or holds only white space; %s", e.reviewer, seeLog(e.log))
 }
+
+// seeLog is the part of an error that sends the caller to a reviewer's log.
+func seeLog(path string) string { return "see " + path }
+
+// logRemoved takes the place of seeLog once the log is gone.
+const logRemoved = "its log was removed with the failed session"
+
+// checkLog returns err with its text fixed now, after the failed session's
+// retirement ended: a reference to the log at path says that the log was
+// removed when it no longer exists. A fallback and compare remove that log
+// before err reaches the caller, and a fallback's next call writes a new log
+// at the same path, so the text never waits for a later check.
+func checkLog(err error, path string) error {
+	text := err.Error()
+	if _, serr := os.Lstat(path); errors.Is(serr, fs.ErrNotExist) {
+		text = strings.ReplaceAll(text, seeLog(path), logRemoved)
+	}
+	return logChecked{err: err, text: text}
+}
+
+// logChecked keeps err in the chain, so errors.As still finds its type.
+type logChecked struct {
+	err  error
+	text string
+}
+
+func (e logChecked) Error() string { return e.text }
+
+func (e logChecked) Unwrap() error { return e.err }
 
 // The command that recovers from a reviewer that gave no answer.
 const (

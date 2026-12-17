@@ -375,6 +375,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
   before parle had default models has no model on record; write `unknown model` for it.
 - Before a fallback, parle retires the failed session and says so on stderr, with the reason the failed CLI gave,
   such as a usage limit.
+- An error names the failed reviewer's log only while that log exists. A fallback and `compare` remove the
+  failed session, and its log with it, so their messages say that the log was removed and name no path.
 - A named REVIEWER never falls back.
 - A fallback reviewer requests the default model of its own type. The caller's type plays no part in the choice.
 - A different model for a resumed session needs `parle end` first.

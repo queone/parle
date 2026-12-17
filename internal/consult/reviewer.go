@@ -214,16 +214,16 @@ func (c reviewerCall) run(name string, args []string, out io.Writer) (code int, 
 	}
 	err = cmd.Wait()
 	if c.ctx.Err() != nil {
-		return cancelExitCode, true, fmt.Errorf("%s was cancelled; see %s", name, filepath.Join(c.dir, logFile))
+		return cancelExitCode, true, fmt.Errorf("%s was cancelled; %s", name, seeLog(filepath.Join(c.dir, logFile)))
 	}
 	if ctx.Err() == context.DeadlineExceeded && byDeadline {
 		return timeoutExitCode, true, &LimitError{Reason: c.windowReason}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return timeoutExitCode, true, fmt.Errorf("%s exceeded its %s limit; see %s; raise PARLE_LIMIT_MS or ask again to resume", name, took(c.cfg.limit()), filepath.Join(c.dir, logFile))
+		return timeoutExitCode, true, fmt.Errorf("%s exceeded its %s limit; %s; raise PARLE_LIMIT_MS or ask again to resume", name, took(c.cfg.limit()), seeLog(filepath.Join(c.dir, logFile)))
 	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
-		return exitErr.ExitCode(), true, fmt.Errorf("%s stopped with status %d; see %s", name, exitErr.ExitCode(), filepath.Join(c.dir, logFile))
+		return exitErr.ExitCode(), true, fmt.Errorf("%s stopped with status %d; %s", name, exitErr.ExitCode(), seeLog(filepath.Join(c.dir, logFile)))
 	}
 	if err != nil {
 		return -1, true, fmt.Errorf("wait for %s: %w", name, err)

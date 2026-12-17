@@ -4519,8 +4519,10 @@ func TestFailedFallbackRetirementKeepsRecords(t *testing.T) {
 	old := privateFolder(t, filepath.Join(e.root, "parle.previous"))
 	registerFolder(t, e, c, old)
 	e.setenv("FAKE_FAIL_CODEX", "1")
+	// The failure comes after the log is gone, whatever order the folder lists.
 	e.cfg.removeState = func(path string) error {
 		if filepath.Base(path) == reviewerFile {
+			_ = os.Remove(filepath.Join(filepath.Dir(path), logFile))
 			return errors.New("injected removal failure")
 		}
 		return os.RemoveAll(path)
@@ -4528,6 +4530,10 @@ func TestFailedFallbackRetirementKeepsRecords(t *testing.T) {
 	err := Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer())
 	if err == nil || !strings.Contains(err.Error(), "injected removal failure") || e.calls("claude") != 0 {
 		t.Fatalf("fallback after a failed retirement = %v", err)
+	}
+	// Retirement removed the log before it failed, so the error names no log.
+	if log := filepath.Join(e.cfg.callerDir(c), logFile); exists(log) || strings.Contains(err.Error(), log) || !strings.Contains(err.Error(), logRemoved) {
+		t.Errorf("the error after a failed retirement = %v; the log exists = %t", err, exists(log))
 	}
 	claims, err := readClaims(e.cfg.callerDir(c))
 	requireOK(t, err)

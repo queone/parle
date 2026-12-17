@@ -947,6 +947,79 @@ func TestCompareWritesNoBlankSide(t *testing.T) {
 	}
 }
 
+// reviewerLog matches each reviewer log path that a message names.
+var reviewerLog = regexp.MustCompile(`/[^\s;()]+/log\b`)
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestErrorNamesAReviewerLogOnlyWhileItExists(t *testing.T) {
+	const removed = "its log was removed with the failed session"
+	for _, failure := range []struct{ name, variable, value string }{
+		{"status", "FAKE_FAIL", "1"},
+		{"blank", "FAKE_ANSWER_CODEX", "missing"},
+	} {
+		t.Run(failure.name, func(t *testing.T) {
+			e := newCmdEnv(t)
+			useEnv(t, e)
+			t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+			t.Setenv(failure.variable, failure.value)
+			// check reports a named log that does not exist, and whether the
+			// message names one log or says that the log was removed.
+			check := func(command, errOut string, named bool) []string {
+				t.Helper()
+				logs := reviewerLog.FindAllString(errOut, -1)
+				for _, log := range logs {
+					if !exists(log) {
+						t.Errorf("%s names the log %s, which does not exist: %q", command, log, errOut)
+					}
+				}
+				want := 0
+				if named {
+					want = 1
+				}
+				if len(logs) != want || named == strings.Contains(errOut, removed) {
+					t.Errorf("%s: stderr %q, want %d named log and the removal note = %t", command, errOut, want, !named)
+				}
+				return logs
+			}
+			end := func() {
+				t.Helper()
+				if _, errOut, code := runParle(t, false, "end", "claude:s1"); code != 0 {
+					t.Fatalf("end = %d, %q", code, errOut)
+				}
+			}
+
+			// A plain ask keeps the failed session, so its error names the log.
+			_, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask", "claude:s1", "codex")
+			if code != 1 || !strings.Contains(errOut, "parle ask: codex ") {
+				t.Fatalf("ask = %d, %q, want the failure of codex", code, errOut)
+			}
+			logs := check("plain ask", errOut, true)
+			if want := map[string]string{"status": "boom", "blank": ""}[failure.name]; len(logs) == 1 && readFile(logs[0]) != want {
+				t.Errorf("the named log holds %q, want the reviewer's stderr %q", readFile(logs[0]), want)
+			}
+			end()
+
+			// A fallback removes the failed session before its note reaches the caller.
+			out, errOut, code := runParleIn(t, strings.NewReader("Review this.\n"), "ask")
+			if code != 0 || out != "claude answer" || !strings.Contains(errOut, "parle: codex failed its first ask (") {
+				t.Fatalf("fallback = %d, stdout %q, stderr %q", code, out, errOut)
+			}
+			check("fallback", errOut, false)
+			end()
+
+			// compare removes each side's session before its error reaches the caller.
+			_, errOut, code = runParle(t, false, "compare", "claude:s1", e.request, filepath.Join(e.tmp, "parle.cmp"))
+			if code != 1 || !strings.Contains(errOut, "parle compare: other review (codex): codex ") {
+				t.Fatalf("compare = %d, %q, want the failure of the other side", code, errOut)
+			}
+			check("compare", errOut, false)
+			if sides, _ := filepath.Glob(filepath.Join(e.state, "claude-s1-compare-*")); len(sides) != 0 {
+				t.Errorf("compare kept session state, so its log was not removed: %q", sides)
+			}
+		})
+	}
+}
+
 //gavel:serial sets PATH and other environment variables through useEnv
 func TestAnswerWithWhiteSpaceAroundItsTextArrivesUnchanged(t *testing.T) {
 	for _, reviewer := range []string{"claude", "codex"} {

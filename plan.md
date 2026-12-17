@@ -27,6 +27,3 @@ Highest IE number used: 38
   - add a request pattern to the guide: the user's words, settled decisions, the open question and
     evidence paths first, and labeled author claims last;
   - tell callers to check stderr for a missing or partial diff.
-
-- IE38: The error of a failed reviewer call names a log that `compare` and a fallback remove.
-  - The smallest fix names the log only where it stays, and keeps no new file.
