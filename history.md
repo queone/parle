@@ -4,6 +4,19 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.42.0
+
+Decisions:
+- The guide gives one order for a request: the user's own words, relevant settled items, the open question
+  and its evidence, and the caller's own labeled claims last. The order replaces the line that only marked
+  settled items, so the rule is stated once.
+- The first step keeps "without personal details", so it stays safe when quoted alone.
+- This part shipped with no matched-case trial, by the Director: enough runs to show an effect would cost far
+  more than the change.
+
+Risks:
+- No run shows that requests written in this order get better reviews.
+
 ## v0.41.0
 
 Decisions:

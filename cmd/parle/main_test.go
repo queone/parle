@@ -1413,7 +1413,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Writing a request", "Send only open questions and the context needed to answer them.",
 		"Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files.",
 		"A Codex reviewer can also read system files and the folders that hold the codex binary.",
-		"lists shared files and their copies", "Mark settled decisions and resolved findings as settled.",
+		"lists shared files and their copies",
 		"Leave out unrelated material and your user's personal details.", "Say how you want the answer formatted.",
 		"Handling the answer", "Apply it, explain why you disagree or ask your user to decide.",
 		"Ask again only to send revisions or clarify a finding.",
@@ -1439,6 +1439,17 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		if !strings.Contains(guide, part) {
 			t.Errorf("guide lacks %q", part)
 		}
+	}
+	// The order of a request; it replaced a line that only marked settled items.
+	order := "Write the request in this order. First your user's own words, without personal details. " +
+		"Then each relevant settled decision and resolved finding, marked as settled. " +
+		"Then the open question and its evidence, with the path of each shared file. " +
+		"Last, your own claims, each labeled as yours."
+	_, writing, _ := strings.Cut(guide, "\nWriting a request\n")
+	writing, _, _ = strings.Cut(writing, "\nReviewing a plan\n")
+	if flat := strings.Join(strings.Fields(writing), " "); !strings.Contains(flat, order) ||
+		strings.Contains(guide, "Mark settled decisions and resolved findings as settled.") {
+		t.Errorf("Writing a request lacks the request order %q, or the guide keeps the line it replaced", order)
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
 		t.Errorf("guide wrote %v", entries)

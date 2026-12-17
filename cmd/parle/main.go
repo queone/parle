@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.41.0"
+const programVersion = "0.42.0"
 
 const programName = "parle"
 
@@ -133,7 +133,10 @@ Writing a request
   parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys,
   PEM private keys, Slack tokens, Google API keys and Stripe live keys.
 
-  Mark settled decisions and resolved findings as settled.
+  Write the request in this order. First your user's own words, without
+  personal details. Then each relevant settled decision and resolved finding,
+  marked as settled. Then the open question and its evidence, with the path of
+  each shared file. Last, your own claims, each labeled as yours.
   Leave out unrelated material and your user's personal details.
   Say how you want the answer formatted.
 

@@ -29,7 +29,3 @@ Highest IE number used: 40
 - IE40: Watch the plan-size question in use. Each plan-review report says whether the question
   flagged the plan's size. Remove the question if it flags a plan that the Director judges right
   for its fault or gain. Evidence: `benchmarks/plan-size/`.
-
-- IE37: Change caller text, and judge each change on matched cases before it ships:
-  - add a request pattern to the guide: the user's words, settled decisions, the open question and
-    evidence paths first, and labeled author claims last.
