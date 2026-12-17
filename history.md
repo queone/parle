@@ -4,6 +4,18 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.43.1
+
+Decisions:
+- parle moves to gavel v0.64.0: the build pin and the launcher's Go cache for a tier build in `build.sh`, and
+  the owner line in `AGENTS.md`. The v0.61.0 children rule does not apply, since parle names no child.
+- The update ran with gavel v0.64.0 installed into a private temporary folder, as v0.31.4 requires, since
+  another session worked in the gavel repository.
+
+Risks:
+- parle's tests do not cover gavel's tier-build cache or its refusal of a project below its Git root. Those
+  are gavel's checks, and parle uses no tier and sits at its Git root.
+
 ## v0.43.0
 
 Decisions:
