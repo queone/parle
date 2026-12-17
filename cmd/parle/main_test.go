@@ -390,7 +390,7 @@ func TestScreenLayout(t *testing.T) {
 			t.Errorf("headings = %q, want %q", got, headings)
 		}
 	}
-	check(guide, 92, "Writing a request", "Reviewing a plan", "Reviewing a change", "Running parle", "Handling the answer")
+	check(guide, 92, "Running parle", "Writing a request", "Reviewing a plan", "Reviewing a change", "Handling the answer")
 	_, body, _ := strings.Cut(help, "\n\n")
 	// The ask synopsis alone may run past 101 columns, to 110.
 	askRow, _ := helpPage().Command("ask")
@@ -1541,9 +1541,9 @@ func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	}
 	// A caller that reads only the first lines must meet the file form, since
 	// Codex chose a heredoc when the stdin form came first.
-	if running := strings.Index(guide, "Running parle"); strings.Index(guide, fileForm) != running+len("Running parle\n  ") ||
+	if !strings.HasPrefix(guide, "Running parle\n  "+fileForm+"\n") ||
 		strings.Index(guide, stdinForm) < strings.Index(guide, fileForm) {
-		t.Error("Running parle does not lead with the file form")
+		t.Error("the guide does not open with Running parle and its file form")
 	}
 	help, _, _ := runParle(t, false, "help")
 	examples := help[strings.Index(help, "parle ask /tmp/parle."):]
@@ -2281,7 +2281,7 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	_, section, ok := strings.Cut(guide, "\nReviewing a change\n")
 	check("plan guide", guide, "parle ask -p PLAN REQUEST ANSWER",
 		"Report the count for each label. Give each finding one line covering what was wrong, what you did and what still needs a decision.")
-	section, _, ok2 := strings.Cut(section, "\nRunning parle\n")
+	section, _, ok2 := strings.Cut(section, "\nHandling the answer\n")
 	if !ok || !ok2 {
 		t.Fatalf("guide lacks the section on reviewing a change:\n%s", guide)
 	}
@@ -2406,7 +2406,10 @@ func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
 		"List the caller's new or changed agent memory files on stderr. Write memory.json in the state folder.")
 	guide, _, _ := runParle(t, false, "guide")
 	_, section, _ := strings.Cut(guide, "\nReviewing a change\n")
-	section, _, _ = strings.Cut(section, "\nRunning parle\n")
+	section, _, ok := strings.Cut(section, "\nHandling the answer\n")
+	if !ok {
+		t.Fatal("the guide's section on reviewing a change does not end at Handling the answer")
+	}
 	check("the guide's section on reviewing a change", section,
 		"After the answered by line, ask -d lists your new or changed agent memory files on stderr.",
 		"Name each file in your report to your user. The reviewer never gets that list.")

@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.39.0"
+const programVersion = "0.40.0"
 
 const programName = "parle"
 
@@ -109,7 +109,20 @@ read system files and the folders holding the codex binary.`,
 }
 
 // guideText is what parle guide prints.
-const guideText = `Writing a request
+const guideText = `Running parle
+  Codex callers and callers with command prefix rules use the file form.
+  Run parle folder once per exchange. Write the request in that folder first.
+  Run parle ask REQUEST ANSWER with a new ANSWER name in that folder for each ask.
+  Read ANSWER only after parle exits 0. Run parle end when finished.
+
+  Run each command on its own with literal arguments. Command rules cannot match
+  pipes, redirects, heredocs, variable or command substitution, or inline
+  environment assignments. The stdin form is also supported.
+
+  Without CALLER, parle checks $CLAUDE_CODE_SESSION_ID first, then $CODEX_THREAD_ID.
+  If both are set and the first is not yours, use -c codex or -c claude.
+
+Writing a request
   Send only open questions and the context needed to answer them.
 
   Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files.
@@ -183,19 +196,6 @@ Reviewing a change
 
   After the answered by line, ask -d lists your new or changed agent memory files on stderr.
   Name each file in your report to your user. The reviewer never gets that list.
-
-Running parle
-  Codex callers and callers with command prefix rules use the file form.
-  Run parle folder once per exchange. Write the request in that folder first.
-  Run parle ask REQUEST ANSWER with a new ANSWER name in that folder for each ask.
-  Read ANSWER only after parle exits 0. Run parle end when finished.
-
-  Run each command on its own with literal arguments. Command rules cannot match
-  pipes, redirects, heredocs, variable or command substitution, or inline
-  environment assignments. The stdin form is also supported.
-
-  Without CALLER, parle checks $CLAUDE_CODE_SESSION_ID first, then $CODEX_THREAD_ID.
-  If both are set and the first is not yours, use -c codex or -c claude.
 
 Handling the answer
   The answer goes to stdout or ANSWER. parle writes its own messages to stderr.

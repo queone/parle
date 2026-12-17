@@ -2,6 +2,22 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.40.0
+
+Changed:
+- `parle guide` opens with `Running parle`, so a caller that reads only the first lines meets the file
+  workflow: `parle folder`, the request file, `parle ask REQUEST ANSWER`, and `parle end`.
+- The section keeps its words, and the other four sections keep their words and order.
+
+Decisions:
+- This part shipped with no matched-case trial: the heading order is fixed and tested, and a few caller pairs
+  cannot measure a change this small. The trial stays with the request pattern and the stderr check.
+
+Risks:
+- No run shows that callers now pick the file form more often.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.40.0` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.39.0
 
 Added:

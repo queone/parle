@@ -31,7 +31,6 @@ Highest IE number used: 40
   for its fault or gain. Evidence: `benchmarks/plan-size/`.
 
 - IE37: Change caller text, and judge each change on matched cases before it ships:
-  - lead `parle guide` with the file workflow, now under "Running parle";
   - add a request pattern to the guide: the user's words, settled decisions, the open question and
     evidence paths first, and labeled author claims last;
   - tell callers to check stderr for a missing or partial diff.
