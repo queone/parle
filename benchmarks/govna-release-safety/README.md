@@ -4,7 +4,16 @@ Compare future models against the govna release-safety code reviewed on December
 Read [Last Results](LAST_RESULTS.md) for the latest attempts and [the run history](results.jsonl) for every imported run.
 The archived code deliberately retains the defects and specification gaps the reviewers discussed.
 
-## Final disposition
+## December 17 wording trial
+
+The Director reopened the benchmark for [one comparison](runs/2026-12-17/wording/design.md).
+Six fresh reviews alternated the current and proposed questions. The proposal gained one
+cleanup detection, short of the two required. The [assessment](runs/2026-12-17/wording/assessment.md)
+recommends keeping the current question. The [call log](runs/2026-12-17/wording/run-log.md)
+and [records](runs/2026-12-17/wording/records.jsonl) are separate from the earlier study.
+Further benchmarks remain deferred.
+
+## December 14 disposition
 
 The Director closed AC35 after the [serial results](runs/2026-12-14/serial/assessment.md).
 Both serial merges are canceled. Parallel trials and further model benchmarks are deferred.

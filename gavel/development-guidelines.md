@@ -134,7 +134,8 @@ Work in this order. One wasted run costs more than any text you can cut.
 
 #### Trial Record
 
-Changes so far: the `--full` base change, the blank answer change, the command help change.
+Changes so far: the `--full` base change, the blank answer change, the command help change,
+and the wording trial.
 
 Also record each mistake of these kinds, though no rule here covers them yet: an escape code that
 reached an agent, a defect in one output form only, and a wrong option letter that ran as another
@@ -164,3 +165,8 @@ option.
   change. (first audit)
 - "Build the synopsis in help and in usage errors from one source": the `ask` synopsis lacked `--full`
   in both of its copies. The command help change. (first audit)
+- No rule here covers it: a plan added a stored file, with its own name, lock and cleanup rules, to
+  fix one error line, and the Director dropped it. The plan for the log of a failed call. (later)
+- "Judge a text or prompt change on matched cases" helped catch a loss of known defect coverage.
+  In the wording trial, the proposal caught the cleanup failure more often but missed a gap in
+  a path check that two reviews with the current question found. (later)

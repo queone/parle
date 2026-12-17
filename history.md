@@ -2,6 +2,30 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.37.1
+
+Added:
+- Six fresh reviews of the frozen release case compared the current question with a proposal to
+  trace failures, challenge suspected defects and identify which regressions each assertion catches.
+  The [assessment](benchmarks/govna-release-safety/runs/2026-12-17/wording/assessment.md) records
+  the evidence, time and token counts for each review.
+- The fourth change in the agent utility trial records how a matched comparison exposed a loss
+  of known defect coverage.
+
+Deferred:
+- The proposed wording remains in `plan.md` with the trial result.
+- The failed-call log fix remains open. The proposed fix names a log only when it survives.
+
+Decisions:
+- Keep the current question. The proposal caught the cleanup failure in two of three reviews,
+  up from one. The rule required a gain of two.
+- Two reviews with the current question found a gap in a path check. None with the proposal did.
+- Drop the plan to keep an extra log for failed calls. The error message can change without a
+  new stored file.
+
+Risks:
+- The trial used one frozen case and one model setting. The scorer knew which question each review used.
+
 ## v0.37.0
 
 Added:

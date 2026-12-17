@@ -2,9 +2,20 @@
 
 Latest review for each model and effort on the frozen [govna](https://github.com/queone/govna) benchmark. Table times use America/New_York.
 
-Last run: **2026-12-14 18:23** · Table refreshed: **2026-12-14 18:37**
+## December 17 review wording trial
+
+**Do not adopt the proposed wording.** It caught the cleanup failure in two of three reviews.
+The current question caught it in one of three. The [decision rule](runs/2026-12-17/wording/design.md)
+required a gain of at least two. Two reviews with the current question spotted a gap in a path
+check. None with the proposal did. See the [six scores](runs/2026-12-17/wording/assessment.md).
+
+The final call ended at 11:35. This was a one-time exception to the benchmark deferral.
+All six calls requested `gpt-6.2-astra` at `high` through `parle`. The earlier study used different
+inputs and called the reviewer directly. Its tables remain separate.
 
 ## December 14 fresh serial reviews
+
+Last run: **2026-12-14 18:23** · Table refreshed: **2026-12-14 18:37**
 
 AC35 closed after the serial study. Both serial merges are canceled. Parallel and further model
 benchmarks are deferred. Astra low is the leading routine-review candidate. Production defaults stand.
