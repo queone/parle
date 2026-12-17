@@ -784,7 +784,7 @@ func TestAskRejectsCodexAnswerWithoutSessionID(t *testing.T) {
 	answer := filepath.Join(e.out, "answer.md")
 	out, errOut, code := runParle(t, false, "ask", "claude:s1", "codex", e.request, answer)
 	const reason = "codex returned no session ID, so parle discarded any answer from this call"
-	if code != 1 || out != "" || !slices.Contains(strings.Split(errOut, "\n"), "parle ask: "+reason) ||
+	if code != 1 || out != "" || errOut != "parle ask: "+reason+askRetryEnding ||
 		strings.Contains(errOut, "answered by") || strings.Contains(errOut, "answer stands") || strings.Contains(errOut, "next ask") {
 		t.Errorf("ask without a session ID = %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -801,6 +801,44 @@ func TestAskRejectsCodexAnswerWithoutSessionID(t *testing.T) {
 		!strings.Contains(errOut, "parle: answered by claude") {
 		t.Errorf("automatic ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
+
+	// The command that the error names recovers, once codex gives its session ID.
+	fakeAnswer(t, "codex", "")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	if _, errOut, code := runParle(t, false, "ask", "claude:s1", "codex", e.request, answer); code != 0 || readFile(answer) != "codex answer" {
+		t.Errorf("the same ask again = %d, stderr %q, answer %q", code, errOut, readFile(answer))
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestCallerAndReviewerErrorsEndWithTheirRecovery(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	answer := func(n int) string { return filepath.Join(e.out, fmt.Sprintf("answer-%d.md", n)) }
+	fails := func(want string, args ...string) {
+		t.Helper()
+		if _, errOut, code := runParle(t, false, args...); code == 0 || !strings.HasSuffix(errOut, want+"\n") {
+			t.Errorf("%v = %d, stderr %q, want it to end with %q", args, code, errOut, want)
+		}
+	}
+	works := func(args ...string) {
+		t.Helper()
+		if _, errOut, code := runParle(t, false, args...); code != 0 {
+			t.Errorf("%v = %d, stderr %q", args, code, errOut)
+		}
+	}
+
+	// With no session variable set, -c names no session.
+	fails("; pass CALLER as codex:<session-id>", "ask", "-c", "codex", e.request, answer(1))
+	works("ask", "codex:c1", e.request, answer(1))
+
+	// With the other agent's variable set, the caller drops -c.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	fails("; drop -c to use this session", "ask", "-c", "codex", e.request, answer(2))
+	works("ask", e.request, answer(2))
+
+	fails(`reviewer "gemini" is not claude or codex; name claude or codex`, "ask", "claude:s1", "gemini", e.request, answer(3))
+	works("ask", "claude:s1", "codex", e.request, answer(3))
 }
 
 //gavel:serial sets PATH and other environment variables through useEnv
@@ -815,7 +853,7 @@ func TestSavedAnswerBlankRule(t *testing.T) {
 	const space = " \t\n\u00a0"
 	const valid = space + "\u200b" + space
 	const raw = space + "\xff" + space
-	const blankError = "parle answer: saved ask answer is blank\n"
+	const blankError = "parle answer: saved ask answer is blank; ask again with your request\n"
 	for _, tc := range []struct {
 		name, saved, stdout, stderr string
 		code                        int

@@ -57,6 +57,8 @@ case "$FAKE_MODE" in
 fail) echo boom >&2; exit 3 ;;
 sleep) exec sleep 5 ;;
 limit) printf '{"type":"result","is_error":true,"result":"You have hit your limit"}\n'; exit 1 ;;
+not-json) echo 'not json'; exit 0 ;;
+error-zero) printf '{"type":"result","is_error":true,"result":"quota spent"}\n'; exit 0 ;;
 esac
 [ "$FAKE_FAIL_CLAUDE" = 1 ] && { echo boom >&2; exit 3; }
 case "$FAKE_ANSWER_CLAUDE" in
@@ -111,7 +113,7 @@ echo codex >> "$FAKE_LOG/order"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
 [ -n "$FAKE_FIRST_DELAY" ] && sleep "$FAKE_FIRST_DELAY"
-echo '{"type":"thread.started","thread_id":"thread-1"}'
+[ "$FAKE_MODE" = no-id ] || echo '{"type":"thread.started","thread_id":"thread-1"}'
 [ -n "$FAKE_DELAY_CODEX" ] && sleep "$FAKE_DELAY_CODEX"
 [ "$FAKE_FAIL_CODEX" = 1 ] && { echo boom >&2; exit 3; }
 case "$FAKE_MODE" in
@@ -1215,14 +1217,15 @@ func TestFailedCodexAskShowsCodexsOwnReason(t *testing.T) {
 	t.Parallel()
 	e := newFakeEnv(t)
 	e.setenv("FAKE_MODE", "codex-limit")
-	err := Ask(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "codex", "", e.request, e.answer())
+	caller := mustCaller(t, "claude:s1")
+	err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer())
 	if err == nil {
 		t.Fatal("ask succeeded, want the Codex failure")
 	}
-	for _, want := range []string{"status 1", "codex said: You have hit your usage limit; try again at 2:22 PM."} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("ask error = %q, want it to contain %q", err, want)
-		}
+	// The reason goes before the log, so the error ends with its next step.
+	said := "; codex said: You have hit your usage limit; try again at 2:22 PM.; " + seeLog(filepath.Join(e.cfg.callerDir(caller), logFile))
+	if !strings.Contains(err.Error(), "status 1") || !strings.HasSuffix(err.Error(), said) {
+		t.Errorf("ask error = %q, want status 1 and the end %q", err, said)
 	}
 	if recs := readExchanges(t, e.cfg.StateRoot); len(recs) != 1 || recs[0].Error != "You have hit your usage limit; try again at 2:22 PM." {
 		t.Errorf("exchange records = %+v, want one that records Codex's reason", recs)
@@ -2525,6 +2528,164 @@ func TestAGoodAnswerSurvivesALaterLocalWriteFailure(t *testing.T) {
 	})
 }
 
+// A reviewer call whose output parle cannot use, or whose reviewer reports an
+// error with exit status 0, ends with the retry of its command.
+func TestReviewerFailuresEndWithTheRetryOfTheirCommand(t *testing.T) {
+	t.Parallel()
+	for mode, tc := range map[string]struct{ reviewer, caller, first string }{
+		"not-json":   {"claude", "codex:t1", ""},
+		"error-zero": {"claude", "codex:t1", "resolve it, then "},
+		"no-id":      {"codex", "claude:s1", ""},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEnv(t)
+			e.setenv("FAKE_MODE", mode)
+			caller := mustCaller(t, tc.caller)
+			err := Ask(context.Background(), e.cfg, caller, tc.reviewer, "", e.request, e.answer())
+			if want := "; " + tc.first + "run the same parle ask command again"; err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Fatalf("ask = %v, want it to end with %q", err, want)
+			}
+			// compare, which asks both types, ends with its own retry.
+			_, err = Compare(context.Background(), e.cfg, caller, "", "", e.request, filepath.Join(e.root, "parle.cmp"))
+			if want := "\n" + tc.first + "run the same parle compare command again with a new OUTDIR"; err == nil || !strings.HasSuffix(err.Error(), want) {
+				t.Fatalf("compare = %v, want it to end with %q", err, want)
+			}
+			// The commands that the errors name recover.
+			e.setenv("FAKE_MODE", "")
+			requireOK(t, Ask(context.Background(), e.cfg, caller, tc.reviewer, "", e.request, e.answer()))
+			_, err = Compare(context.Background(), e.cfg, caller, "", "", e.request, filepath.Join(e.root, "parle.cmp2"))
+			requireOK(t, err)
+		})
+	}
+}
+
+// A blank answer whose session then cannot be retired names one recovery.
+func TestFailedRetirementAfterABlankAnswerNamesOneRecovery(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	c := mustCaller(t, "claude:blank")
+	e.setenv("FAKE_ANSWER_CODEX", "empty")
+	e.cfg.removeState = func(path string) error {
+		if filepath.Base(path) == reviewerFile {
+			return errors.New("injected removal failure")
+		}
+		return os.RemoveAll(path)
+	}
+	err := Ask(context.Background(), e.cfg, c, "", "", e.request, e.answer())
+	want := "; run parle end -k claude:blank, then the same parle ask command again"
+	if err == nil || !strings.HasSuffix(err.Error(), want) || strings.Count(err.Error(), "command again") != 1 {
+		t.Errorf("ask = %v, want one recovery, %q", err, want)
+	}
+}
+
+func TestAnswerErrorsEndWithTheirRecovery(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	caller := mustCaller(t, "claude:s1")
+	saved := e.cfg.answerFile(caller)
+	const none = "no saved ask answer for this caller; a delivered answer is in your ANSWER file or was printed; " +
+		"otherwise ask again with your request"
+	// recovers runs the command that each error names, an ask with the request.
+	recovers := func(state string) {
+		t.Helper()
+		requireOK(t, Ask(context.Background(), e.cfg, caller, "", "", e.request, e.answer()))
+		if got := readTrim(e.lastAnswer()); got != "codex answer" {
+			t.Errorf("answer after asking again from %s = %q", state, got)
+		}
+	}
+	// A delivered answer has left its saved file, and is in ANSWER.
+	requireOK(t, Ask(context.Background(), e.cfg, caller, "", "", e.request, e.answer()))
+	if err := Answer(e.cfg, caller, io.Discard); err == nil || err.Error() != none || readTrim(e.lastAnswer()) != "codex answer" {
+		t.Errorf("answer after a delivered ask = %v; ANSWER holds %q", err, readTrim(e.lastAnswer()))
+	}
+	recovers("no saved answer")
+	// The saved file goes after answer checks it and before it takes the lock.
+	requireOK(t, os.WriteFile(saved, []byte("kept"), 0o600))
+	gone := e.cfg
+	gone.hook = func(event, path string) {
+		if event == "answer-checked" {
+			requireOK(t, os.Remove(path))
+		}
+	}
+	if err := Answer(gone, caller, io.Discard); err == nil || err.Error() != none || exists(saved) {
+		t.Errorf("answer under the lock = %v, want %q", err, none)
+	}
+	recovers("a file gone under the lock")
+	requireOK(t, os.WriteFile(saved, []byte(" \n"), 0o600))
+	if err := Answer(e.cfg, caller, io.Discard); err == nil || err.Error() != "saved ask answer is blank; ask again with your request" {
+		t.Errorf("answer of a blank file = %v", err)
+	}
+	recovers("a blank answer")
+}
+
+// compare publishes the bytes that parle judged, whatever the staged file
+// holds afterwards, as ask does.
+func TestCompareDeliversTheAnswerThatParleJudged(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	truncated := map[string]bool{}
+	e.cfg.afterAnswer = func() error {
+		staged, _ := filepath.Glob(filepath.Join(e.cfg.StateRoot, "*"+compareMark+"*"+answerSuffix))
+		for _, path := range staged {
+			requireOK(t, os.Truncate(path, 0))
+			truncated[path] = true
+		}
+		return nil
+	}
+	cmp, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"))
+	requireOK(t, err)
+	if len(truncated) != 2 {
+		t.Fatalf("truncated %d staged answers, want both sides", len(truncated))
+	}
+	own, _ := os.ReadFile(cmp.OwnPath)
+	other, _ := os.ReadFile(cmp.OtherPath)
+	if string(own) != "claude answer" || string(other) != "codex answer" {
+		t.Errorf("own.md %q, other.md %q, want each judged answer", own, other)
+	}
+}
+
+// A step after a good answer that fails with no handling of its own still
+// keeps the answer and names it.
+func TestAGoodAnswerSurvivesAFailedStepWithNoHandlingOfItsOwn(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("a later step failed")
+	t.Run("ask", func(t *testing.T) {
+		t.Parallel()
+		e := newFakeEnv(t)
+		e.cfg.afterAnswer = func() error { return failed }
+		caller := mustCaller(t, "claude:s1")
+		err := Ask(context.Background(), e.cfg, caller, "", "", e.request, e.answer())
+		if want := failed.Error() + "; " + keptAnswer(e.cfg.answerFile(caller), caller); err == nil || err.Error() != want {
+			t.Fatalf("err = %v, want %q", err, want)
+		}
+		var out strings.Builder
+		if err := Answer(e.cfg, caller, &out); err != nil || out.String() != "codex answer" {
+			t.Errorf("parle answer = %v, stdout %q", err, out.String())
+		}
+	})
+	t.Run("compare", func(t *testing.T) {
+		t.Parallel()
+		e := newFakeEnv(t)
+		e.cfg.afterAnswer = func() error { return failed }
+		_, err := Compare(context.Background(), e.cfg, mustCaller(t, "claude:s1"), "", "", e.request, filepath.Join(e.root, "parle.cmp"))
+		kept, _ := filepath.Glob(filepath.Join(e.cfg.StateRoot, "*"+compareMark+"*"+answerSuffix))
+		if err == nil || len(kept) != 2 {
+			t.Fatalf("compare = %v, kept %q; want both answers kept", err, kept)
+		}
+		got := map[string]bool{}
+		for _, path := range kept {
+			got[readTrim(path)] = true
+			if !strings.Contains(err.Error(), failed.Error()+"; "+compareKept(path)) {
+				t.Errorf("compare = %v, want it to name %s", err, path)
+			}
+		}
+		if !got["claude answer"] || !got["codex answer"] {
+			t.Errorf("kept answers = %v, want each side's answer", got)
+		}
+	})
+}
+
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
@@ -3205,9 +3366,10 @@ func TestClaudeFailureReasonReachesStderrAndTheRecord(t *testing.T) {
 	if len(recs) != 2 || recs[0].Error != "You have hit your limit" || recs[1].Error != "" || !recs[1].Fallback {
 		t.Errorf("records = %+v", recs)
 	}
-	err := Ask(context.Background(), e.cfg, mustCaller(t, "codex:t2"), "claude", "", e.request, e.answer())
-	if err == nil || !strings.Contains(err.Error(), "claude said: You have hit your limit") {
-		t.Errorf("named Claude reviewer error = %v", err)
+	t2 := mustCaller(t, "codex:t2")
+	err := Ask(context.Background(), e.cfg, t2, "claude", "", e.request, e.answer())
+	if said := "; claude said: You have hit your limit; " + seeLog(filepath.Join(e.cfg.callerDir(t2), logFile)); err == nil || !strings.HasSuffix(err.Error(), said) {
+		t.Errorf("named Claude reviewer error = %v, want the end %q", err, said)
 	}
 	if got := clip(strings.Repeat("é", 200), maxRecordedError); len(got) > maxRecordedError+3 || !strings.HasSuffix(got, "...") {
 		t.Errorf("clip = %d bytes", len(got))
@@ -4593,6 +4755,9 @@ func TestFailedFallbackRetirementKeepsRecords(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "injected removal failure") || e.calls("claude") != 0 {
 		t.Fatalf("fallback after a failed retirement = %v", err)
 	}
+	if want := "; run parle end -k claude:fallback, then the same parle ask command again"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("the error after a failed retirement = %v, want it to end with %q", err, want)
+	}
 	// Retirement removed the log before it failed, so the error names no log.
 	if log := filepath.Join(e.cfg.callerDir(c), logFile); exists(log) || strings.Contains(err.Error(), log) || !strings.Contains(err.Error(), logRemoved) {
 		t.Errorf("the error after a failed retirement = %v; the log exists = %t", err, exists(log))
@@ -4610,6 +4775,13 @@ func TestFailedFallbackRetirementKeepsRecords(t *testing.T) {
 	if !exists(old) || !exists(e.out) {
 		t.Fatal("sweep removed a claimed folder after a failed fallback")
 	}
+	// The commands that the error names recover, and -k keeps the folders.
+	e.setenv("FAKE_FAIL_CODEX", "0")
+	requireOK(t, End(e.cfg, c, true))
+	if !exists(old) || !exists(e.out) {
+		t.Fatal("end -k removed a folder")
+	}
+	requireOK(t, Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer()))
 }
 
 func TestFailedRetirementProtectsClaimsThroughItsSweep(t *testing.T) {

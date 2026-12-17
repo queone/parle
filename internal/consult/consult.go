@@ -116,7 +116,13 @@ func SelectCaller(agent string, getenv func(string) string) (Caller, error) {
 			if id := getenv(v.name); id != "" {
 				return ParseCaller(agent + ":" + id)
 			}
-			return Caller{}, fmt.Errorf("no %s session in %s", agent, v.name)
+			// Without -c, parle takes the session that the environment names.
+			for _, o := range callerSessions {
+				if o.name != v.name && getenv(o.name) != "" {
+					return Caller{}, fmt.Errorf("no %s session in %s; drop -c to use this session", agent, v.name)
+				}
+			}
+			return Caller{}, fmt.Errorf("no %s session in %s; pass CALLER as %s:<session-id>", agent, v.name, agent)
 		}
 	}
 	return Caller{}, fmt.Errorf("unknown caller %q; choose claude or codex", agent)
@@ -228,6 +234,9 @@ type Config struct {
 	hook func(event, name string)
 	// write writes an answer into its new file.
 	write func(f *os.File, data []byte) error
+	// afterAnswer, set by a test, is a step after a good answer that has no
+	// handling of its own.
+	afterAnswer func() error
 	// removeState replaces recursive state removal in partial-failure tests.
 	removeState func(string) error
 	// birth replaces the birth time that identifies an open folder.
@@ -1078,7 +1087,7 @@ func checkAskArgs(reviewer, model string) error {
 		return errors.New("a model needs a named REVIEWER, since a model name belongs to one agent type; pass claude or codex")
 	}
 	if reviewer != "" && !ValidReviewer(reviewer) {
-		return fmt.Errorf("reviewer %q is not claude or codex", reviewer)
+		return fmt.Errorf("reviewer %q is not claude or codex; name claude or codex", reviewer)
 	}
 	return CheckModel(model)
 }
@@ -1132,8 +1141,9 @@ func (cfg Config) answerFile(c Caller) string {
 // Answer copies the saved ask answer while holding the same lock as ask and end.
 func Answer(cfg Config, caller Caller, out io.Writer) error {
 	if _, err := os.Lstat(cfg.answerFile(caller)); errors.Is(err, fs.ErrNotExist) {
-		return errors.New("no saved ask answer for this caller")
+		return errors.New(noSavedAnswer)
 	}
+	cfg.hookAt("answer-checked", cfg.answerFile(caller))
 	release, err := cfg.lock(caller)
 	if err != nil {
 		return err
@@ -1141,7 +1151,7 @@ func Answer(cfg Config, caller Caller, out io.Writer) error {
 	defer release()
 	f, err := os.OpenFile(cfg.answerFile(caller), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return errors.New("no saved ask answer for this caller")
+		return errors.New(noSavedAnswer)
 	}
 	if err != nil {
 		return err
@@ -1159,11 +1169,16 @@ func Answer(cfg Config, caller Caller, out io.Writer) error {
 		return err
 	}
 	if !hasAnswer(answer) {
-		return errors.New("saved ask answer is blank")
+		return errors.New("saved ask answer is blank; ask again with your request")
 	}
 	_, err = bytes.NewReader(answer).WriteTo(out)
 	return err
 }
+
+// noSavedAnswer is the error of parle answer with no saved answer. An answer
+// that parle delivered has left its saved file.
+const noSavedAnswer = "no saved ask answer for this caller; a delivered answer is in your ANSWER file or was printed; " +
+	"otherwise ask again with your request"
 
 // CheckBase checks the caller's base option before any Git process starts.
 func (cfg Config) CheckBase() error {
@@ -1184,7 +1199,7 @@ func (cfg Config) CheckBase() error {
 // answer file; parle then copies it to out, when out is set, or publishes it
 // to answerPath. When publication fails, the answer file stays for the
 // caller to read with parle answer before ask, end, or sweep clears it.
-func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer, files []string, began time.Time) error {
+func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer, files []string, began time.Time) (err error) {
 	if err := cfg.CheckBase(); err != nil {
 		return err
 	}
@@ -1224,12 +1239,6 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove the old answer file %s: %w", staged, err)
 	}
-	keep := false
-	defer func() {
-		if !keep {
-			os.Remove(staged)
-		}
-	}()
 	dir := cfg.callerDir(caller)
 	b, err := loadBudget(dir)
 	if err != nil {
@@ -1311,6 +1320,19 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	// gets these bytes, whatever the saved file holds afterwards.
 	var answer []byte
 	spec.modelLabel, spec.started, spec.answered = &modelLabel, &started, &answer
+	// A good answer leaves its saved file only once the caller has it, so a
+	// failure after it, one with no handling of its own too, keeps it for
+	// parle answer. Every such error gets the parle answer hint here.
+	delivered := false
+	defer func() {
+		if answer != nil && !delivered {
+			if err != nil {
+				err = fmt.Errorf("%w; %s", err, keptAnswer(staged, caller))
+			}
+			return
+		}
+		os.Remove(staged)
+	}()
 	// The kept copies are out of date from the moment a reviewer can answer
 	// on another diff. An ask whose reviewer gave no answer takes its own
 	// mark back, since the reviewer then passed nothing new.
@@ -1321,23 +1343,21 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		}
 	}
 	used, err := cfg.pick(caller, spec)
-	if isAnswerKept(err) {
-		// As with a failed publish, the answer and the out-of-date mark stay,
-		// so parle answer can still deliver it.
-		cfg.reportMemory(memory)
-		keep = true
-		return fmt.Errorf("%w; %s", err, keptAnswer(staged, caller))
+	if err == nil && cfg.afterAnswer != nil {
+		err = cfg.afterAnswer()
 	}
 	if err != nil {
-		if marked {
+		// A kept answer keeps the out-of-date mark too, since parle answer
+		// can still deliver it.
+		if marked && answer == nil {
 			os.Remove(filepath.Join(dir, reviewedStale))
 		}
 		// An ask that started no reviewer prints its error alone.
-		if started {
+		if started || answer != nil {
 			cfg.reportMemory(memory)
 		}
-		if _, ok := errors.AsType[*noAnswerError](err); ok {
-			err = fmt.Errorf("%w; %s", err, askRetry)
+		if first, ok := retryOf(err); ok {
+			err = fmt.Errorf("%w; %s%s", err, first, askRetry)
 		}
 		return err
 	}
@@ -1348,20 +1368,19 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	cfg.reportMemory(memory)
 	if out != nil {
 		if _, err := out.Write(answer); err != nil {
-			keep = true
-			return fmt.Errorf("write the answer: %w; %s", err, keptAnswer(staged, caller))
+			return fmt.Errorf("write the answer: %w", err)
 		}
+		delivered = true
 		cfg.saveMemory(memory)
 		cfg.keepReviewed(dir, prior, built)
 		cfg.keepAsked(dir, counted, asked)
 		return nil
 	}
 	cfg.hookAt("before-publish", answerPath)
-	err = cfg.publish(answerPath, answer, claim.ID)
-	if err != nil {
-		keep = true
-		return fmt.Errorf("%w; %s", err, keptAnswer(staged, caller))
+	if err = cfg.publish(answerPath, answer, claim.ID); err != nil {
+		return err
 	}
+	delivered = true
 	// The record is saved only once the answer is delivered, so an ask that
 	// fails lists the same files again. The reviewed copies are saved then
 	// too. An answer that was not delivered leaves the older copies marked as
@@ -1453,7 +1472,7 @@ func (cfg Config) review(ctx context.Context, shared *capture, prior *reviewedSt
 		cfg.reportReview(res.built)
 		return res.built, nil
 	case ctx.Err() != nil:
-		return nil, fmt.Errorf("stopped while building the diff of the working tree: %w", ctx.Err())
+		return nil, fmt.Errorf("stopped while building the diff of the working tree: %w; %s", ctx.Err(), askRetry)
 	case bctx.Err() == nil:
 		return nil, res.err
 	case untilDeadline <= limit:
@@ -1493,7 +1512,10 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 	spec.reviewer = other
 	ran, err := askOnce(cfg, caller, spec)
 	// A cancelled ask keeps its session for the next ask to resume.
-	if err == nil || !ran || isLimit(err) || isAnswerKept(err) || (spec.ctx != nil && spec.ctx.Err() != nil) || !cfg.onPath(own) {
+	// A good answer starts no fallback, since a second reviewer would replace
+	// an answer that parle already has.
+	answered := spec.answered != nil && *spec.answered != nil
+	if err == nil || !ran || answered || isLimit(err) || (spec.ctx != nil && spec.ctx.Err() != nil) || !cfg.onPath(own) {
 		return other, err
 	}
 	// The ask goes on, so the retired-session line belongs on stderr.
@@ -1503,7 +1525,9 @@ func (cfg Config) pick(caller Caller, spec askSpec) (string, error) {
 	// no claim or ask count is missing while the shared lock is free.
 	log := filepath.Join(spec.dir, logFile)
 	if rerr := quiet.retireState(spec.dir, true, func(remove func() error) error { return remove() }); rerr != nil {
-		return other, fmt.Errorf("%w; retiring the failed %s session failed: %v; no fallback was tried", checkLog(err, log), other, rerr)
+		// The failed call's error is text here, so ask adds no second retry.
+		return other, fmt.Errorf("%v; retiring the failed %s session failed: %v; no fallback was tried; "+
+			"run parle end -k %s:%s, then the same parle ask command again", checkLog(err, log), other, rerr, caller.Type, caller.ID)
 	}
 	err = checkLog(err, log)
 	if !cfg.now().Before(spec.deadline) {
@@ -1595,8 +1619,9 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 		// The side's answer waits beside its folder, so retiring the folder
 		// never removes an answer that parle could not publish.
 		staged := dir + answerSuffix
+		var answer []byte
 		spec := askSpec{ctx: ctx, dir: dir, reviewer: side.reviewer, model: side.model, shared: shared,
-			request: payload, sum: sum,
+			request: payload, sum: sum, answered: &answer,
 			answer: staged, choice: choiceCompare, comparisonID: cmp.ID, began: sideBegan}
 		if err := os.Mkdir(dir, 0700); err != nil {
 			errs = append(errs, fmt.Errorf("create %s comparison session: %w", side.label, err))
@@ -1612,15 +1637,24 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 			errs = append(errs, fmt.Errorf("lock %s comparison session: %w", side.label, err))
 			continue
 		}
+		// A good answer leaves its staged file only once it reaches OUTDIR, so
+		// every failure after it keeps the answer and names it here.
 		failed := -1
-		if _, err := askOnce(cfg, caller, spec); isAnswerKept(err) {
+		_, err = askOnce(cfg, caller, spec)
+		if err == nil && cfg.afterAnswer != nil {
+			err = cfg.afterAnswer()
+		}
+		if err == nil {
+			err = cfg.publishStaged(staged, answer, side.answer, target)
+		}
+		switch {
+		case err == nil:
+		case answer != nil:
 			errs = append(errs, fmt.Errorf("%s review (%s): %w; %s", side.label, side.reviewer, err, compareKept(staged)))
-		} else if err != nil {
+		default:
 			failed = len(errs)
 			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
 			_ = os.Remove(staged)
-		} else if err := cfg.publishStaged(staged, side.answer, target); err != nil {
-			errs = append(errs, fmt.Errorf("%s review (%s): %w", side.label, side.reviewer, err))
 		}
 		if _, err := os.Stat(dir); err == nil {
 			if err := cfg.retire(dir); err != nil {
@@ -1633,8 +1667,17 @@ func Compare(ctx context.Context, cfg Config, caller Caller, ownModel, otherMode
 		active.Close()
 	}
 	// The recovery goes last, after the error of each side.
-	if _, ok := errors.AsType[*noAnswerError](errors.Join(errs...)); ok {
-		errs = append(errs, errors.New(compareRetry))
+	retry, first := false, ""
+	for _, err := range errs {
+		if words, ok := retryOf(err); ok {
+			retry = true
+			if words != "" {
+				first = words
+			}
+		}
+	}
+	if retry {
+		errs = append(errs, errors.New(first+compareRetry))
 	}
 	return cmp, errors.Join(errs...)
 }
@@ -1653,6 +1696,30 @@ type noAnswerError struct{ reviewer, log string }
 
 func (e *noAnswerError) Error() string {
 	return fmt.Sprintf("%s gave no answer: its answer is missing or holds only white space; %s", e.reviewer, seeLog(e.log))
+}
+
+// retryError is a failed reviewer call that the same command can recover
+// from, as from a noAnswerError. resolve marks a reason that the caller
+// resolves first.
+type retryError struct {
+	err     error
+	resolve bool
+}
+
+func (e *retryError) Error() string { return e.err.Error() }
+func (e *retryError) Unwrap() error { return e.err }
+
+// retryOf reports whether err ends with its command's own retry, and the
+// words that go before that retry.
+func retryOf(err error) (string, bool) {
+	if r, ok := errors.AsType[*retryError](err); ok {
+		if r.resolve {
+			return "resolve it, then ", true
+		}
+		return "", true
+	}
+	_, ok := errors.AsType[*noAnswerError](err)
+	return "", ok
 }
 
 // seeLog is the part of an error that sends the caller to a reviewer's log.
@@ -1684,7 +1751,7 @@ func (e logChecked) Error() string { return e.text }
 
 func (e logChecked) Unwrap() error { return e.err }
 
-// The command that recovers from a reviewer that gave no answer.
+// The command that recovers from a failed reviewer call that retryOf names.
 const (
 	askRetry     = "run the same parle ask command again"
 	compareRetry = "run the same parle compare command again with a new OUTDIR"
@@ -1819,11 +1886,9 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 			*spec.answered = answer
 		}
 	}
-	// From here on, res.err == nil means the reviewer gave a good answer, so a
-	// local write that fails keeps it.
 	if res.id != "" {
 		if err := writeLine(filepath.Join(dir, idFile), res.id); err != nil && res.err == nil {
-			res.err = &answerKeptError{fmt.Errorf("record session id: %w", err)}
+			res.err = fmt.Errorf("record session id: %w", err)
 		}
 	}
 	touch(dir)
@@ -1875,22 +1940,9 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 	}
 	err = appendExchange(cfg.StateRoot, rec)
 	if err != nil && res.err == nil {
-		return res.started, &answerKeptError{err}
+		return res.started, err
 	}
 	return res.started, res.err
-}
-
-// answerKeptError is a local write that failed after the reviewer gave a good
-// answer. The answer stays in its saved file, and no fallback starts, since a
-// second reviewer would replace an answer that parle already has.
-type answerKeptError struct{ err error }
-
-func (e *answerKeptError) Error() string { return e.err.Error() }
-func (e *answerKeptError) Unwrap() error { return e.err }
-
-func isAnswerKept(err error) bool {
-	_, ok := errors.AsType[*answerKeptError](err)
-	return ok
 }
 
 // pinBinary resolves the reviewer CLI through PATH and probes its version. A

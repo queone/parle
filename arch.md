@@ -92,6 +92,9 @@ model, tokens, and time.
    With the default base the ask can proceed without a diff. It stops when a git call fails, at the source read
    limit's first overflow, when the diff passes 10 MiB, when building it takes more than 60 seconds, or
    when the top folder is replaced.
+   The error of an explicit base that git cannot serve says to ask without `-d`, `-b` and `--full`; a base that
+   names no one commit says to pass `-b` a revision that names one. A failed git call says to use a plain ask with
+   selected `-f` files, and a signal that stops the build says to run the same ask again.
    Once the answer is delivered, parle keeps the masked copy of each file in the diff in the caller's state
    folder, under `reviewed`. A later `ask -d` of the exchange, with neither `--full` nor `-b`, compares each kept
    path with its kept copy and every other path with the base of that ask, so its diff holds only the edits since.
@@ -361,9 +364,10 @@ above, and `README.md` Limits And Risks, and repeats none of them.
   that caller.
 - When the stdin form cannot write the answer to stdout, parle keeps the saved answer too, and the error ends with
   the same `parle answer` command. The ask is spent either way.
-- Once a reviewer gives a good answer, a local write that then fails, of the exchange record or the session ID,
-  keeps that answer and starts no fallback. The error of `ask` ends with the same `parle answer` command; `compare`
-  keeps that side's answer beside its folder and names it, as when it cannot write to OUTDIR.
+- Once a reviewer gives a good answer, parle removes its saved file only after delivery succeeds. Any step that
+  then fails, such as a write of the exchange record or the session ID, keeps that answer and starts no fallback.
+  The error of `ask` ends with the same `parle answer` command; `compare` keeps that side's answer beside its
+  folder and names it, as when it cannot write to OUTDIR.
 - The stdin form refuses a terminal or an empty stdin.
 
 ### Callers And Reviewers
@@ -379,7 +383,12 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - Codex does not report its model, so a Codex summary line names the requested model. A session that started
   before parle had default models has no model on record; write `unknown model` for it.
 - Before a fallback, parle retires the failed session and says so on stderr, with the reason the failed CLI gave,
-  such as a usage limit.
+  such as a usage limit. An error puts that reason before the failed reviewer's log, so it still ends with its
+  next step.
+- When that retirement fails, no fallback starts, and the error ends with `parle end -k CALLER`, then the same
+  `parle ask` command. `-k` keeps the registered folders.
+- `-c AGENT` with no session in that agent's variable says to drop `-c` when the other agent's variable is set,
+  and otherwise to pass CALLER. A file-form REVIEWER that is not claude or codex says to name one of them.
 - An error names the failed reviewer's log only while that log exists. A fallback and `compare` remove the
   failed session, and its log with it, so their messages say that the log was removed and name no path.
 - A named REVIEWER never falls back.
@@ -393,6 +402,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An ask counts once it reaches a reviewer, even when the call fails or falls back.
 - If a new Codex review exits 0 without a session ID, parle rejects the call and discards any answer
   it wrote. The usual fallback rules still apply.
+- That error, Claude output that is not the expected JSON, and a Claude error reported with exit 0 end with the
+  command to run again, as a blank answer does. A reported error says to resolve it first.
 - A reviewer call that ends without an error and leaves no answer, or one with no byte other than white space,
   is a failed call, and each rule of a failed call applies, the fallback included. No `answered by` line names
   that reviewer, `compare` writes no file for that side, and the error ends with the command to run again.
@@ -414,11 +425,14 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - `parle answer` leaves the saved file in place and spends no ask. It applies the same blank check
   as a new review. An empty file or one containing only white space gives exit 1 and empty stdout.
   Every other file prints byte for byte.
+- With no saved answer, `parle answer` says that a delivered answer is in ANSWER or was printed, and otherwise
+  to ask again with the request. A blank saved answer says to ask again.
 
 ### Compare
 
 - OUTDIR is an empty parle folder, or a new `parle.*` folder that parle creates with mode `0700` in a folder at or
   below `$TMPDIR` or `/tmp`; parle checks it before either review.
+- Each side's file holds the bytes that parle judged, whatever the staged file holds afterwards, as with `ask`.
 - A side whose file cannot be written keeps its answer in a named `.answer` file in the state folder, and the
   error gives its path. Read it there before `parle end`, which clears the caller's saved compare answers;
   `parle sweep` clears old ones of every caller.

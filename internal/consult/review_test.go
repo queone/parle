@@ -451,7 +451,9 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 			g.write("t.txt", "changed\n")
 			tc.setup(g)
 			g.cfg.Base = "HEAD"
-			g.stopped(tc.why)
+			if err := g.stopped(strings.TrimSuffix(tc.why, ".")); !strings.HasSuffix(err.Error(), "; "+noBaseHint) {
+				t.Errorf("ask -d -b = %v, want it to end with %q", err, noBaseHint)
+			}
 			g.cfg.Base = ""
 			a := g.ask().good(t)
 			row := builtRow(a.header)
@@ -470,6 +472,9 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 			if a.diff != "" || len(a.files) != 0 || g.calls("codex") != 1 {
 				t.Errorf("want one reviewer call and no diff: files %q, calls %d", a.files, g.calls("codex"))
 			}
+			// The hint's own command, a plain ask, runs too.
+			g.cfg.Diff, g.cfg.Full = false, false
+			g.ask().good(t)
 		})
 	}
 }
@@ -695,8 +700,23 @@ func TestGitFailureStopsTheAsk(t *testing.T) {
 	g.write("t.txt", "one\n")
 	g.commitAll()
 	g.write(".git/index", "not an index")
-	if err := g.stopped("git diff-index failed in " + realPath(t, g.work) + ": "); !regexp.MustCompile(`fatal: .*index file`).MatchString(err.Error()) {
+	// gitStopped is stopped for a git failure, which ends with the way to ask
+	// without git.
+	gitStopped := func(t *testing.T, g *gitEnv, want string) error {
+		t.Helper()
+		err := g.stopped(want)
+		if !strings.HasSuffix(err.Error(), "; "+gitHint) {
+			t.Errorf("ask -d = %v, want it to end with %q", err, gitHint)
+		}
+		return err
+	}
+	if err := gitStopped(t, g, "git diff-index failed in "+realPath(t, g.work)+": "); !regexp.MustCompile(`fatal: .*index file`).MatchString(err.Error()) {
 		t.Errorf("the error lacks git's own words: %v", err)
+	}
+	// The hint's own command, a plain ask with a named file, runs.
+	g.cfg.Diff = false
+	if a := g.ask(filepath.Join(g.work, "t.txt")).good(t); !slices.Contains(a.files, "files/t.txt") {
+		t.Errorf("the plain ask shared %q, want files/t.txt", a.files)
 	}
 	// A git that fails later, or in a way that looks like success, stops the
 	// ask as well.
@@ -712,7 +732,7 @@ func TestGitFailureStopsTheAsk(t *testing.T) {
 			g.commitAll()
 			g.write("t.txt", "two\n")
 			g.setenv(tc.env, tc.word)
-			g.stopped(tc.want)
+			gitStopped(t, g, tc.want)
 		})
 	}
 	t.Run("a last commit that git cannot read", func(t *testing.T) {
@@ -724,7 +744,7 @@ func TestGitFailureStopsTheAsk(t *testing.T) {
 		if err := os.Remove(filepath.Join(g.work, ".git", "objects", head[:2], head[2:])); err != nil {
 			t.Fatal(err)
 		}
-		g.stopped("git rev-parse failed in " + realPath(t, g.work) + ": ")
+		gitStopped(t, g, "git rev-parse failed in "+realPath(t, g.work)+": ")
 	})
 	t.Run("an index that is no file", func(t *testing.T) {
 		g := newGitEnv(t)
@@ -779,7 +799,12 @@ func TestBaseRevisionFailuresAndCleanComparison(t *testing.T) {
 				g.git("symbolic-ref", "HEAD", "refs/heads/unborn")
 			}
 			g.cfg.Base = base
-			g.stopped("cannot resolve base " + base)
+			if err := g.stopped("cannot resolve base " + base); !strings.HasSuffix(err.Error(), "; "+baseHint) {
+				t.Errorf("ask -d -b = %v, want it to end with %q", err, baseHint)
+			}
+			// The hint's own command, -b with a revision that names one commit, runs.
+			g.cfg.Base = "main"
+			g.ask().good(t)
 		})
 	}
 	g := newGitEnv(t)
@@ -1972,10 +1997,16 @@ func TestBuildPastItsTimeLimitStopsTheAsk(t *testing.T) {
 		if a.err == nil || a.ran || isLimit(a.err) || !strings.Contains(a.err.Error(), "stopped while building the diff") {
 			t.Fatalf("ask -d = %v, ran %v; want a stop while building", a.err, a.ran)
 		}
+		if !strings.HasSuffix(a.err.Error(), "; "+askRetry) {
+			t.Errorf("ask -d = %v, want it to end with %q", a.err, askRetry)
+		}
 		budgetUnchanged(t, g.fakeEnv, g.caller)
 		if left := g.tempFolders(); len(left) != 0 {
 			t.Errorf("temp folders remain: %q", left)
 		}
+		// The command that the error names recovers.
+		g.cfg.hook = nil
+		g.ask().good(t)
 	})
 }
 

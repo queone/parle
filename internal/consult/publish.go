@@ -292,16 +292,12 @@ func compareKept(staged string) string {
 	return fmt.Sprintf("the answer is kept in %s; read it there before parle end, which clears it; parle sweep clears old ones", staged)
 }
 
-// publishStaged publishes a compare side's staged answer to path and removes
-// the staged file. When publication fails, the staged file stays, and the
-// error names it.
-func (cfg Config) publishStaged(staged, path string, expected folderID) error {
-	data, err := os.ReadFile(staged)
-	if err != nil {
-		return fmt.Errorf("read the answer: %w", err)
-	}
+// publishStaged publishes a compare side's answer, the bytes that parle
+// judged, to path and removes the staged file. When publication fails, the
+// staged file stays, and Compare names it.
+func (cfg Config) publishStaged(staged string, data []byte, path string, expected folderID) error {
 	if err := cfg.publish(path, data, expected); err != nil {
-		return fmt.Errorf("%w; %s", err, compareKept(staged))
+		return err
 	}
 	_ = os.Remove(staged)
 	return nil

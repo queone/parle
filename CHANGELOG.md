@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.43.0 | AC61 End each caller error with its recovery; keep every undelivered answer |
 | 0.42.2 | Keep a reviewer's good answer when a later local write fails |
 | 0.42.1 | Keep a stdin-form answer that stdout cannot take |
 | 0.42.0 | AC60 Give the guide an order for writing a request |

@@ -235,8 +235,28 @@ func (g *gitRunner) run(dir string, args ...string) (out []byte, status int, _ e
 	if text == "" {
 		text = err.Error()
 	}
-	return out, status, fmt.Errorf("git %s failed in %s: %s", args[0], dir, clip(text, maxRecordedError))
+	return out, status, &gitError{text: fmt.Sprintf("git %s failed in %s: %s", args[0], dir, clip(text, maxRecordedError))}
 }
+
+// gitError is a git command that failed. Its type lets buildReview tell one
+// that reaches the caller as it is from one that it wraps.
+// err, when set, is the error that the text holds.
+type gitError struct {
+	text string
+	err  error
+}
+
+func (e *gitError) Error() string { return e.text }
+func (e *gitError) Unwrap() error { return e.err }
+
+// baseHint ends the error of a -b revision that names no one commit,
+// noBaseHint the error of a -b that git cannot serve at all, and gitHint the
+// error of a git command that failed.
+const (
+	baseHint   = "pass -b a revision that names one commit"
+	noBaseHint = "ask without -d, -b and --full, and the review runs with no diff"
+	gitHint    = "use a plain ask with selected -f files"
+)
 
 // indexDate dates parle's copy of git's index at second zero. git rereads a
 // file's bytes, through the clean filter that the configuration names, only
@@ -430,7 +450,7 @@ func (b *blobReader) close() error {
 	err := b.cmd.Wait()
 	b.cmd = nil
 	if err != nil {
-		return fmt.Errorf("git cat-file failed while it read the stored file copies: %w %s", err, clip(strings.TrimSpace(b.stderr.String()), maxRecordedError))
+		return &gitError{err: err, text: fmt.Sprintf("git cat-file failed while it read the stored file copies: %v %s", err, clip(strings.TrimSpace(b.stderr.String()), maxRecordedError))}
 	}
 	return nil
 }
@@ -507,9 +527,17 @@ var placeholder = regexp.MustCompile(`\[REDACTED:([a-z0-9-]+)\]`)
 // the ask goes on without a diff. made learns of the temp folder, so the
 // caller can remove it when the build is stuck.
 func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, record *recordBase, made func(tmp string)) (_ *review, err error) {
+	// A git error that reaches the caller as it is gets the way to ask
+	// without git. A wrapped one carries a recovery of its own.
+	defer func() {
+		if _, ok := err.(*gitError); ok {
+			err = fmt.Errorf("%w; %s", err, gitHint)
+		}
+	}()
 	none := func(format string, args ...any) (*review, error) {
 		if cfg.Base != "" {
-			return nil, fmt.Errorf("cannot compare with base %s: %s", showPath(cfg.Base), fmt.Sprintf(format, args...))
+			return nil, fmt.Errorf("cannot compare with base %s: %s; %s",
+				showPath(cfg.Base), strings.TrimSuffix(fmt.Sprintf(format, args...), "."), noBaseHint)
 		}
 		return &review{noDiff: fmt.Sprintf(format, args...), partial: true}, nil
 	}
@@ -662,12 +690,12 @@ func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, record 
 			// rev-parse can echo an exclusion such as ^HEAD as a negated ID.
 			id := strings.TrimSpace(string(out))
 			if _, parseErr := hex.DecodeString(id); parseErr != nil || (len(id) != sha1.Size*2 && len(id) != sha256.Size*2) {
-				return nil, fmt.Errorf("cannot resolve base %s to one commit", showPath(cfg.Base))
+				return nil, fmt.Errorf("cannot resolve base %s to one commit; %s", showPath(cfg.Base), baseHint)
 			}
 			out, _, err = g.run(top, "rev-parse", "--verify", id+"^{commit}")
 		}
 		if err != nil {
-			return fail(fmt.Errorf("cannot resolve base %s to a commit: %w", showPath(cfg.Base), err))
+			return fail(fmt.Errorf("cannot resolve base %s to a commit: %w; %s", showPath(cfg.Base), err, baseHint))
 		}
 		base = strings.TrimSpace(string(out))
 		kept = base
@@ -1243,7 +1271,7 @@ func (b *diffBuilder) render(g *gitRunner) ([]byte, error) {
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("git diff failed on parle's masked copies: %w %s", err, clip(strings.TrimSpace(warned), maxRecordedError))
+		return nil, &gitError{err: err, text: fmt.Sprintf("git diff failed on parle's masked copies: %v %s", err, clip(strings.TrimSpace(warned), maxRecordedError))}
 	}
 	return diff, nil
 }

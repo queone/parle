@@ -274,7 +274,7 @@ func (c reviewerCall) claude() result {
 	}
 	if res.err != nil {
 		if res.reason != "" && !isLimit(res.err) {
-			res.err = fmt.Errorf("%w; claude said: %s", res.err, res.reason)
+			res.err = withReason(res.err, "claude", res.reason, filepath.Join(c.dir, logFile))
 		}
 		if c.id != "" && !isLimit(res.err) {
 			res.err = fmt.Errorf("%w; the session is kept: if it no longer exists, run parle end and ask again", res.err)
@@ -333,7 +333,7 @@ func parseClaudeResult(data []byte) (claudeResult, error) {
 		TimeToRequest json.RawMessage            `json:"time_to_request_ms"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(data), &raw); err != nil {
-		return claudeResult{}, fmt.Errorf("read Claude's answer: output is not the expected JSON: %w", err)
+		return claudeResult{}, &retryError{err: fmt.Errorf("read Claude's answer: output is not the expected JSON: %w", err)}
 	}
 	models := make([]string, 0, len(raw.ModelUsage))
 	for m := range raw.ModelUsage {
@@ -352,7 +352,7 @@ func parseClaudeResult(data []byte) (claudeResult, error) {
 		turns:         reportedCount(raw.Turns),
 	}
 	if raw.IsError {
-		return res, fmt.Errorf("claude reported an error: %s", raw.Result)
+		return res, &retryError{err: fmt.Errorf("claude reported an error: %s", raw.Result), resolve: true}
 	}
 	return res, nil
 }
@@ -411,12 +411,23 @@ func (c reviewerCall) codex() result {
 	// to its event stream, so parle reports and records it as it does Claude's.
 	res.reason = parsed.failure
 	if res.err != nil && res.reason != "" && !isLimit(res.err) {
-		res.err = fmt.Errorf("%w; codex said: %s", res.err, res.reason)
+		res.err = withReason(res.err, "codex", res.reason, filepath.Join(c.dir, logFile))
 	}
 	if res.err == nil && res.id == "" {
-		res.err = errors.New("codex returned no session ID, so parle discarded any answer from this call")
+		res.err = &retryError{err: errors.New("codex returned no session ID, so parle discarded any answer from this call")}
 	}
 	return res
+}
+
+// withReason puts a reviewer's own reason for a failed call before the
+// reference to its log, so the error still ends with its next step.
+func withReason(err error, name, reason, log string) error {
+	said := "; " + name + " said: " + reason
+	text, ref := err.Error(), "; "+seeLog(log)
+	if i := strings.LastIndex(text, ref); i >= 0 {
+		return logChecked{err: err, text: text[:i] + said + text[i:]}
+	}
+	return fmt.Errorf("%w%s", err, said)
 }
 
 type codexEvents struct {

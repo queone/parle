@@ -4,6 +4,24 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.43.0
+
+Decisions:
+- A good answer leaves its saved file only once delivery succeeds, in `ask` and in `compare`, by the
+  Director. The `parle answer` hint is added in one place, so a new error path cannot lose an answer.
+- `compare` publishes the bytes that parle judged, as `ask` does, and no longer reads the staged file again.
+- Each caller error of `ask`, `answer` and `end` that the audit found now ends with its recovery, by the
+  Director: all 16 rows. File-system errors, operator-only git and CLI errors, parle defects and `compare`'s
+  own errors stay out of scope.
+- Row 6, a failed git command of `ask -d`, also covers the cat-file read and the diff of masked copies, since
+  they are the same kind of failure.
+- The error of a failed retirement before a fallback keeps the failed call's error as text only, by the
+  Director, so `ask` adds no second retry. No caller reads its cause.
+
+Risks:
+- A staged `compare` answer that something outside parle changes, before a failed publication, is lost, and
+  the error names the changed file. Accepted by the Director as a file-system case.
+
 ## v0.42.2
 
 Decisions:
