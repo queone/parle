@@ -2,6 +2,21 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.34.1
+
+Changed:
+- The shared files move to gavel v0.52.0. `parle` commands, defaults and tests are unchanged.
+- `AGENTS.md` narrows two rules. A reviewer's finding enters an AC only when it changes the scope, a
+  decision, what a test proves, or a risk the Director must accept. An AC's Status holds only what a new
+  session needs to continue.
+- `gavel/ac-template.md` says to state each rule once, and not to list the cases it covers.
+- `build.sh` pins gavel v0.51.0. The pin moves only in a gavel release that changes the build.
+
+Risks:
+- The first build on a machine needs the network, to install the pinned gavel.
+- After release, check that `git log -1 --format=%B` matches the release message, and that
+  `git cat-file -t v0.34.1` prints `commit` for the plain tag at `HEAD`.
+
 ## v0.34.0
 
 Added:
