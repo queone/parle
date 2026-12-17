@@ -384,6 +384,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 
 - The caller's first ask starts its reviewer session; each later ask resumes it.
 - An ask counts once it reaches a reviewer, even when the call fails or falls back.
+- If a new Codex review exits 0 without a session ID, parle rejects the call and discards any answer
+  it wrote. The usual fallback rules still apply.
 - A reviewer call that ends without an error and leaves no answer, or one with no byte other than white space,
   is a failed call, and each rule of a failed call applies, the fallback included. No `answered by` line names
   that reviewer, `compare` writes no file for that side, and the error ends with the command to run again.
@@ -402,7 +404,9 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - Every ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout or ANSWER.
   A file or stdin ask clears the saved answer after input checks and file capture, even if it then hits its limit.
   Both `end` and `end -k` clear the caller's saved answer. Sweep clears it when retiring that caller.
-  Reading with `parle answer` preserves the answer and spends no ask.
+- `parle answer` leaves the saved file in place and spends no ask. It applies the same blank check
+  as a new review. An empty file or one containing only white space gives exit 1 and empty stdout.
+  Every other file prints byte for byte.
 
 ### Compare
 

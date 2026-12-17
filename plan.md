@@ -20,11 +20,6 @@ Highest IE number used: 38
 
 ### Open
 
-- IE36: Settle a Codex answer that arrives without a session ID. Today the message says "its answer
-  stands", yet the ask fails and `parle` discards the answer: deliver it, or correct the message.
-  Also judge a saved answer in `parle answer` as an ask judges a new one, so a blank file that an
-  older release left never reaches the caller.
-
 - IE37: Change caller text, and judge each change on matched cases before it ships:
   - lead `parle guide` with the file workflow, now under "Running parle";
   - shorten the note after each answer, about 165 words each time, and keep its placeholders, both

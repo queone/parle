@@ -134,8 +134,8 @@ Work in this order. One wasted run costs more than any text you can cut.
 
 #### Trial Record
 
-Changes so far: the `--full` base change, the blank answer change, the command help change,
-and the wording trial.
+The five changes were the `--full` base change, the blank answer change, the command help change,
+the wording trial and the answer error change.
 
 Also record each mistake of these kinds, though no rule here covers them yet: an escape code that
 reached an agent, a defect in one output form only, and a wrong option letter that ran as another
@@ -170,3 +170,7 @@ option.
 - "Judge a text or prompt change on matched cases" helped catch a loss of known defect coverage.
   In the wording trial, the proposal caught the cleanup failure more often but missed a gap in
   a path check that two reviews with the current question found. (later)
+- "Test each documented command by running it" exposed a false message. When Codex gave no
+  session ID, `parle ask` said the answer stood but discarded it. The answer error change. (first audit)
+- "Check each result before reporting success" caught a saved answer that bypassed the blank
+  check. `parle answer` printed white space and exited 0. The answer error change. (later)

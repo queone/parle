@@ -1154,7 +1154,14 @@ func Answer(cfg Config, caller Caller, out io.Writer) error {
 	if !info.Mode().IsRegular() {
 		return errors.New("saved ask answer is not a regular file")
 	}
-	_, err = io.Copy(out, f)
+	answer, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	if !hasAnswer(answer) {
+		return errors.New("saved ask answer is blank")
+	}
+	_, err = bytes.NewReader(answer).WriteTo(out)
 	return err
 }
 
@@ -1629,9 +1636,12 @@ const (
 	compareRetry = "run the same parle compare command again with a new OUTDIR"
 )
 
-// answerGiven reads the answer that a reviewer call left at path. given
-// reports whether it holds a byte other than white space. parle delivers
-// such an answer as it is, and no other.
+// Judge new and saved answers without trimming the bytes delivered to the caller.
+func hasAnswer(answer []byte) bool {
+	return len(bytes.TrimSpace(answer)) != 0
+}
+
+// answerGiven reads the answer that a reviewer call left at path.
 func answerGiven(path string) (answer []byte, given bool, _ error) {
 	answer, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -1640,7 +1650,7 @@ func answerGiven(path string) (answer []byte, given bool, _ error) {
 	if err != nil {
 		return nil, false, err
 	}
-	return answer, len(bytes.TrimSpace(answer)) != 0, nil
+	return answer, hasAnswer(answer), nil
 }
 
 // askOnce asks one named reviewer. ran reports whether the reviewer CLI

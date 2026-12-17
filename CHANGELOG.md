@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.38.0 | AC54 Reject blank saved answers and correct the missing Codex session ID error |
 | 0.37.1 | AC53 Keep review wording after trial, defer IE34, update IE38 and AOES notes |
 | 0.37.0 | AC52 Give each command its own help and one synopsis source |
 | 0.36.0 | AC51 Fail an ask on a blank answer; tag AOES trial records; add plan ideas |

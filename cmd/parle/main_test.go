@@ -735,7 +735,7 @@ ls "$TMPDIR" > "$FAKE_LOG/tmp-during"
 cat > "$FAKE_LOG/request"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "-o" ] && out=$a; prev=$a; done
-echo '{"type":"thread.started","thread_id":"thread-7"}'
+if [ "$FAKE_ANSWER_CODEX" != no-id ]; then echo '{"type":"thread.started","thread_id":"thread-7"}'; fi
 if [ "$FAKE_HANG" = 1 ]; then echo $$ > "$FAKE_LOG/pid"; : > "$FAKE_LOG/started"; exec sleep 30; fi
 if [ "$FAKE_FAIL" = 1 ]; then echo boom >&2; exit 3; fi
 case "$FAKE_ANSWER_CODEX" in
@@ -773,6 +773,76 @@ var (
 func fakeAnswer(t *testing.T, reviewer, form string) {
 	t.Helper()
 	t.Setenv("FAKE_ANSWER_"+strings.ToUpper(reviewer), form)
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestAskRejectsCodexAnswerWithoutSessionID(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	fakeAnswer(t, "codex", "no-id")
+	answer := filepath.Join(e.out, "answer.md")
+	out, errOut, code := runParle(t, false, "ask", "claude:s1", "codex", e.request, answer)
+	const reason = "codex returned no session ID, so parle discarded any answer from this call"
+	if code != 1 || out != "" || !slices.Contains(strings.Split(errOut, "\n"), "parle ask: "+reason) ||
+		strings.Contains(errOut, "answered by") || strings.Contains(errOut, "answer stands") || strings.Contains(errOut, "next ask") {
+		t.Errorf("ask without a session ID = %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, path := range []string{answer, filepath.Join(e.state, "claude-s1.answer")} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("answer left at %s: %v", path, err)
+		}
+	}
+
+	// A new caller that leaves the reviewer unnamed still gets the fallback's answer.
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s2")
+	out, errOut, code = runParleIn(t, strings.NewReader("Review this.\n"), "ask")
+	if code != 0 || out != "claude answer" || !strings.Contains(errOut, "codex failed its first ask ("+reason+")") ||
+		!strings.Contains(errOut, "parle: answered by claude") {
+		t.Errorf("automatic ask = %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestSavedAnswerBlankRule(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "s1")
+	if err := os.Mkdir(e.state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(e.state, "claude-s1.answer")
+	const space = " \t\n\u00a0"
+	const valid = space + "\u200b" + space
+	const raw = space + "\xff" + space
+	const blankError = "parle answer: saved ask answer is blank\n"
+	for _, tc := range []struct {
+		name, saved, stdout, stderr string
+		code                        int
+	}{
+		{"empty", "", "", blankError, 1},
+		{"whitespace", space, "", blankError, 1},
+		{"zero-width space", valid, valid, "", 0},
+		{"invalid UTF-8", raw, raw, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				out, errOut, code := runParle(t, false, "answer", "claude:s1")
+				if code != tc.code || out != tc.stdout || errOut != tc.stderr {
+					t.Fatalf("answer = %d, stdout %q, stderr %q", code, out, errOut)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != tc.saved {
+					t.Fatalf("saved answer after reading = %q, %v", data, err)
+				}
+			}
+		})
+	}
+	if exists(filepath.Join(e.log, "order")) {
+		t.Error("answer started a reviewer")
+	}
 }
 
 // The error of an ask or a compare whose reviewer gave no answer ends with

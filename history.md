@@ -2,6 +2,21 @@
 
 One section per release, newest first: what the release added, changed, removed, or deferred in the product, its design, and its code, and why. Governance, toolchain, and release mechanics stay in `CHANGELOG.md` and git. Settled design is in `arch.md`. Search it to learn why a release changed the product.
 
+## v0.38.0
+
+Changed:
+- When a new Codex review exits successfully without a session ID, `parle` now says it discarded
+  any answer from that call. The old message said the answer stood. The call still fails and
+  the usual fallback rules still apply.
+- `parle answer` now rejects an empty saved answer or one containing only white space. It exits 1
+  and writes nothing to stdout. Before, it printed the saved bytes and exited 0.
+- New and saved answers use the same blank check. `parle answer` prints every other answer byte
+  for byte and leaves the saved file in place.
+
+Risks:
+- `parle answer` holds one saved answer in memory so it can print the same bytes it checked.
+- A nonblank answer left by an interrupted ask can still be incomplete.
+
 ## v0.37.1
 
 Added:

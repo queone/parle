@@ -414,7 +414,7 @@ func (c reviewerCall) codex() result {
 		res.err = fmt.Errorf("%w; codex said: %s", res.err, res.reason)
 	}
 	if res.err == nil && res.id == "" {
-		res.err = errors.New("codex named no session; its answer stands, but the next ask starts a new session")
+		res.err = errors.New("codex returned no session ID, so parle discarded any answer from this call")
 	}
 	return res
 }
