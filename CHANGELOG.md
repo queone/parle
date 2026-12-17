@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.40.1 | AC58 Update to gavel v0.60.0; trim history.md; cut the AOES trial |
 | 0.40.0 | AC57 Lead parle guide with Running parle |
 | 0.39.0 | AC56 Add a plan-size review question; watch it in use |
 | 0.38.1 | Name a reviewer log in an error only while it exists |

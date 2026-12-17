@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`gavel` v0.52.0 owns the text above `## Project Rules` in `AGENTS.md`, the text above
+`gavel` v0.60.0 owns the text above `## Project Rules` in `AGENTS.md`, the text above
 `## Project Practices` in guides, and all of `build.sh` and `gavel/ac-template.md`.
 Update these only with `gavel update`. Report faults in the `gavel` repository.
 Edit local sections below those headings here.
@@ -30,8 +30,12 @@ Edit local sections below those headings here.
 - Treat a request for a change that needs an AC as approval to write that AC.
 - Work on one AC at a time: start the next only after the Director has reviewed the result of the current one.
 - When a request needs more than one AC, write the first and name the others for the Director, one line each.
-- Search `history.md` and `plan.md` for the paths, commands, and terms the change touches before you write the AC.
+- Search `arch.md`, `history.md`, and `plan.md` for the paths, commands, and terms the change touches before
+  you write the AC.
 - Treat each decision recorded in `history.md` as settled until the Director reopens it.
+- While you plan, answer each question from the code. Run something to answer one only when the code cannot
+  settle a decision in the AC, and get the Director's approval first for a build, a whole test suite, a
+  release step, or a copy of the repository.
 - Send the AC to a reviewer, under `## Consultation`, before you show it to the Director.
 - Fix each problem that has one right answer and adds no behavior, scope, or Director-owned choice.
 - Add a reviewer's finding to the AC only when it changes the scope, a decision, what a test proves, or a risk
@@ -96,7 +100,8 @@ Edit local sections below those headings here.
 - Follow step 1 of `gavel/build-release.md` `## Pre-Release Checklist` to prepare it.
 - Report the lines that prep prints, with `<reason>` filled in.
 - Use a version above the latest tag: PATCH for a change users cannot see, MINOR for one they can.
-- Treat `rel` or `release`, sent as a command, as approval to run the whole release once, children first.
+- Treat `rel` or `release` as approval to run the whole release once, children first, only when it is the
+  entire message; otherwise ask for the command alone.
 - Append `--yes` to the release command when you run it.
 - Name the release batch before prep: each AC whose work is in the tree, and each direct change.
 - Leave an AC whose work has not started out of the batch and the message; its file rides in the release commit.
@@ -104,8 +109,9 @@ Edit local sections below those headings here.
 - Stop when the batch holds work you have not reported, or when the Director asked for a change you have not made.
 - Just before prep, run the full build unless the last full build passed after the last edit.
 - Stop when a required check fails, a before-release test has not passed, or a Director decision is open.
-- Before `./build.sh prep` runs, write the release's `history.md` section in plain words, with each
-  after-release test under Risks, and report each after-release test.
+- Before `./build.sh prep` runs, write each decision the release makes and each risk it accepts in
+  `history.md`, in plain words.
+- Report each after-release test to the Director before prep runs, and keep it out of `history.md`.
 - Before prep, check that the release message names every AC in the batch and no other.
 - Remove an idea from `plan.md` in the release that ships it.
 - Treat the release request as approval for prep to remove those AC files.
