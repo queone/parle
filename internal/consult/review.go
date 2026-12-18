@@ -638,94 +638,16 @@ func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, record 
 	}
 
 	r := &review{top: showPath(top)}
-	// base is what git compares with; kept is the same as a later ask -d
-	// needs it, with "" for the empty tree.
-	var base, kept string
-	emptyTree := func() error {
-		out, _, err := g.run(top, "hash-object", "-t", "tree", os.DevNull)
-		base = strings.TrimSpace(string(out))
+	stop := func(err error) error {
+		_, err = fail(err)
 		return err
 	}
-	// recorded sets the base to the one in the exchange's kept record. ok is
-	// false when the ask must compare with the last commit instead: there is
-	// no record, it belongs to another working tree, where its base is the
-	// base of other work, or its base names no commit now.
-	recorded := func() (label string, ok bool, err error) {
-		if record == nil || record.top != top {
-			return "", false, nil
-		}
-		if record.commit == "" {
-			return "the empty tree", true, emptyTree()
-		}
-		out, status, err := g.run(top, "rev-parse", "--verify", "-q", record.commit+"^{commit}")
-		if err != nil {
-			// git exits with 1 for an ID that names no commit. Any other
-			// failure stops the ask, so no passing fault changes the base.
-			if _, stopped := fail(nil); stopped != nil || status != 1 {
-				return "", false, err
-			}
-			return "", false, nil
-		}
-		base = strings.TrimSpace(string(out))
-		kept = base
-		return "the commit " + base, true, nil
+	choice, err := cfg.chooseBase(ctx, g, top, prior, record, stop)
+	if err != nil {
+		return nil, err
 	}
-	if prior != nil {
-		label := "the empty tree"
-		if kept = prior.Base; kept == "" {
-			if err := emptyTree(); err != nil {
-				return fail(err)
-			}
-		} else {
-			if out, _, err = g.run(top, "rev-parse", "--verify", kept+"^{commit}"); err != nil {
-				return fail(fmt.Errorf("the last ask -d of this exchange compared with %s, which names no commit now: %w; %s", kept, err, fullHint))
-			}
-			base = strings.TrimSpace(string(out))
-			label = "the commit " + base
-		}
-		r.base = "the copies that parle kept at this session's last ask -d, and " + label + " for each other file"
-	} else if cfg.Base != "" {
-		out, _, err = g.run(top, "rev-parse", "--verify", "--end-of-options", cfg.Base)
-		if err == nil {
-			// rev-parse can echo an exclusion such as ^HEAD as a negated ID.
-			id := strings.TrimSpace(string(out))
-			if _, parseErr := hex.DecodeString(id); parseErr != nil || (len(id) != sha1.Size*2 && len(id) != sha256.Size*2) {
-				return nil, fmt.Errorf("cannot resolve base %s to one commit; %s", showPath(cfg.Base), baseHint)
-			}
-			out, _, err = g.run(top, "rev-parse", "--verify", id+"^{commit}")
-		}
-		if err != nil {
-			return fail(fmt.Errorf("cannot resolve base %s to a commit: %w; %s", showPath(cfg.Base), err, baseHint))
-		}
-		base = strings.TrimSpace(string(out))
-		kept = base
-		r.base = "the caller's chosen commit " + base
-	} else if label, ok, err := recorded(); err != nil {
-		return fail(err)
-	} else if ok {
-		r.base = "the base of this session's earlier ask -d, " + label
-	} else {
-		out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
-		base = strings.TrimSpace(string(out))
-		switch {
-		case err == nil:
-			// HEAD names a commit. One that git cannot read stops the ask.
-			if out, _, err = g.run(top, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
-				return fail(err)
-			}
-			base = strings.TrimSpace(string(out))
-			kept = base
-			r.base = "the last commit " + base
-		case status == 1 && base == "" && ctx.Err() == nil:
-			// No commit yet: every file on disk is new against the empty tree.
-			if err := emptyTree(); err != nil {
-				return fail(err)
-			}
-			r.base = "the empty tree, since the repository has no commit"
-		default:
-			return fail(err)
-		}
-	}
+	base, kept := choice.base, choice.kept
+	r.base = choice.label
 	raw, _, err := g.run(top, "diff-index", "--raw", "--no-renames", "-z", "--no-abbrev", "--ignore-submodules=all", base, "--")
 	if err != nil {
 		return fail(err)
@@ -855,6 +777,110 @@ func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, record 
 	}
 	r.snap = snap
 	return r, nil
+}
+
+// baseChoice is what an ask -d compares with. base is what git compares
+// with; kept is the same as a later ask -d needs it, with "" for the empty
+// tree; label names it in the header.
+type baseChoice struct {
+	base, kept, label string
+}
+
+// chooseBase picks the base of an ask -d: the copies that the exchange's last
+// delivered ask -d kept, with their base for each other file; the commit that
+// -b names; the base in the exchange's kept record, for --full; the last
+// commit; or the empty tree in a repository with no commit. stop is the
+// build's own stop: it puts the caller's stop and a replaced working tree
+// before err, and with nil it says whether either happened.
+func (cfg Config) chooseBase(ctx context.Context, g *gitRunner, top string, prior *reviewedState, record *recordBase, stop func(error) error) (baseChoice, error) {
+	var c baseChoice
+	emptyTree := func() error {
+		out, _, err := g.run(top, "hash-object", "-t", "tree", os.DevNull)
+		c.base = strings.TrimSpace(string(out))
+		return err
+	}
+	// recorded sets the base to the one in the exchange's kept record. ok is
+	// false when the ask must compare with the last commit instead: there is
+	// no record, it belongs to another working tree, where its base is the
+	// base of other work, or its base names no commit now.
+	recorded := func() (label string, ok bool, err error) {
+		if record == nil || record.top != top {
+			return "", false, nil
+		}
+		if record.commit == "" {
+			return "the empty tree", true, emptyTree()
+		}
+		out, status, err := g.run(top, "rev-parse", "--verify", "-q", record.commit+"^{commit}")
+		if err != nil {
+			// git exits with 1 for an ID that names no commit. Any other
+			// failure stops the ask, so no passing fault changes the base.
+			if stopped := stop(nil); stopped != nil || status != 1 {
+				return "", false, err
+			}
+			return "", false, nil
+		}
+		c.base = strings.TrimSpace(string(out))
+		c.kept = c.base
+		return "the commit " + c.base, true, nil
+	}
+	if prior != nil {
+		label := "the empty tree"
+		if c.kept = prior.Base; c.kept == "" {
+			if err := emptyTree(); err != nil {
+				return c, stop(err)
+			}
+		} else {
+			out, _, err := g.run(top, "rev-parse", "--verify", c.kept+"^{commit}")
+			if err != nil {
+				return c, stop(fmt.Errorf("the last ask -d of this exchange compared with %s, which names no commit now: %w; %s", c.kept, err, fullHint))
+			}
+			c.base = strings.TrimSpace(string(out))
+			label = "the commit " + c.base
+		}
+		c.label = "the copies that parle kept at this session's last ask -d, and " + label + " for each other file"
+	} else if cfg.Base != "" {
+		out, _, err := g.run(top, "rev-parse", "--verify", "--end-of-options", cfg.Base)
+		if err == nil {
+			// rev-parse can echo an exclusion such as ^HEAD as a negated ID.
+			id := strings.TrimSpace(string(out))
+			if _, parseErr := hex.DecodeString(id); parseErr != nil || (len(id) != sha1.Size*2 && len(id) != sha256.Size*2) {
+				return c, fmt.Errorf("cannot resolve base %s to one commit; %s", showPath(cfg.Base), baseHint)
+			}
+			out, _, err = g.run(top, "rev-parse", "--verify", id+"^{commit}")
+		}
+		if err != nil {
+			return c, stop(fmt.Errorf("cannot resolve base %s to a commit: %w; %s", showPath(cfg.Base), err, baseHint))
+		}
+		c.base = strings.TrimSpace(string(out))
+		c.kept = c.base
+		c.label = "the caller's chosen commit " + c.base
+	} else if label, ok, err := recorded(); err != nil {
+		return c, stop(err)
+	} else if ok {
+		c.label = "the base of this session's earlier ask -d, " + label
+	} else {
+		out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
+		c.base = strings.TrimSpace(string(out))
+		switch {
+		case err == nil:
+			// HEAD names a commit. One that git cannot read stops the ask.
+			if out, _, err = g.run(top, "rev-parse", "--verify", "HEAD^{commit}"); err != nil {
+				return c, stop(err)
+			}
+			c.base = strings.TrimSpace(string(out))
+			c.kept = c.base
+			c.label = "the last commit " + c.base
+		case status == 1 && c.base == "" && ctx.Err() == nil:
+			// No commit yet: every file on disk is new against the empty tree.
+			if err := emptyTree(); err != nil {
+				return c, stop(err)
+			}
+			c.label = "the empty tree, since the repository has no commit"
+		default:
+			return c, stop(err)
+		}
+	}
+	return c, nil
 }
 
 // diffBuilder gathers the masked copies of both sides of each changed file

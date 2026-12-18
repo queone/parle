@@ -4,6 +4,15 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.44.1
+
+Decisions:
+- Question selection, answer delivery and base selection each get a function of their own, so each can be
+  checked alone. The code stays in `internal/consult`, with no new package and no file moves, by the
+  Director: a package split would move about 2,700 tightly linked lines for little gain.
+- No test file changed, so the unchanged suite is the proof that behavior did not change.
+- The audit's command-level tests and the other long functions stay out.
+
 ## v0.44.0
 
 Decisions:

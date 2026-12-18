@@ -45,11 +45,3 @@ Highest IE number used: 45
   - Cut repetition at the same decision. Keep each condition, exception and source of evidence beside
     its action. Reject a cut that loses a rule.
   - Source: point 4 of `benchmarks/review-effectiveness-audit.md`. Per-command help shipped in v0.37.0.
-
-- IE44: Split `internal/consult` so each decision can be checked alone.
-  - `consult.go` is 2,697 lines. `Config.ask` grew from 171 to 191 lines, and `buildReview` from 294
-    to 330, since the audit.
-  - Audit proposal: move question selection out of `Config.ask`; give stdout and file delivery one
-    success path; keep failure handling apart; move base selection out of `buildReview`.
-  - Change no behavior. Keep the exact tests for fixed rules.
-  - Source: point 5 of `benchmarks/review-effectiveness-audit.md`.

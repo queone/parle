@@ -1284,23 +1284,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	}
 	counted := b
 	counted.Asks++
-	// parle's own questions go to the reviewer once in an exchange for each
-	// kind. asked is the record once this ask is delivered.
-	asked := counted
-	request := cfg.withReview(caller, shared.files, built, raw)
-	if cfg.Plan != "" {
-		request = fmt.Appendf(request, "\n\nReview the plan in %s.", headerPath(shared.files[0].staged))
-		if asked.Plan = true; !b.Plan {
-			request = append(request, "\n"+planQuestions...)
-		}
-	}
-	if built != nil && built.diff != nil {
-		request = append(request, "\n\n"...)
-		if asked.Diff = true; !b.Diff {
-			request = append(request, changeQuestions+"\n"...)
-		}
-		request = append(request, preExisting...)
-	}
+	request, asked := cfg.askRequest(caller, shared.files, built, raw, b, counted)
 	spec := askSpec{
 		ctx: ctx, dir: dir, reviewer: reviewer, model: model, shared: shared,
 		request: request, sum: sha256.Sum256(raw), answer: staged, choice: choiceExplicit,
@@ -1366,18 +1350,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		used, modelLabel, cfg.effort(), counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), took(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
 	cfg.reportMemory(memory)
-	if out != nil {
-		if _, err := out.Write(answer); err != nil {
-			return fmt.Errorf("write the answer: %w", err)
-		}
-		delivered = true
-		cfg.saveMemory(memory)
-		cfg.keepReviewed(dir, prior, built)
-		cfg.keepAsked(dir, counted, asked)
-		return nil
-	}
-	cfg.hookAt("before-publish", answerPath)
-	if err = cfg.publish(answerPath, answer, claim.ID); err != nil {
+	if err = cfg.deliver(out, answerPath, answer, claim.ID); err != nil {
 		return err
 	}
 	delivered = true
@@ -1389,6 +1362,42 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	cfg.keepReviewed(dir, prior, built)
 	cfg.keepAsked(dir, counted, asked)
 	return nil
+}
+
+// askRequest builds the request of one ask: the header, the caller's request
+// and parle's own questions. Each kind of question goes to the reviewer once
+// in an exchange: b is the record before this ask, and asked is the record
+// that counted becomes once this ask is delivered.
+func (cfg Config) askRequest(caller Caller, files []sharedFile, built *review, raw []byte, b, counted budget) (request []byte, asked budget) {
+	asked = counted
+	request = cfg.withReview(caller, files, built, raw)
+	if cfg.Plan != "" {
+		request = fmt.Appendf(request, "\n\nReview the plan in %s.", headerPath(files[0].staged))
+		if asked.Plan = true; !b.Plan {
+			request = append(request, "\n"+planQuestions...)
+		}
+	}
+	if built != nil && built.diff != nil {
+		request = append(request, "\n\n"...)
+		if asked.Diff = true; !b.Diff {
+			request = append(request, changeQuestions+"\n"...)
+		}
+		request = append(request, preExisting...)
+	}
+	return request, asked
+}
+
+// deliver hands the answer to the caller: it writes it to out when out is
+// set, and otherwise publishes it to answerPath.
+func (cfg Config) deliver(out io.Writer, answerPath string, answer []byte, claim folderID) error {
+	if out != nil {
+		if _, err := out.Write(answer); err != nil {
+			return fmt.Errorf("write the answer: %w", err)
+		}
+		return nil
+	}
+	cfg.hookAt("before-publish", answerPath)
+	return cfg.publish(answerPath, answer, claim)
 }
 
 // keptAnswer ends the error of an ask whose answer did not reach the caller.
