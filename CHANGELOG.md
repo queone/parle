@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.46.0 | AC67 Stop ask -d on a moved HEAD or when it can attach none of the work |
 | 0.45.0 | AC66 Bring parle guide in line with AOES and cap it; add audit status |
 | 0.44.1 | AC65 Give three ask decisions a function of their own |
 | 0.44.0 | AC64 End each review report with one fact line; add five product goals |

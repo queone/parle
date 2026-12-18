@@ -2,7 +2,7 @@
 
 ## Ideas To Explore
 
-Highest IE number used: 46
+Highest IE number used: 47
 
 ### Deferred
 
@@ -25,13 +25,6 @@ Highest IE number used: 46
   for its fault or gain. Close this idea, and keep the question, after 10 plan reviews with no
   false flag. Evidence: `benchmarks/plan-size/`.
 
-- IE41: Stop a review of the wrong or missing evidence, where today parle only warns.
-  - When parle cannot attach all of the work, it tells the reviewer and prints a stderr line, then still
-    sends the review (v0.41.0). Decide when that should stop the ask instead.
-  - A caller who moves `HEAD` to other history inside an exchange gets a `--full` diff against the old
-    base, which can show reversed changes (`history.md`, base rules). Detect the move and stop or say so.
-  - Source: point 1 of `benchmarks/review-effectiveness-audit.md`.
-
 - IE42: Finish making the review questions more precise.
   - Done: the guide's request order (v0.42.0) and the plan-size question (v0.39.0).
   - Left: the change question still reads "Can each test fail?". IE34's proposed wording lost on one
@@ -45,3 +38,10 @@ Highest IE number used: 46
   - Run each documented form, such as `ask -p`, `ask -d`, `ask -d --full` and `-b REV`, and check the
     files attached, the questions added, and the recovery after a failed ask or a revert.
   - Source: point 5 of `benchmarks/review-effectiveness-audit.md`.
+
+- IE47: Keep an undelivered answer until a reviewer is about to write a new one.
+  - Today the next ask deletes it first, so any later stop loses it; the earlier error says to run
+    `parle answer` before the next ask.
+  - Places that delete or expose it: the early removal in `Config.ask`, the ask's cleanup after a
+    reviewer mismatch, `parle end`, and a diff built while it sits in a state folder inside the tree.
+  - Source: the second plan review of the change that stops an `ask -d` on wrong evidence (v0.46.0).

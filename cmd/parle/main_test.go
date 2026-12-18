@@ -372,12 +372,13 @@ func TestEachUsageErrorEndsWithTheSynopsisOfHelp(t *testing.T) {
 }
 
 // The guide grew from 888 words in v0.26.0 to 1,354 in v0.44.1. The cap stops
-// that growth: a new rule must make room by stating another once.
+// that growth: a new rule must make room by stating another once. The cap rose
+// to 1,390 in v0.46.0 for the stops of an ask -d on wrong or missing evidence.
 func TestGuideStaysWithinItsWordCap(t *testing.T) {
 	t.Parallel()
 	guide, _, _ := runParle(t, false, "guide")
-	if n := len(strings.Fields(guide)); n > 1340 {
-		t.Errorf("the guide holds %d words, want at most 1340", n)
+	if n := len(strings.Fields(guide)); n > 1390 {
+		t.Errorf("the guide holds %d words, want at most 1390", n)
 	}
 }
 
@@ -2406,7 +2407,10 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"attaches the diff. You do not select changed files. Use -f for any other files the reviewer needs.",
 		"The diff includes new files that git does not ignore.", "On fallback, a second provider can receive the diff.",
 		"It excludes ignored files, submodules and entries listed as omitted on stderr.",
-		"ask -d needs git 2.45 or newer. Without it, the review runs without a diff and the header explains why.",
+		"ask -d needs git 2.45 or newer. An ask -d that can attach none of the work stops and names why. "+
+			"With -p and no -b, it runs with no diff and the header says why.",
+		"If the last commit does not descend from the base of the exchange's earlier ask -d, as after a reset or rebase, "+
+			"the ask stops and names its recovery.",
 		"The first attached diff of an exchange adds questions about whether each test can fail and which behaviors the original request did not name. "+
 			"parle adds them once, until an ask with a diff gets its answer.",
 		"A renamed file shows as one pair with only its changed lines.")

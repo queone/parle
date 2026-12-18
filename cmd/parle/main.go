@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.45.0"
+const programVersion = "0.46.0"
 
 const programName = "parle"
 
@@ -190,8 +190,11 @@ Reviewing a change
   -f files instead.
   If git fails, the diff exceeds 10 MiB or building it takes too long, the ask stops
   without a review.
-  ask -d needs git 2.45 or newer. Without it, the review runs without a diff
-  and the header explains why.
+  ask -d needs git 2.45 or newer. An ask -d that can attach none of the work
+  stops and names why. With -p and no -b, it runs with no diff and the header
+  says why.
+  If the last commit does not descend from the base of the exchange's earlier
+  ask -d, as after a reset or rebase, the ask stops and names its recovery.
 
   After the answered by line, ask -d lists your new or changed agent memory files on stderr.
   Name each file in your report to your user. The reviewer never gets that list.

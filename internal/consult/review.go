@@ -258,6 +258,17 @@ const (
 	gitHint    = "use a plain ask with selected -f files"
 )
 
+// noWorkHint ends the error of an ask -d without -p that could attach none of
+// the work. movedHint and orphanHint end the error of an exchange's base that
+// the last commit no longer descends from, or that a branch with no commit
+// replaced.
+const (
+	noWorkHint = gitHint + ", or an excerpt of a file over 10 MiB"
+	movedHint  = "run parle ask -d -b HEAD to compare with the last commit, or parle ask -d -b REV with the commit " +
+		"your work starts from, which later asks of this exchange reuse"
+	orphanHint = "run parle end, then parle ask -d"
+)
+
 // indexDate dates parle's copy of git's index at second zero. git rereads a
 // file's bytes, through the clean filter that the configuration names, only
 // for an entry that is not older than the index, and never for an index
@@ -534,12 +545,18 @@ func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, record 
 			err = fmt.Errorf("%w; %s", err, gitHint)
 		}
 	}()
+	// none ends a build that could look at none of the work. Only a plan
+	// review goes on without a diff, since the plan is evidence of its own.
 	none := func(format string, args ...any) (*review, error) {
+		reason := fmt.Sprintf(format, args...)
 		if cfg.Base != "" {
 			return nil, fmt.Errorf("cannot compare with base %s: %s; %s",
-				showPath(cfg.Base), strings.TrimSuffix(fmt.Sprintf(format, args...), "."), noBaseHint)
+				showPath(cfg.Base), strings.TrimSuffix(reason, "."), noBaseHint)
 		}
-		return &review{noDiff: fmt.Sprintf(format, args...), partial: true}, nil
+		if cfg.Plan == "" {
+			return nil, fmt.Errorf("%s%s; %s", headerNoDiff, strings.TrimSuffix(reason, "."), noWorkHint)
+		}
+		return &review{noDiff: reason, partial: true}, nil
 	}
 	dir := cfg.Dir
 	if dir == "" {
@@ -760,6 +777,11 @@ func (cfg Config) buildReview(ctx context.Context, prior *reviewedState, record 
 		switch {
 		case len(r.left) > 0 || len(r.maskedOnly) > 0:
 			r.noDiff = fmt.Sprintf("no changed file could go into a diff against %s, in the working tree %s.", r.base, r.top)
+			// The work is there and the reviewer would see none of it. The
+			// error names each file and its reason, as the header would.
+			if cfg.Plan == "" {
+				return nil, fmt.Errorf("%s; %s", strings.TrimSuffix(strings.Join(r.rows(), " "), "."), noWorkHint)
+			}
 		default:
 			r.noDiff = fmt.Sprintf("no checked file is new or differs from %s, in the working tree %s. %s.", r.base, r.top, notChecked)
 		}
@@ -836,6 +858,9 @@ func (cfg Config) chooseBase(ctx context.Context, g *gitRunner, top string, prio
 			}
 			c.base = strings.TrimSpace(string(out))
 			label = "the commit " + c.base
+			if err := descends(ctx, g, top, c.base, stop); err != nil {
+				return c, err
+			}
 		}
 		c.label = "the copies that parle kept at this session's last ask -d, and " + label + " for each other file"
 	} else if cfg.Base != "" {
@@ -857,6 +882,11 @@ func (cfg Config) chooseBase(ctx context.Context, g *gitRunner, top string, prio
 	} else if label, ok, err := recorded(); err != nil {
 		return c, stop(err)
 	} else if ok {
+		if c.kept != "" {
+			if err := descends(ctx, g, top, c.base, stop); err != nil {
+				return c, err
+			}
+		}
 		c.label = "the base of this session's earlier ask -d, " + label
 	} else {
 		out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
@@ -881,6 +911,30 @@ func (cfg Config) chooseBase(ctx context.Context, g *gitRunner, top string, prio
 		}
 	}
 	return c, nil
+}
+
+// descends stops an ask -d whose last commit no longer descends from base, the
+// commit that the exchange's earlier ask -d compared with, as after a branch
+// switch, reset or rebase. The diff would then show changes of other history
+// as the caller's work. A branch with no commit stops it too, since every file
+// of base would show as deleted.
+func descends(ctx context.Context, g *gitRunner, top, base string, stop func(error) error) error {
+	out, status, err := g.run(top, "rev-parse", "--verify", "-q", "HEAD")
+	head := strings.TrimSpace(string(out))
+	if err != nil {
+		if status == 1 && head == "" && ctx.Err() == nil {
+			return stop(fmt.Errorf("the branch has no commit, and this exchange's earlier ask -d compared with the commit %s; %s", base, orphanHint))
+		}
+		return stop(err)
+	}
+	if _, status, err = g.run(top, "merge-base", "--is-ancestor", base, head); err != nil {
+		if status == 1 && ctx.Err() == nil {
+			return stop(fmt.Errorf("the last commit %s does not descend from %s, the base of this exchange's earlier ask -d, "+
+				"so the diff would show changes that are not your work; %s", head, base, movedHint))
+		}
+		return stop(err)
+	}
+	return nil
 }
 
 // diffBuilder gathers the masked copies of both sides of each changed file

@@ -412,6 +412,8 @@ func TestDiffRootQueryFailures(t *testing.T) {
 	}
 }
 
+// An ask -d that git cannot serve stops, unless -p names a plan: then it runs
+// with no diff and tells the reviewer that it did not see all of the work.
 func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
@@ -430,8 +432,8 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 				}
 			}
 			g.t.Cleanup(func() {
-				if queries != 2 {
-					g.t.Errorf("got %d root queries, want one per ask", queries)
+				if queries != 3 {
+					g.t.Errorf("got %d root queries, want one per ask -d", queries)
 				}
 			})
 		}, "as part of its working tree."},
@@ -455,13 +457,15 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 				t.Errorf("ask -d -b = %v, want it to end with %q", err, noBaseHint)
 			}
 			g.cfg.Base = ""
+			g.noWork(strings.TrimSuffix(tc.why, "."))
+			g.cfg.Plan = g.write("../plan.md", "The plan.\n")
 			a := g.ask().good(t)
 			row := builtRow(a.header)
 			if !strings.HasPrefix(row, "- "+headerNoDiff) || !strings.Contains(row, tc.why) {
 				t.Errorf("built row = %q, want the reason %q", row, tc.why)
 			}
-			if a.body != "Review the change.\n" {
-				t.Errorf("unexpected questions without an attached diff: %q", a.body)
+			if strings.Contains(a.body, changeQuestions) {
+				t.Errorf("questions about a diff that is not attached: %q", a.body)
 			}
 			if !strings.Contains(a.stderr, "parle: "+headerNoDiff) || !strings.Contains(a.stderr, tc.why) {
 				t.Errorf("stderr = %q, want the reason %q", a.stderr, tc.why)
@@ -469,12 +473,13 @@ func TestAskGoesOnWithoutADiffWhenGitCannotServe(t *testing.T) {
 			if !strings.Contains(a.header+"\n", "\n"+headerPartial+"\n") {
 				t.Errorf("the header lacks the partial-work line:\n%s", a.header)
 			}
-			if a.diff != "" || len(a.files) != 0 || g.calls("codex") != 1 {
-				t.Errorf("want one reviewer call and no diff: files %q, calls %d", a.files, g.calls("codex"))
+			if a.diff != "" || g.calls("codex") != 1 {
+				t.Errorf("want one reviewer call and no diff: calls %d", g.calls("codex"))
 			}
-			// The hint's own command, a plain ask, runs too.
-			g.cfg.Diff, g.cfg.Full = false, false
-			g.ask().good(t)
+			g.planOnly(a)
+			// The hint's own command, a plain ask with -f files, runs too.
+			g.cfg.Diff, g.cfg.Full, g.cfg.Plan = false, false, ""
+			g.ask(filepath.Join(g.work, "t.txt")).good(t)
 		})
 	}
 }
@@ -624,6 +629,9 @@ func unreadableAsNewAsTheIndex(t *testing.T, lock func(file string) (path, reaso
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(path, 0o700) })
+	// With no plan, the ask stops and names the file; with one, it runs.
+	g.noWork("Left out: d/locked.txt (" + reason + ")")
+	g.cfg.Plan = g.write("../plan.md", "The plan.\n")
 	a := g.ask()
 	if a.err != nil || !a.ran {
 		t.Fatalf("ask -d: ran=%v err=%v", a.ran, a.err)
@@ -631,6 +639,7 @@ func unreadableAsNewAsTheIndex(t *testing.T, lock func(file string) (path, reaso
 	if !strings.Contains(a.header, "- Left out: d/locked.txt ("+reason+").\n") || !strings.Contains(a.header+"\n", "\n"+headerPartial+"\n") {
 		t.Errorf("the file that parle could not check is not named:\n%s", a.header)
 	}
+	g.planOnly(a)
 }
 
 func TestRepositoryWithNoCommitDiffsAgainstTheEmptyTree(t *testing.T) {
@@ -692,6 +701,33 @@ func (g *gitEnv) stopped(want string) error {
 		g.t.Error("the ANSWER folder is no longer registered")
 	}
 	return err
+}
+
+// noWork checks that an ask -d with no plan, which could attach none of the
+// work, stops before it prints what it attached, names why, and names the
+// plain-ask recovery.
+func (g *gitEnv) noWork(why string) error {
+	g.t.Helper()
+	err := g.stopped(why)
+	const recovery = "; use a plain ask with selected -f files, or an excerpt of a file over 10 MiB"
+	if !strings.HasPrefix(err.Error(), "parle attached no diff: ") || !strings.HasSuffix(err.Error(), recovery) {
+		g.t.Errorf("ask -d = %v, want it to say that parle attached no diff and end with %q", err, recovery)
+	}
+	if s := g.stderr.String(); strings.Contains(s, "parle: attached") || strings.Contains(s, "parle: "+headerNoDiff) ||
+		strings.Contains(s, "did not attach all") {
+		g.t.Errorf("the stopped ask printed what it attached: %q", s)
+	}
+	return err
+}
+
+// planOnly checks that an ask -d that attached no diff sent the reviewer the
+// plan of ../plan.md alone, with its bytes.
+func (g *gitEnv) planOnly(a diffAsk) {
+	g.t.Helper()
+	if len(a.files) != 1 || !strings.HasSuffix(a.files[0], "/plan.md") ||
+		g.sawContent(g.t, "codex", g.calls("codex")-1, a.files[0]) != "The plan.\n" {
+		g.t.Errorf("want the plan alone, with its bytes: %q", a.files)
+	}
 }
 
 func TestGitFailureStopsTheAsk(t *testing.T) {
@@ -1061,10 +1097,13 @@ func TestTopFolderMustBeTheNearestGitEntry(t *testing.T) {
 			g.git("config", "core.worktree", worktree)
 			opened := 0
 			g.cfg.opened = func(string, fs.FileInfo) { opened++ }
+			g.noWork(headerNoDiff)
+			g.cfg.Plan = g.write("../plan.md", "The plan.\n")
 			a := g.ask().good(t)
-			if !strings.HasPrefix(builtRow(a.header), "- "+headerNoDiff) || !strings.Contains(a.header, headerPartial) || len(a.files) != 0 {
+			if !strings.HasPrefix(builtRow(a.header), "- "+headerNoDiff) || !strings.Contains(a.header, headerPartial) {
 				t.Errorf("want no diff and the partial-work line:\n%s", a.header)
 			}
+			g.planOnly(a)
 			if opened != 0 || strings.Contains(a.header+a.diff, "outside-bytes") {
 				t.Errorf("parle opened %d files of a tree that is not the checkout", opened)
 			}
@@ -1369,13 +1408,17 @@ func TestChangeInsideAMaskedValueIsNamed(t *testing.T) {
 	g.write("cfg.txt", "token = "+dummyToken+"\n")
 	g.commitAll()
 	g.write("cfg.txt", "token = "+dummyToken2+"\n")
+	// With no plan, the ask stops and names the file; with one, it runs.
+	g.noWork("Changed only inside masked values, with no line in the diff: cfg.txt")
+	g.cfg.Plan = g.write("../plan.md", "The plan.\n")
 	a := g.ask().good(t)
 	if !strings.Contains(a.header, "- Changed only inside masked values, with no line in the diff: cfg.txt.\n") {
 		t.Errorf("the header does not name the file:\n%s", a.header)
 	}
-	if strings.Contains(a.header, "no checked file is new or differs") || len(a.files) != 0 {
-		t.Errorf("the header calls the tree clean, or a diff was staged:\n%s", a.header)
+	if strings.Contains(a.header, "no checked file is new or differs") {
+		t.Errorf("the header calls the tree clean:\n%s", a.header)
 	}
+	g.planOnly(a)
 }
 
 func TestDiffAboveTheLimitStopsTheAsk(t *testing.T) {
@@ -1439,11 +1482,17 @@ func TestFileAboveTheLimitIsLeftOutAndNamed(t *testing.T) {
 			t.Errorf("the header lacks the partial-work line, or names an unchanged file:\n%s", a.header)
 		}
 	}
+	// With large files alone and no plan, the ask stops and names them; with
+	// a plan, it runs.
+	g.noWork(strings.TrimSuffix(wantLeft, "."))
+	g.cfg.Plan = g.write("../plan.md", "The plan.\n")
 	a := g.ask().good(t)
 	check(a)
-	if strings.Contains(a.header, "no checked file is new or differs") || len(a.files) != 0 {
-		t.Errorf("with large files alone, a diff was staged or the tree is called clean:\n%s", a.header)
+	if strings.Contains(a.header, "no checked file is new or differs") {
+		t.Errorf("with large files alone, the tree is called clean:\n%s", a.header)
 	}
+	g.planOnly(a)
+	g.cfg.Plan = ""
 	g.write("small.txt", "new\n")
 	b := g.ask().good(t)
 	check(b)
@@ -2123,9 +2172,10 @@ func TestDiffTextNamesNoFramework(t *testing.T) {
 	word := regexp.MustCompile(frameworkWord.String() + `|\bACs?[0-9]*\b`)
 	r := &review{noDiff: "x.", partial: true, maskedOnly: []string{"m"}, left: []leftOut{{"l", tooLarge}}}
 	texts := append(r.rows(), (&review{diff: []byte("d"), top: "/t", base: "the last commit c"}).rows()...)
-	texts = append(texts, headerBuilt, headerNoDiff, headerPartial, notChecked)
-	// The real lines of two asks: one with a diff and a left-out entry, and
-	// one that git cannot serve. The test's own folder names are no part.
+	texts = append(texts, headerBuilt, headerNoDiff, headerPartial, notChecked, noWorkHint, movedHint, orphanHint)
+	// The real lines of three asks: one with a diff and a left-out entry, and
+	// two that git cannot serve, one with no plan and one with a plan. The
+	// test's own folder names are no part.
 	g := newGitEnv(t)
 	g.write("t.txt", "changed\n")
 	if err := os.Symlink("t.txt", filepath.Join(g.work, "link")); err != nil {
@@ -2133,16 +2183,21 @@ func TestDiffTextNamesNoFramework(t *testing.T) {
 	}
 	a := g.ask().good(t)
 	g.cfg.Dir = t.TempDir()
+	c := g.ask()
+	if c.err == nil || c.ran {
+		t.Fatalf("an ask -d with no diff and no plan ran: %v", c.err)
+	}
+	g.cfg.Plan = g.write("../plan.md", "The plan.\n")
 	b := g.ask().good(t)
 	if !strings.Contains(a.stderr, "parle: attached") || !strings.Contains(a.stderr, "parle: Left out: ") || !strings.Contains(b.stderr, "parle: "+headerNoDiff) {
 		t.Fatalf("the asks did not print the lines to check:\n%s\n%s", a.stderr, b.stderr)
 	}
-	real := a.stderr + a.header + b.stderr + b.header
+	real := a.stderr + a.header + b.stderr + b.header + c.err.Error() + "\n"
 	for _, dir := range []string{realPath(t, g.root), g.root, realPath(t, g.cfg.Dir), g.cfg.Dir} {
 		real = strings.ReplaceAll(real, dir, "DIR")
 	}
 	for line := range strings.Lines(real) {
-		if strings.HasPrefix(line, "parle: ") || strings.HasPrefix(line, "- ") {
+		if strings.HasPrefix(line, "parle: ") || strings.HasPrefix(line, "- ") || strings.HasPrefix(line, headerNoDiff) {
 			texts = append(texts, line)
 		}
 	}

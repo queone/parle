@@ -39,6 +39,12 @@ func memEnvOn(t *testing.T, e *fakeEnv) *memEnv {
 	t.Helper()
 	m := &memEnv{fakeEnv: e, t: t, stderr: &bytes.Buffer{}, caller: mustCaller(t, "claude:m1")}
 	m.cfg.Diff = true
+	// An ask -d that attaches no diff runs only with a plan, and most of these
+	// tests run outside a git working tree. The plan sits outside the work
+	// folder, so no diff holds it.
+	if m.cfg.Plan == "" {
+		m.cfg.Plan = putFile(t, filepath.Join(filepath.Dir(e.work), "plan.md"), "The plan.\n")
+	}
 	m.cfg.Asks = 50
 	m.cfg.Stderr = m.stderr
 	m.dir = claudeDir(e, e.work)

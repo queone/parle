@@ -89,7 +89,10 @@ model, tokens, and time.
    joins the captured files as `review/changes.diff`. The header lists each entry that parle left out and
    the resolved commit when the caller selects a base with `-b REV` or `--base REV`. Every diff has a 100 MiB
    source read limit across old blobs, disk copies, and timestamp checks. An unavailable tree stops an explicit-base ask.
-   With the default base the ask can proceed without a diff. It stops when a git call fails, at the source read
+   With the default base the ask can proceed without a diff only when `-p` names a plan or the tree is clean;
+   an ask that could attach none of the work otherwise stops and names a plain ask with `-f` files. It stops
+   when the last commit does not descend from the base of the exchange's earlier `ask -d`, and names `-b HEAD`,
+   `-b REV`, or on a branch with no commit `parle end`. It stops when a git call fails, at the source read
    limit's first overflow, when the diff passes 10 MiB, when building it takes more than 60 seconds, or
    when the top folder is replaced.
    The error of an explicit base that git cannot serve says to ask without `-d`, `-b` and `--full`; a base that
@@ -314,8 +317,13 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - The diff also leaves out files that git is told to skip. It names on stderr and in the header each symlink,
   nested repository, unreadable file, and file above 10 MiB that it leaves out.
 - stderr names what parle attached before the reviewer starts, with each new file in the diff.
-- With the default base, the review runs with no diff, and the header says why, on a clean tree, outside a git
-  working tree, and without git on `PATH`.
+- With the default base, the review runs with no diff, and the header says why, on a clean tree. Outside a git
+  working tree, without git 2.45 or newer on `PATH`, or when every changed file is left out or changed only
+  inside masked values, it runs with no diff only with `-p`; without `-p`, the ask stops before it prints what
+  it attached, counts no ask, starts no reviewer, and names each left-out file.
+- A later `ask -d` or `--full` stops when the last commit does not descend from the exchange's earlier base,
+  as after a reset to other history or a rebase. The error names `-b HEAD`, and `-b REV` with the commit the
+  work starts from, which later asks reuse. On a branch with no commit, it names `parle end`.
 - Checking timestamps or rereading files in a restored checkout can exhaust the 100 MiB source read limit even
   for a small diff.
 - Commit, stash, or ignore the work that the review does not cover.

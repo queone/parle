@@ -4,6 +4,32 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.46.0
+
+Decisions:
+- This reopens the v0.18.0 decision that the review runs with no diff outside a working tree, without git,
+  and with a git older than 2.45, by the Director. An `ask -d` that could attach none of the work now stops,
+  names each file it left out and its reason, and names a plain ask with `-f` files. With `-p` and no `-b`,
+  it still runs with no diff, since the plan is evidence of its own. A clean tree still runs.
+- This closes the v0.35.0 moved-`HEAD` risk. A later `ask -d` or `--full` stops when the last commit does not
+  descend from the base of the exchange's earlier `ask -d`, as after a reset or rebase. The error names
+  `-b HEAD`, and `-b REV` with the commit the work starts from, which later asks reuse; on a branch with no
+  commit, it names `parle end`.
+- Both stops come before parle prints what it attached. They count no ask, start no reviewer, and leave the
+  kept copies and record as they are.
+- The check runs only when the base comes from the exchange: the kept copies or the `--full` record. The
+  default last commit and `-b` need none.
+- No flag overrides either stop, by the Director.
+- The guide's word cap rises from 1,340 to 1,390 for the two stops.
+- Keeping an undelivered answer until a reviewer is about to write a new one became a plan idea of its own,
+  by the Director.
+
+Risks:
+- A partial diff still runs, with its warning to the reviewer and on stderr.
+- The v0.35.0 risk that a file back at its base content shows no change under `--full` stands.
+- With `-b`, a diverged base can still show reversed changes; the caller chose it.
+- Each ask with a kept base costs two more git calls.
+
 ## v0.45.0
 
 Decisions:
@@ -289,7 +315,8 @@ Decisions:
 
 Risks:
 - A caller who moves `HEAD` to other history inside an exchange, by a branch switch, reset, rebase, or pull,
-  gets a `--full` diff against the old base, which can show reversed changes. `-b HEAD` starts from the new one.
+  gets a `--full` diff against the old base, which can show reversed changes. `-b HEAD` starts from the new one
+  (replaced in v0.46.0).
 - When the kept base is behind the last commit and a file goes back to the base's content, `--full` shows no
   change for that file. `-b HEAD` shows the revert.
 - parle does not defend against a writer in the caller's state folder, or against a working tree replaced at
@@ -552,7 +579,8 @@ Decisions:
 - With that date, git never rereads a file through a clean filter that the configuration names.
 - parle compares the bytes itself for each tracked file that is as new as git's index.
 - parle walks to each file through folder handles, and follows no symlink.
-- The review runs with no diff on a clean tree, outside a working tree, without git, and with a git older than 2.45.
+- The review runs with no diff on a clean tree, outside a working tree, without git, and with a git older than 2.45
+  (replaced in v0.46.0).
 - The ask stops when a git call fails, when the diff passes 10 MiB, or when the build passes 60 seconds
   (Director, 2026-12-10).
 - The ask also stops when the top folder is replaced during the build.

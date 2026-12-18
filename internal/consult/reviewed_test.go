@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -166,7 +167,8 @@ func TestKeptCopiesLeaveGitAloneAndOutliveOtherAsks(t *testing.T) {
 	}
 
 	// None of these asks changes the kept copies: one whose reviewer fails,
-	// a plain one, and one that compares no working tree.
+	// a plain one, and two that compare no working tree, one with no plan,
+	// which stops, and one with a plan.
 	g.write("new.txt", "new-2\n")
 	g.setenv("FAKE_FAIL_CODEX", "1")
 	if a := g.ask(); a.err == nil {
@@ -177,7 +179,18 @@ func TestKeptCopiesLeaveGitAloneAndOutliveOtherAsks(t *testing.T) {
 	g.ask().good(t)
 	g.cfg.Diff = true
 	g.setenv("FAKE_GIT_VERSION", "2.44.9")
-	g.ask().noDiff(t, "git 2.44.9 is older than")
+	copies := g.keptFiles()
+	if a := g.ask(); a.err == nil || a.ran || !strings.Contains(a.err.Error(), "git 2.44.9 is older than") {
+		t.Fatalf("an ask -d that git cannot serve, with no plan: ran=%v err=%v", a.ran, a.err)
+	}
+	if !maps.Equal(g.keptFiles(), copies) {
+		t.Error("an ask -d that could attach none of the work changed the kept copies or the record")
+	}
+	g.cfg.Plan = g.write("../plan.md", "The plan.\n")
+	plan := g.ask()
+	plan.noDiff(t, "git 2.44.9 is older than")
+	g.planOnly(plan)
+	g.cfg.Plan = ""
 	g.setenv("FAKE_GIT_VERSION", "")
 	if now, err := os.ReadFile(filepath.Join(g.reviewedPath(), reviewedIndex)); err != nil || !bytes.Equal(now, kept) {
 		t.Errorf("an ask that delivered no compared diff changed the kept copies: %v\n%s\n%s", err, kept, now)
@@ -524,8 +537,13 @@ func TestUnusableKeptCopiesStopTheAsk(t *testing.T) {
 			if isLimit(a.err) || len(g.tempFolders()) != 0 {
 				t.Errorf("the stop is an exchange limit, or temp folders remain: %v %q", a.err, g.tempFolders())
 			}
-			// --full reads no kept copy, sends the full diff, and keeps new copies.
+			// --full reads no kept copy, sends the full diff, and keeps new
+			// copies. Where a.txt is a symlink now, the diff leaves it out and
+			// holds no file, so the asks from here run only with a plan.
 			g.cfg.Full = true
+			if strings.Contains(name, "symlink") {
+				g.cfg.Plan = g.write("../plan.md", "The plan.\n")
+			}
 			b := g.ask().good(t)
 			if (section(b.diff, "a.txt") == "" && !strings.Contains(b.header, "a.txt (a symlink)")) || strings.Contains(builtRow(b.header), "parle kept") {
 				t.Errorf("--full did not send the full diff:\n%s\n%s", b.header, b.diff)
@@ -758,4 +776,157 @@ func TestKeptCopiesAreMaskedAndFollowTheFileOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.ask().noDiff(t, "no checked file is new or differs from the copies that parle kept")
+}
+
+// The recoveries that a stop on moved history names, written out here so a
+// change to the error's own text cannot pass unseen.
+const (
+	movedRecovery = "; run parle ask -d -b HEAD to compare with the last commit, or parle ask -d -b REV with the commit " +
+		"your work starts from, which later asks of this exchange reuse"
+	orphanRecovery = "; run parle end, then parle ask -d"
+)
+
+// keptFiles is each file below the caller's kept copies, record included, by
+// path, with its bytes.
+func (g *gitEnv) keptFiles() map[string]string {
+	g.t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(g.reviewedPath(), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		files[path] = string(data)
+		return err
+	})
+	if err != nil || len(files) < 2 {
+		g.t.Fatalf("cannot read the kept copies and record: %v, %d files", err, len(files))
+	}
+	return files
+}
+
+// movedStop checks that an ask -d stops on a last commit that does not
+// descend from the exchange's base: no reviewer starts, no ask is counted,
+// nothing about the diff is printed, the kept copies and record keep their
+// bytes, and the error holds want and ends with recovery.
+func (g *gitEnv) movedStop(want, recovery string) {
+	g.t.Helper()
+	calls, asks, before := g.calls("codex"), g.asks(), g.keptFiles()
+	a := g.ask()
+	if a.err == nil || a.ran || g.calls("codex") != calls || g.asks() != asks ||
+		!strings.Contains(a.err.Error(), want) || !strings.HasSuffix(a.err.Error(), recovery) {
+		g.t.Fatalf("ask -d: ran=%v, %d asks counted, err=%v, want a stop with %q that ends with %q", a.ran, g.asks(), a.err, want, recovery)
+	}
+	if isLimit(a.err) || len(g.tempFolders()) != 0 || strings.Contains(a.stderr, "parle: attached") {
+		g.t.Errorf("the stop is an exchange limit, left temp folders, or printed what it attached: %v %q %q", a.err, g.tempFolders(), a.stderr)
+	}
+	if now := g.keptFiles(); !maps.Equal(now, before) || exists(filepath.Join(g.cfg.callerDir(g.caller), reviewedStale)) {
+		g.t.Error("the stop changed the kept copies or the record")
+	}
+}
+
+// An ask -d whose last commit no longer descends from the exchange's base, as
+// after a reset to other history, stops; so does --full, which reads the base
+// in the record. -b HEAD compares with the last commit, and later asks of the
+// exchange compare with the copies that it kept.
+func TestMovedHeadStopsTheAsk(t *testing.T) {
+	t.Parallel()
+	g := newGitEnv(t)
+	start := g.git("rev-parse", "HEAD")
+	g.write("a.txt", "a-old\n")
+	g.commitAll()
+	g.write("a.txt", "a-new\n")
+	g.ask().good(t)
+	g.git("reset", "-q", start)
+	g.write("other.txt", "other\n")
+	g.git("add", "other.txt")
+	g.git("commit", "-q", "-m", "other")
+	head := g.git("rev-parse", "HEAD")
+	want := "the last commit " + head + " does not descend from "
+	g.movedStop(want, movedRecovery)
+	g.cfg.Full = true
+	g.movedStop(want, movedRecovery)
+	g.cfg.Full = false
+	g.cfg.Base = "HEAD"
+	a := g.ask().good(t)
+	if !strings.Contains(builtRow(a.header), "the caller's chosen commit "+head) || !hasLines(section(a.diff, "a.txt"), "+a-new") ||
+		section(a.diff, "other.txt") != "" {
+		t.Errorf("-b HEAD did not compare with the last commit:\n%s\n%s", a.header, a.diff)
+	}
+	g.cfg.Base = ""
+	g.write("a.txt", "a-newer\n")
+	b := g.ask().good(t)
+	if !hasLines(section(b.diff, "a.txt"), "-a-new", "+a-newer") || strings.Count(b.diff, "diff --git ") != 1 {
+		t.Errorf("the next ask -d does not compare with the copies that -b HEAD kept:\n%s", b.diff)
+	}
+}
+
+// After a rebase rewrites the exchange's base and the work is committed on
+// top, the ask stops; -b with the new commit that the work starts from
+// attaches the committed edit, and the next plain ask -d reuses that base.
+func TestRebasedBaseRecoversWithTheCommitTheWorkStartsFrom(t *testing.T) {
+	t.Parallel()
+	g := newGitEnv(t)
+	g.write("up.txt", "up-1\n")
+	g.commitAll()
+	g.write("a.txt", "a-new\n")
+	g.ask().good(t)
+	g.write("up.txt", "up-2\n")
+	g.git("add", "up.txt")
+	g.git("commit", "-q", "--amend", "-m", "upstream")
+	base := g.git("rev-parse", "HEAD")
+	g.git("add", "a.txt")
+	g.git("commit", "-q", "-m", "work")
+	g.movedStop(" does not descend from ", movedRecovery)
+	g.cfg.Base = base
+	a := g.ask().good(t)
+	if !hasLines(section(a.diff, "a.txt"), "+a-new") || section(a.diff, "up.txt") != "" {
+		t.Errorf("-b with the new base did not attach the committed edit alone:\n%s", a.diff)
+	}
+	g.cfg.Base = ""
+	g.write("a.txt", "a-newer\n")
+	b := g.ask().good(t)
+	if !hasLines(section(b.diff, "a.txt"), "-a-new", "+a-newer") || !strings.Contains(builtRow(b.header), "the commit "+base) {
+		t.Errorf("the next ask -d does not reuse the chosen base:\n%s\n%s", b.header, b.diff)
+	}
+}
+
+// A branch with no commit stops the ask and names parle end; after parle end,
+// an ask -d compares with the empty tree.
+func TestOrphanBranchStopsTheAsk(t *testing.T) {
+	t.Parallel()
+	g := newGitEnv(t)
+	g.write("a.txt", "a-new\n")
+	g.ask().good(t)
+	g.git("checkout", "-q", "--orphan", "fresh")
+	g.movedStop("the branch has no commit", orphanRecovery)
+	if err := End(g.cfg, g.caller, false); err != nil {
+		t.Fatal(err)
+	}
+	a := g.ask().good(t)
+	if !hasLines(section(a.diff, "a.txt"), "+a-new") || !strings.Contains(builtRow(a.header), "the empty tree") {
+		t.Errorf("after parle end, the ask did not compare with the empty tree:\n%s\n%s", a.header, a.diff)
+	}
+}
+
+// A new commit on top of the exchange's base runs as before: the diff holds
+// the edits since the last ask.
+func TestNewCommitOnTopRunsAsBefore(t *testing.T) {
+	t.Parallel()
+	g := newGitEnv(t)
+	g.write("a.txt", "a-old\n")
+	g.commitAll()
+	g.write("a.txt", "a-new\n")
+	g.ask().good(t)
+	g.commitAll()
+	g.write("a.txt", "a-newer\n")
+	b := g.ask().good(t)
+	if !hasLines(section(b.diff, "a.txt"), "-a-new", "+a-newer") {
+		t.Errorf("the later diff does not hold the edit since the last ask:\n%s", b.diff)
+	}
+	// --full compares with the exchange's base, not the new commit.
+	g.cfg.Full = true
+	if c := g.ask().good(t); !hasLines(section(c.diff, "a.txt"), "-a-old", "+a-newer") {
+		t.Errorf("--full does not compare with the exchange's base:\n%s", c.diff)
+	}
 }
