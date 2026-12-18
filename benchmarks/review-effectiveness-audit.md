@@ -12,7 +12,7 @@ recommendations are the standing goals in `arch.md` Product Direction.
 | 2. Blank reviews | A blank answer fails the ask (v0.36.0) and a blank saved answer too (v0.38.0); a good answer stays until delivered (v0.42.1-v0.43.0) | Nothing |
 | 3. Disprove findings | The request order in the guide (v0.42.0); the proposed question wording, tried and kept out (v0.37.1) | A sharper change question and a finding format: IE42 |
 | 4. Find the right command | Workflow first in the guide (v0.40.0); help per command from one synopsis (v0.37.0); a 118-word note and a one-line report (v0.44.0); the guide cut to its repeats under AOES and capped at 1,340 words (v0.45.0) | Nothing planned |
-| 5. Code easy to verify | Question choice, delivery and base choice each in a function of their own (v0.44.1) | Command-level tests against real attachments and recovery: IE46 |
+| 5. Code easy to verify | Question choice, delivery and base choice each in a function of their own (v0.44.1); a test that runs the guide's commands and checks what the reviewer gets (v0.47.1) | Nothing |
 
 `v0.34.1` (`feb5967`), 2026-12-17. **Optimize for time to an accurate, checked review.**
 Clearer instructions can prevent a review against the wrong commit. An output check can

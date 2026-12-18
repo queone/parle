@@ -4,6 +4,19 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.47.1
+
+Decisions:
+- One test runs the guide's workflow through the command line, in two exchanges within the ask limit, and
+  checks what a Codex reviewer received at each ask: files, diff, question blocks and answer. It found parle
+  doing what the guide says at every step, so no production code or guide text changed, by the Director.
+- The test hides only the blob IDs of a diff, and accepts `a/` or `b/` as the old side of a file header.
+
+Risks:
+- parle's diff of a new file opens with `b/FILE b/FILE`, where git writes `a/FILE b/FILE`. This predates the
+  test, and the guide promises neither.
+- What a Claude reviewer receives is not checked this way, since its fake does not run in the shared folder.
+
 ## v0.47.0
 
 Decisions:

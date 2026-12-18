@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.47.1 | AC69 Test the guide's commands against what the reviewer gets |
 | 0.47.0 | AC68 Keep an undelivered answer until an ask tries to start a reviewer |
 | 0.46.0 | AC67 Stop ask -d on a moved HEAD or when it can attach none of the work |
 | 0.45.0 | AC66 Bring parle guide in line with AOES and cap it; add audit status |

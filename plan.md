@@ -32,9 +32,3 @@ Highest IE number used: 47
   - Left: ask each finding to name its trigger, path, line and effect, and the diff side, or quote the
     clause when the finding is about text alone.
   - Source: point 3 of `benchmarks/review-effectiveness-audit.md`.
-
-- IE46: Test each command that the guide documents against what parle really does.
-  - Today wording tests check the guide's text; no test runs its commands and checks the result.
-  - Run each documented form, such as `ask -p`, `ask -d`, `ask -d --full` and `-b REV`, and check the
-    files attached, the questions added, and the recovery after a failed ask or a revert.
-  - Source: point 5 of `benchmarks/review-effectiveness-audit.md`.
