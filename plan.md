@@ -17,6 +17,11 @@ Highest IE number used: 47
     relevant assertion catch or miss?"
   - Evidence: all 12 reviews of one frozen case missed a High cleanup defect; see
     `benchmarks/govna-release-safety/runs/2026-12-14/serial/assessment.md`.
+  - Decide the question on more than one case. Trial: five small past changes with known test gaps,
+    one review per wording each, in fresh sessions and random order. Fix a scoring rule before any
+    review, and apply it blind to both answers; it settles a gain on one gap against a loss on another.
+    The new wording wins a case when it scores higher. Five wins of five adopt it; any other result
+    keeps the current question.
 
 ### Open
 
@@ -24,11 +29,3 @@ Highest IE number used: 47
   flagged the plan's size. Remove the question if it flags a plan that the Director judges right
   for its fault or gain. Close this idea, and keep the question, after 10 plan reviews with no
   false flag. Evidence: `benchmarks/plan-size/`.
-
-- IE42: Finish making the review questions more precise.
-  - Done: the guide's request order (v0.42.0) and the plan-size question (v0.39.0).
-  - Left: the change question still reads "Can each test fail?". IE34's proposed wording lost on one
-    frozen case; decide it on more than one case.
-  - Left: ask each finding to name its trigger, path, line and effect, and the diff side, or quote the
-    clause when the finding is about text alone.
-  - Source: point 3 of `benchmarks/review-effectiveness-audit.md`.

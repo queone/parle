@@ -77,7 +77,8 @@ model, tokens, and time.
    With an attached diff, a change review asks whether each test can fail and which behaviors the original request did not name.
    parle adds each of these two sets of questions once in an exchange; see Behavior, Exchanges.
    Every request with an attached diff asks the reviewer to mark as pre-existing each finding that the change
-   did not introduce or expose, where the change is all of the work under review.
+   did not introduce or expose, where the change is all of the work under review, and to name the side,
+   old or new, of each diff line number that a finding cites.
    With `ask -d`, parle then builds the diff of the working tree itself, after the budget check. It asks git only for the list of changed and untracked files and for the stored copy of each one, reads
    the files on disk through the top folder so that no path leads outside it, masks both sides, and has git compare
    the masked copies in a temp folder, with no configuration. git lists the changes from a private copy of its

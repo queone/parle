@@ -4,6 +4,19 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.48.0
+
+Decisions:
+- Rule 3 asks each finding for what triggers the defect, and asks a finding about text alone to quote the
+  clause. Every request carries it.
+- The sentence that asks a finding to name the diff side, old or new, of a line number it cites goes with the
+  pre-existing mark, so only a request with an attached diff carries it.
+- The change question "Can each test fail?" stays, as v0.37.1 decided, by the Director. The proposed wording
+  is decided only by a trial on five past changes, and adopted only if it wins all five.
+
+Risks:
+- No check confirms that a reviewer follows the new format.
+
 ## v0.47.1
 
 Decisions:

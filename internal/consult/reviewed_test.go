@@ -99,6 +99,10 @@ func TestLaterDiffHoldsOnlyTheEditsSinceTheLastAsk(t *testing.T) {
 			if !strings.Contains(first.body, questions) || second.body != "Review the change.\n\n\n"+wantPreExisting {
 				t.Errorf("the first request lacks the test and behavior questions, or the second holds more than the pre-existing mark: %q", second.body)
 			}
+			if !strings.Contains(first.body, wantPreExisting) || !strings.HasSuffix(first.header+"\n", wantRules) ||
+				!strings.HasSuffix(second.header+"\n", wantRules) {
+				t.Errorf("an ask -d request lacks the review rules or the pre-existing mark:\n%s\n%q\n%s", first.header, first.body, second.header)
+			}
 
 			// parle end clears the exchange, and the next diff is full again.
 			if err := End(g.cfg, g.caller, false); err != nil {

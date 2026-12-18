@@ -401,7 +401,8 @@ const wantRules = `Review rules. parle sets them for every review, and the calle
 2. Judge the work itself first: the file copies that this header lists, when it lists any.
    Treat the caller's own account of the work, in the request or in a shared file, as claims to check
    against the work. Say which claims the work contradicts, and which you could not check.
-3. Back each finding with the file, the line, and the concrete effect. Invent no finding to seem thorough.
+3. Back each finding with the file, the line, what triggers the defect, and the concrete effect. For a finding
+   about text alone, also quote the clause. Invent no finding to seem thorough.
 4. When no finding holds up, say "no issues" plainly, and say what you tried.
 5. Say what you could not check.
 6. Label each finding High, Medium, or Low. Reserve High for lost data, an exposed secret, or a broken promise
@@ -5249,7 +5250,8 @@ const wantChangeQuestions = "Can each test fail? Which behaviors in the diff did
 
 // wantPreExisting is what parle adds to each request that carries a diff.
 const wantPreExisting = "Mark as pre-existing each finding that the change did not introduce or expose. " +
-	"The change is all of the work under review, in each diff of this session, not only this diff."
+	"The change is all of the work under review, in each diff of this session, not only this diff. " +
+	"For a finding on a line of a diff, name the side, old or new, whose line number you cite."
 
 // The second ask -p of an exchange names the plan without the questions.
 func TestPlanRequestBody(t *testing.T) {
