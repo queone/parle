@@ -4,6 +4,31 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.44.0
+
+Decisions:
+- The caller's report leads with the outcome and a line per finding, and ends with one line of facts, with
+  " · " between its parts and no period, by the Director. Three sentences of facts at the start made each
+  report wordy, and callers worded the settings sentence differently each time.
+- The line labels its two times `call` and `exchange`. This replaces the v0.33.0 rule that the time since
+  the first ask gets a sentence of its own; the labels still keep a reader from taking the total for the
+  reviewer's time.
+- The line marks no setting as requested, by the Director. The guide says once that effort is always
+  requested, and so is a Codex model, so most lines would need two marks.
+- Times round to the second, by the Director, so the line fits the guide's 92 columns.
+- An unlabeled count follows Low only when it is above zero.
+- The note after each answer shrinks from 165 words to at most 120, and its template stands on a line of its
+  own, so callers copy it whole. This closes the deferred idea to shorten the note.
+- This part shipped with no matched-case trial, by the Director.
+- `arch.md` Product Direction states five standing goals, from the December 17 review-effectiveness audit, by
+  the Director. The audit was never committed and was lost, and later work drifted from it; it is restored
+  to `benchmarks/`.
+
+Risks:
+- Two lines of the note do not start with `parle: `. A tool that expects that prefix on each stderr line
+  breaks.
+- No run shows that callers now write the shorter report.
+
 ## v0.43.3
 
 Decisions:

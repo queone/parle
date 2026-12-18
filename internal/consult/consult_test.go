@@ -2198,6 +2198,15 @@ func TestHeldLockRefusesAskAndEndAndSweepSkips(t *testing.T) {
 	}
 }
 
+// The note follows every answer, so its length is a cost on each ask; it was
+// 165 words before the one-line report.
+func TestAnswerGuidanceStaysShort(t *testing.T) {
+	t.Parallel()
+	if n := len(strings.Fields(reminder)); n > 120 {
+		t.Errorf("the answer guidance holds %d words, want at most 120", n)
+	}
+}
+
 func TestAnswerGuidanceFollowsEachSuccessfulAsk(t *testing.T) {
 	t.Parallel()
 	e := newFakeEnv(t)
@@ -6356,7 +6365,8 @@ func checkAskAndEndState(t *testing.T, reviewer string, file bool) {
 			t.Fatalf("expected removal of %s: %v", path, err)
 		}
 	}
-	if strings.Count(notes.String(), "parle: answered by "+reviewer) != 2 || strings.Count(notes.String(), "\n") != 4 ||
+	// Each ask prints the answered-by line and the note, which spans lines.
+	if strings.Count(notes.String(), "parle: answered by "+reviewer) != 2 || strings.Count(notes.String(), "\n") != 2*(2+strings.Count(reminder, "\n")) ||
 		strings.Count(out.String(), "\n") != 3 || !strings.Contains(out.String(), "and used 2 asks") {
 		t.Fatalf("stdout %q, stderr %q", &out, &notes)
 	}

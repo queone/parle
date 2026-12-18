@@ -1321,11 +1321,13 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if !strings.Contains(errOut, "parle: answered by codex; model requested \"gpt-6.2-astra\"; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
-		!strings.Contains(errOut, "Start with REVIEWER MODEL EFFORT reported <H> High, <M> Medium, <L> Low in TIME on its final review.") ||
-		!strings.Contains(errOut, "Use the actual counts, and for TIME the time that the final call took. Give the time since the first ask in a sentence of its own, since it holds your work between asks.") ||
-		!strings.Contains(errOut, "Use 'reported no findings' only for a complete review") ||
-		strings.Contains(errOut, "PARLE_") || strings.Contains(errOut, "econds") ||
-		!strings.Contains(errOut, "Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed.") {
+		!strings.Contains(errOut, "with no period:\nREVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · call CALL · exchange TOTAL\n") ||
+		!strings.Contains(errOut, "the outcome, a line per finding (what was wrong, and what changed or why it stays open), then, for the final review only,") ||
+		!strings.Contains(errOut, "Take both times from the last answered by line, to the second.") ||
+		!strings.Contains(errOut, "Add ', <U> unlabeled' after Low if any; never guess a label.") ||
+		!strings.Contains(errOut, "'no findings' only for a complete review with none of any kind.") ||
+		strings.Contains(errOut, "Start with REVIEWER") || strings.Contains(errOut, "sentence of its own") ||
+		strings.Contains(errOut, "PARLE_") || strings.Contains(errOut, "econds") {
 		t.Errorf("stderr lacks the answer guidance: %q", errOut)
 	}
 	devNull, err := os.Open(os.DevNull)
@@ -1464,18 +1466,24 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"parle adds these questions once in an exchange, until an ask -p gets its answer.",
 		"If the last round still finds a High, stop and ask in that report whether to continue.",
 		"List every unresolved finding.", "Then run parle end.",
-		"Use the final reviewer's name, model and effort, and the time\n  that the final call took.",
-		"codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 0m 47.530s\n    on its final review.",
-		"codex gpt-6.2-astra high reported no findings in 0m 47.530s\n    on its final review.",
-		"Give the time since the first ask in a sentence of its own. It holds your work\n  between asks.",
-		"The exchange took 9m 43.000s since the first ask.",
-		"Identify requested-only settings in the next sentence.",
-		"Count unlabeled findings separately. Never guess a label.",
-		"Use one line per finding. Say what was wrong and what changed.",
+		"Give your user one report. Lead with the outcome. Then use one line per finding.",
+		"End with one line on the final review alone, with no period.",
+		"\n    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s\n",
+		"\n    claude claude-opus-5-5 high · no findings · call 0m 48s · exchange 9m 43s\n",
+		"Take both from the last answered by line, rounded to the second.",
+		"Effort is always the requested setting, and so is a Codex model.",
+		"Count unlabeled findings separately, as \", 2 unlabeled\" after Low, and only when\n  there are any. Never guess a label.",
+		"Identify failed or incomplete reviews.",
 		"stdout", "stderr", "Exit status 3", "not a failure", "does not authorize another exchange",
 	} {
 		if !strings.Contains(guide, part) {
 			t.Errorf("guide lacks %q", part)
+		}
+	}
+	// The one-line report replaced the three-sentence report.
+	for _, gone := range []string{"sentence of its own", "requested-only", "The exchange took"} {
+		if strings.Contains(guide, gone) {
+			t.Errorf("guide still holds %q", gone)
 		}
 	}
 	// The order of a request; it replaced a line that only marked settled items.

@@ -955,16 +955,16 @@ func (c *capture) stage(scratch string) error {
 	return nil
 }
 
-// reminder is the answer-handling line printed after each successful ask.
-const reminder = "parle: address every point: apply it, explain the disagreement, or bring it to your user as a decision; " +
-	"ask again only to send revisions or clarify a finding; finish with one report to your user that attributes " +
-	"the reviewer's final answer and lists every unresolved finding. Start with REVIEWER MODEL EFFORT reported " +
-	"<H> High, <M> Medium, <L> Low in TIME on its final review. Use the actual counts, and for TIME the time that the final call took. " +
-	"Give the time since the first ask in a sentence of its own, since it holds your work between asks. " +
-	"Use 'reported no findings' only for a complete review with no findings of any kind. " +
-	"Say 'unknown model' when needed and identify requested-only settings in the next sentence. " +
-	"Count unlabeled findings separately without guessing their labels. Use one line per finding to say what was wrong and what changed. " +
-	"If you left a finding open or disagreed, give the reason on that line. Then run parle end."
+// reminder is the answer-handling note printed after each successful ask. Its
+// report template stands on a line of its own, so callers copy it whole.
+const reminder = "parle: address every point: apply it, explain why you disagree, or ask your user to decide. " +
+	"Ask again only to send revisions or clarify a finding. Then report to your user: the outcome, " +
+	"a line per finding (what was wrong, and what changed or why it stays open), then, for the final review only, with no period:\n" +
+	"REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · call CALL · exchange TOTAL\n" +
+	"Take both times from the last answered by line, to the second. " +
+	"Add ', <U> unlabeled' after Low if any; never guess a label. " +
+	"Write 'unknown model' when needed; 'no findings' only for a complete review with none of any kind. " +
+	"Then run parle end."
 
 // lock takes the caller's lock without waiting, so overlapping calls for one
 // caller fail at once.

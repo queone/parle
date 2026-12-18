@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.43.3"
+const programVersion = "0.44.0"
 
 const programName = "parle"
 
@@ -219,21 +219,20 @@ Handling the answer
   the risk and its trigger. Within the round limit, use plain ask for one
   unresolved question, or ask -d for a specific fix.
 
-  Give your user one report. Use the final reviewer's name, model and effort, and the time
-  that the final call took. For example,
-    codex gpt-6.2-astra high reported 1 High, 2 Medium, 0 Low in 0m 47.530s
-    on its final review.
-    codex gpt-6.2-astra high reported no findings in 0m 47.530s
-    on its final review.
-  Give the time since the first ask in a sentence of its own. It holds your work
-  between asks. For example,
-    The exchange took 9m 43.000s since the first ask.
-  Use the same format for claude. Say "unknown model" when no model is available.
-  Identify requested-only settings in the next sentence. Use "no findings" only for a
-  complete review with no findings of any kind. Identify failed or incomplete reviews.
-  Count unlabeled findings separately. Never guess a label.
-  Use one line per finding. Say what was wrong and what changed.
-  List every unresolved finding. Explain any disagreement or open item on its line.
+  Give your user one report. Lead with the outcome. Then use one line per finding.
+  Say what was wrong and what changed. List every unresolved finding. Explain any
+  disagreement or open item on its line. Identify failed or incomplete reviews.
+  End with one line on the final review alone, with no period. For example,
+    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s
+    claude claude-opus-5-5 high · no findings · call 0m 48s · exchange 9m 43s
+  Give the final reviewer's name, model and effort. Call is the time that the final
+  call took. Exchange is the time since the first ask, which holds your work between
+  asks. Take both from the last answered by line, rounded to the second.
+  Effort is always the requested setting, and so is a Codex model.
+  Say "unknown model" when no model is available. Use "no findings" in place of the
+  counts only for a complete review with no findings of any kind.
+  Count unlabeled findings separately, as ", 2 unlabeled" after Low, and only when
+  there are any. Never guess a label.
   If the last round still finds a High, stop and ask in that report whether to continue.
 
   Then run parle end. Read every answer first or use -k to keep the folders.

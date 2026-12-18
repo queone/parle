@@ -962,7 +962,9 @@ func TestControlCharactersAreQuoted(t *testing.T) {
 	m := memEnvOn(t, e)
 	quoted := strconv.Quote(m.dir)
 	for kind, stderr := range everyKind(t, m, "a\tb.md") {
-		for line := range strings.SplitSeq(strings.TrimSuffix(stderr, "\n"), "\n") {
+		// The answer note spans lines by design; only a quoted path must not break one.
+		lines := strings.ReplaceAll(stderr, reminder, "parle: note")
+		for line := range strings.SplitSeq(strings.TrimSuffix(lines, "\n"), "\n") {
 			if !strings.HasPrefix(line, "parle: ") {
 				t.Errorf("%s: a line broke in two: %q", kind, stderr)
 			}

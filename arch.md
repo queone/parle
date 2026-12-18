@@ -129,9 +129,10 @@ model, tokens, and time.
    parle appends the exchange record, which also holds parle's setup time, the reviewer CLI's start, and its count
    of turns or commands, and prints on stderr the reviewer's name, the call's time, the time since the first ask,
    the budget left, and how to handle the answer. Each printed time has minutes and seconds to the millisecond.
-6. The working agent addresses each point and reports the exchange to its user, with the final
-   reviewer's name, model, effort, findings and the time of the final call in the opening sentence. The time
-   since the first ask holds the agent's own work between asks, so it goes in a sentence apart.
+6. The working agent addresses each point and reports the exchange to its user: the outcome, a line per
+   finding, then one line of facts with no period, such as
+   `codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s`. Call is the final
+   call's time; exchange is the time since the first ask, which holds the agent's own work between asks.
    The answer line labels a model as reported, requested or unknown and labels effort as requested.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
    exchange's total time and asks used. `parle sweep` also removes the `parle-capture-<digits>` and
@@ -259,6 +260,15 @@ parle brokers one bounded, read-only review between coding agents, any supported
 its own type included. It stays thin: each agent CLI already runs headless and resumes sessions, so parle owns only
 the session lifecycle, the read-only controls, one adapter per agent type, and the contract layer.
 
+Its goal is the shortest time to an accurate, checked review. Judge each change against five standing goals,
+from `benchmarks/review-effectiveness-audit.md`:
+
+1. Review the right evidence: the intended base, with all of the work attached.
+2. Never count a blank or unreadable answer as a review.
+3. Ask questions that lead the reviewer to test and disprove its own findings.
+4. Keep the guide, help and command syntax short enough to find the right command fast.
+5. Keep the Go code in parts small enough to check one decision at a time.
+
 ## Conventions
 
 - update this document when architecture or major workflow changes materially
@@ -378,10 +388,11 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An argument that starts with `claude:` or `codex:` is always CALLER.
 - `ask`, `compare`, and `end` refuse a CALLER that the session variables do not name with exit status 1.
 - After a successful ask, stderr names the answering reviewer, its reported or requested model, the requested
-  effort, the call's time, and the time since the first ask. Use those details when summarizing the final answer:
-  the final call's time in the report line, and the time since the first ask in a sentence of its own.
-- Codex does not report its model, so a Codex summary line names the requested model. A session that started
-  before parle had default models has no model on record; write `unknown model` for it.
+  effort, the call's time, and the time since the first ask. The report's last line takes both times from the
+  last answered-by line, rounded to the second, and adds `, N unlabeled` after Low only when N is above zero.
+- Codex does not report its model, so a Codex summary line names the requested model. The line marks no setting
+  as requested: the guide says once that effort is always requested, and so is a Codex model. A session that
+  started before parle had default models has no model on record; write `unknown model` for it.
 - Before a fallback, parle retires the failed session and says so on stderr, with the reason the failed CLI gave,
   such as a usage limit. An error puts that reason before the failed reviewer's log, so it still ends with its
   next step.
