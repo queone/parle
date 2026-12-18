@@ -1198,7 +1198,8 @@ func (cfg Config) CheckBase() error {
 // guidance after a successful one. The reviewer writes to the caller's
 // answer file; parle then copies it to out, when out is set, or publishes it
 // to answerPath. When publication fails, the answer file stays for the
-// caller to read with parle answer before ask, end, or sweep clears it.
+// caller to read with parle answer before the next ask tries to start a
+// reviewer, or before end or sweep clears it.
 func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string, raw []byte, answerPath string, out io.Writer, files []string, began time.Time) (err error) {
 	if err := cfg.CheckBase(); err != nil {
 		return err
@@ -1211,6 +1212,29 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		return err
 	}
 	defer release()
+	staged := cfg.answerFile(caller)
+	// answer is what parle judged before the answered-by line. The caller
+	// gets these bytes, whatever the saved file holds afterwards. started
+	// learns that a reviewer CLI started.
+	var answer []byte
+	var started, delivered bool
+	// A good answer leaves its saved file only once the caller has it, so a
+	// failure after it, one with no handling of its own too, keeps it for
+	// parle answer. Every such error gets the parle answer hint here. An
+	// earlier answer stays until askOnce tries to start a reviewer, so an ask
+	// that stops before then keeps it, and its error says so.
+	defer func() {
+		switch {
+		case answer != nil && !delivered:
+			if err != nil {
+				err = fmt.Errorf("%w; %s", err, keptAnswer(staged, caller))
+			}
+		case delivered || started:
+			os.Remove(staged)
+		case err != nil && savedAnswer(staged):
+			err = fmt.Errorf("%w; an earlier answer is kept: run parle answer %s:%s first", err, caller.Type, caller.ID)
+		}
+	}()
 	var claim folderClaim
 	if answerPath != "" {
 		err = cfg.withFolderLock(func() error {
@@ -1235,10 +1259,6 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		return err
 	}
 	defer func() { shared.remove() }()
-	staged := cfg.answerFile(caller)
-	if err := os.Remove(staged); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove the old answer file %s: %w", staged, err)
-	}
 	dir := cfg.callerDir(caller)
 	b, err := loadBudget(dir)
 	if err != nil {
@@ -1299,24 +1319,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 		},
 	}
 	var modelLabel string
-	var started bool
-	// answer is what parle judged before the answered-by line. The caller
-	// gets these bytes, whatever the saved file holds afterwards.
-	var answer []byte
 	spec.modelLabel, spec.started, spec.answered = &modelLabel, &started, &answer
-	// A good answer leaves its saved file only once the caller has it, so a
-	// failure after it, one with no handling of its own too, keeps it for
-	// parle answer. Every such error gets the parle answer hint here.
-	delivered := false
-	defer func() {
-		if answer != nil && !delivered {
-			if err != nil {
-				err = fmt.Errorf("%w; %s", err, keptAnswer(staged, caller))
-			}
-			return
-		}
-		os.Remove(staged)
-	}()
 	// The kept copies are out of date from the moment a reviewer can answer
 	// on another diff. An ask whose reviewer gave no answer takes its own
 	// mark back, since the reviewer then passed nothing new.
@@ -1403,7 +1406,15 @@ func (cfg Config) deliver(out io.Writer, answerPath string, answer []byte, claim
 // keptAnswer ends the error of an ask whose answer did not reach the caller.
 // The saved file stays, and parle answer delivers it without another ask.
 func keptAnswer(staged string, caller Caller) string {
-	return fmt.Sprintf("the answer is kept in %s; run parle answer %s:%s before the next ask, end, or retiring sweep", staged, caller.Type, caller.ID)
+	return fmt.Sprintf("the answer is kept in %s; run parle answer %s:%s before the next ask tries to start a reviewer, "+
+		"or before end or a retiring sweep", staged, caller.Type, caller.ID)
+}
+
+// savedAnswer reports whether the caller's answer file is there as a regular
+// file, which parle answer can print.
+func savedAnswer(staged string) bool {
+	info, err := os.Lstat(staged)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // The questions that parle adds to an exchange's first delivered ask with a

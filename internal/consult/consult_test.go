@@ -2481,7 +2481,7 @@ func TestStdinAskKeepsAnAnswerThatStdoutCannotTake(t *testing.T) {
 	caller := mustCaller(t, "claude:s1")
 	err := AskStream(context.Background(), e.cfg, caller, "codex", "", []byte("Review.\n"), failingWriter{})
 	want := "write the answer: stdout is closed; the answer is kept in " + e.cfg.answerFile(caller) +
-		"; run parle answer claude:s1 before the next ask, end, or retiring sweep"
+		"; run parle answer claude:s1 before the next ask tries to start a reviewer, or before end or a retiring sweep"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
@@ -3133,13 +3133,126 @@ func TestSavedAnswerLifetime(t *testing.T) {
 				} else {
 					err = Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer())
 				}
-				if _, ok := errors.AsType[*LimitError](err); !ok {
+				// An ask that stops on its limit starts no reviewer, so the
+				// answer stays, and the error says so.
+				if _, ok := errors.AsType[*LimitError](err); !ok || !strings.HasSuffix(err.Error(), "; an earlier answer is kept: run parle answer codex:a first") {
 					t.Fatalf("ask: %v", err)
 				}
+				read()
+				return
 			}
 			var out strings.Builder
 			if err := Answer(e.cfg, c, &out); err == nil || out.Len() != 0 {
 				t.Fatalf("after %s: %q, %v", op, out.String(), err)
+			}
+		})
+	}
+}
+
+// An ask that stops before it tries to start a reviewer keeps an earlier
+// answer that parle could not deliver, and its error says so.
+func TestStoppedAskKeepsAnEarlierAnswer(t *testing.T) {
+	t.Parallel()
+	const hint = "; an earlier answer is kept: run parle answer claude:d1 first"
+	// Each case gives its stop and a part of that stop's own reason.
+	cases := map[string]struct {
+		stop func(g *gitEnv) error
+		why  string
+	}{
+		"over the ask limit": {func(g *gitEnv) error {
+			g.cfg.Asks = 1
+			return g.ask().err
+		}, "1 of 1 asks used"},
+		"a missing -f file": {func(g *gitEnv) error { return g.ask(filepath.Join(g.work, "missing.txt")).err }, "missing.txt"},
+		"an ask -d whose only change is a symlink, with no plan": {func(g *gitEnv) error {
+			if err := os.Symlink("request.md", filepath.Join(g.work, "link")); err != nil {
+				g.t.Fatal(err)
+			}
+			g.cfg.Diff = true
+			return g.ask().err
+		}, "Left out: link (a symlink)"},
+		"another reviewer": {func(g *gitEnv) error { return g.askAs(context.Background(), "claude").err }, "already has a codex reviewer"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGitEnv(t)
+			g.cfg.Diff = false
+			if err := AskStream(context.Background(), g.cfg, g.caller, "codex", "", []byte("Review.\n"), failingWriter{}); err == nil {
+				t.Fatal("the answer reached a closed stdout")
+			}
+			saved, err := os.ReadFile(g.cfg.answerFile(g.caller))
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := g.calls("codex") + g.calls("claude")
+			err = tc.stop(g)
+			if err == nil || !strings.Contains(err.Error(), tc.why) || !strings.HasSuffix(err.Error(), hint) ||
+				g.calls("codex")+g.calls("claude") != calls {
+				t.Fatalf("the next ask: err = %v, want a stop that holds %q, ends with %q, and starts no reviewer", err, tc.why, hint)
+			}
+			if now, err := os.ReadFile(g.cfg.answerFile(g.caller)); err != nil || !bytes.Equal(now, saved) {
+				t.Fatalf("the stop changed the saved answer: %v, %q, want %q", err, now, saved)
+			}
+			var out strings.Builder
+			if err := Answer(g.cfg, g.caller, &out); err != nil || out.String() != string(saved) {
+				t.Errorf("parle answer = %v, stdout %q, want %q", err, out.String(), saved)
+			}
+		})
+	}
+}
+
+// A next ask that tries to start a reviewer removes an earlier answer: it
+// never prints it, and adds no earlier-answer hint.
+func TestAskThatTriesAReviewerReplacesAnEarlierAnswer(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"the reviewer fails", "the reviewer cannot start", "the reviewer answers"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newFakeEnv(t)
+			caller := mustCaller(t, "claude:s1")
+			// A Claude reviewer reads no binary path before its launch.
+			if err := AskStream(context.Background(), e.cfg, caller, "claude", "", []byte("Review.\n"), failingWriter{}); err == nil ||
+				!strings.Contains(err.Error(), "the answer is kept in") {
+				t.Fatalf("the first ask kept no answer: %v", err)
+			}
+			// The earlier answer gets bytes of its own, so no later output can
+			// pass for it.
+			saved := e.cfg.answerFile(caller)
+			if first, err := os.ReadFile(saved); err != nil || string(first) != "claude answer" {
+				t.Fatalf("the first ask saved %q: %v", first, err)
+			}
+			if err := os.WriteFile(saved, []byte("old answer"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "the reviewer fails":
+				e.setenv("FAKE_FAIL_CLAUDE", "1")
+			case "the reviewer cannot start":
+				// The binary removes itself after its version check, so the
+				// launch itself fails.
+				e.setenv("FAKE_VERSION_MODE", "vanish")
+			}
+			calls := e.calls("claude")
+			var out strings.Builder
+			err := AskStream(context.Background(), e.cfg, caller, "claude", "", []byte("Review.\n"), &out)
+			if exists(saved) {
+				t.Errorf("the earlier answer is still saved: %v", err)
+			}
+			if name == "the reviewer answers" {
+				if err != nil || out.String() != "claude answer" || e.calls("claude") != calls+1 {
+					t.Errorf("err = %v, stdout %q, reviewer calls %d, want one", err, out.String(), e.calls("claude")-calls)
+				}
+				return
+			}
+			if name == "the reviewer cannot start" && (err == nil || !strings.Contains(err.Error(), "start claude")) {
+				t.Errorf("err = %v, want a failed launch", err)
+			}
+			if err == nil || out.Len() != 0 || strings.Contains(err.Error(), "an earlier answer is kept") {
+				t.Errorf("err = %v, stdout %q, want a failure with empty stdout and no earlier-answer hint", err, out.String())
+			}
+			if started := e.calls("claude") != calls; started != (name == "the reviewer fails") {
+				t.Errorf("a reviewer started = %v", started)
 			}
 		})
 	}

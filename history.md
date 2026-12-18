@@ -4,6 +4,22 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.47.0
+
+Decisions:
+- This replaces the v0.5.1 rule that the next ask removes the caller's saved answer first. An ask now removes
+  it only when it tries to start a reviewer, so an ask that stops sooner keeps an answer the caller never saw.
+- An ask that holds the caller's lock and stops before that attempt, while a saved answer exists, ends its
+  error with "an earlier answer is kept: run parle answer CALLER first", by the Director. A caller who follows
+  a stop's own advice, such as `parle end`, then knows to read the answer first.
+- `parle end` and a retiring `sweep` still clear the saved answer, by the Director.
+
+Risks:
+- With the state folder at the working tree's top, a kept answer can enter a later diff, as parle's other
+  state files already do there. The Director accepted this.
+- An ask whose reviewer launch fails after setup has still removed the earlier answer, since the removal comes
+  just before the launch.
+
 ## v0.46.0
 
 Decisions:

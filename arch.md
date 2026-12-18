@@ -441,7 +441,9 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - While one call holds a caller's lock file in the state folder, a second `ask` or `end` for that caller fails at
   once, and `sweep` skips that caller.
 - Every ask keeps the answer in the caller's `.answer` file in the state folder until it reaches stdout or ANSWER.
-  A file or stdin ask clears the saved answer after input checks and file capture, even if it then hits its limit.
+  A file or stdin ask clears the saved answer only when it tries to start a reviewer. An ask that holds the
+  caller's lock and stops sooner, on its limit, a capture error, an `ask -d` stop, or another reviewer or model,
+  keeps it, and its error ends with "an earlier answer is kept: run parle answer CALLER first".
   Both `end` and `end -k` clear the caller's saved answer. Sweep clears it when retiring that caller.
 - `parle answer` leaves the saved file in place and spends no ask. It applies the same blank check
   as a new review. An empty file or one containing only white space gives exit 1 and empty stdout.

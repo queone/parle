@@ -38,10 +38,3 @@ Highest IE number used: 47
   - Run each documented form, such as `ask -p`, `ask -d`, `ask -d --full` and `-b REV`, and check the
     files attached, the questions added, and the recovery after a failed ask or a revert.
   - Source: point 5 of `benchmarks/review-effectiveness-audit.md`.
-
-- IE47: Keep an undelivered answer until a reviewer is about to write a new one.
-  - Today the next ask deletes it first, so any later stop loses it; the earlier error says to run
-    `parle answer` before the next ask.
-  - Places that delete or expose it: the early removal in `Config.ask`, the ask's cleanup after a
-    reviewer mismatch, `parle end`, and a diff built while it sits in a state folder inside the tree.
-  - Source: the second plan review of the change that stops an `ask -d` on wrong evidence (v0.46.0).
