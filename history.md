@@ -4,6 +4,25 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.45.0
+
+Decisions:
+- `parle guide` follows the AOES text rules, by the Director: cut a sentence only when no reader's next
+  action changes, never cut a condition, limit or recovery, and keep each condition in the sentence of its
+  action. Under them only repeats went, from 1,354 words to 1,336; two plan reviews rejected five cuts
+  that lost a rule.
+- A test caps the guide at 1,340 words, so a new rule must make room by stating another once. The guide
+  grew 52% after v0.26.0.
+- The guide opens with its commands, and the line on who uses the file form follows them. This keeps the
+  v0.40.0 aim that a caller who reads only the first lines meets the file workflow.
+- This part shipped with no matched-case trial, by the Director.
+- A plan idea records the audit's command-level tests, and the audit gains a status table for its five
+  points.
+
+Risks:
+- The cap leaves 4 words of room. The next guide change must state a rule once elsewhere or raise the cap.
+- No run shows that callers do better with the new guide.
+
 ## v0.44.1
 
 Decisions:

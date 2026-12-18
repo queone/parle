@@ -269,6 +269,8 @@ from `benchmarks/review-effectiveness-audit.md`:
 4. Keep the guide, help and command syntax short enough to find the right command fast.
 5. Keep the Go code in parts small enough to check one decision at a time.
 
+That file's status table says what shipped for each goal and which `plan.md` idea holds the rest.
+
 ## Conventions
 
 - update this document when architecture or major workflow changes materially

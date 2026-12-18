@@ -2,7 +2,7 @@
 
 ## Ideas To Explore
 
-Highest IE number used: 45
+Highest IE number used: 46
 
 ### Deferred
 
@@ -40,8 +40,8 @@ Highest IE number used: 45
     clause when the finding is about text alone.
   - Source: point 3 of `benchmarks/review-effectiveness-audit.md`.
 
-- IE43: Shorten `parle guide`.
-  - It grew from 888 words in v0.26.0 to 1,183 at the audit and 1,326 in v0.43.3.
-  - Cut repetition at the same decision. Keep each condition, exception and source of evidence beside
-    its action. Reject a cut that loses a rule.
-  - Source: point 4 of `benchmarks/review-effectiveness-audit.md`. Per-command help shipped in v0.37.0.
+- IE46: Test each command that the guide documents against what parle really does.
+  - Today wording tests check the guide's text; no test runs its commands and checks the result.
+  - Run each documented form, such as `ask -p`, `ask -d`, `ask -d --full` and `-b REV`, and check the
+    files attached, the questions added, and the recovery after a failed ask or a revert.
+  - Source: point 5 of `benchmarks/review-effectiveness-audit.md`.

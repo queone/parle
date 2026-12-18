@@ -371,6 +371,16 @@ func TestEachUsageErrorEndsWithTheSynopsisOfHelp(t *testing.T) {
 	}
 }
 
+// The guide grew from 888 words in v0.26.0 to 1,354 in v0.44.1. The cap stops
+// that growth: a new rule must make room by stating another once.
+func TestGuideStaysWithinItsWordCap(t *testing.T) {
+	t.Parallel()
+	guide, _, _ := runParle(t, false, "guide")
+	if n := len(strings.Fields(guide)); n > 1340 {
+		t.Errorf("the guide holds %d words, want at most 1340", n)
+	}
+}
+
 func TestScreenLayout(t *testing.T) {
 	t.Parallel()
 	guide, _, _ := runParle(t, false, "guide")
@@ -1454,11 +1464,11 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files.",
 		"A Codex reviewer can also read system files and the folders that hold the codex binary.",
 		"lists shared files and their copies",
-		"Leave out unrelated material and your user's personal details.", "Say how you want the answer formatted.",
+		"Leave out your user's personal details. Say how you want the answer formatted.",
 		"Handling the answer", "Apply it, explain why you disagree or ask your user to decide.",
 		"Ask again only to send revisions or clarify a finding.",
 		"Run at most two review rounds on a plan and three on a change.",
-		"Each later round requires a High finding. On a change, it must be a High that\n  the change introduced, exposed or left unfixed.",
+		"Each later round requires a High finding, and on a change a High that the\n  change introduced, exposed or left unfixed.",
 		"Report a pre-existing finding to your user as a follow-up. It starts no round.",
 		"If another round would repeat a finding without new evidence, stop and report\n  the risk and its trigger. " +
 			"Within the round limit, use plain ask for one\n  unresolved question, or ask -d for a specific fix.",
@@ -1470,7 +1480,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"End with one line on the final review alone, with no period.",
 		"\n    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s\n",
 		"\n    claude claude-opus-5-5 high · no findings · call 0m 48s · exchange 9m 43s\n",
-		"Take both from the last answered by line, rounded to the second.",
+		"Take both from the last answered by\n  line, rounded to the second.",
 		"Effort is always the requested setting, and so is a Codex model.",
 		"Count unlabeled findings separately, as \", 2 unlabeled\" after Low, and only when\n  there are any. Never guess a label.",
 		"Identify failed or incomplete reviews.",
@@ -1580,7 +1590,7 @@ func TestCallerIDsContainingCompareChangeNoState(t *testing.T) {
 func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 	t.Parallel()
 	guide, _, _ := runParle(t, false, "guide")
-	fileForm := "Codex callers and callers with command prefix rules use the file form."
+	fileForm := "Codex callers and callers with command prefix rules use this file form."
 	stdinForm := "The stdin form is also supported."
 	for _, part := range []string{
 		"Running parle", fileForm, stdinForm,
@@ -1597,8 +1607,11 @@ func TestGuideTellsPrefixRuleCallersHowToRunParle(t *testing.T) {
 		}
 	}
 	// A caller that reads only the first lines must meet the file form, since
-	// Codex chose a heredoc when the stdin form came first.
-	if !strings.HasPrefix(guide, "Running parle\n  "+fileForm+"\n") ||
+	// Codex chose a heredoc when the stdin form came first. The guide leads
+	// with its commands, and names who must use them right after.
+	if !strings.HasPrefix(guide, "Running parle\n  Run parle folder once per exchange. Write the request in that folder first.\n"+
+		"  Run parle ask REQUEST ANSWER with a new ANSWER name in that folder for each ask.\n") ||
+		!strings.Contains(guide, "Run parle end when finished.\n  "+fileForm+"\n") ||
 		strings.Index(guide, stdinForm) < strings.Index(guide, fileForm) {
 		t.Error("the guide does not open with Running parle and its file form")
 	}
@@ -2376,17 +2389,22 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"with copies of files named by -f or -p. With ask -d, parle adds the diff as review/changes.diff.")
 	guide, _, _ := runParle(t, false, "guide")
 	_, section, ok := strings.Cut(guide, "\nReviewing a change\n")
+	// The report rules, label counts included, sit once in Handling the answer.
 	check("plan guide", guide, "parle ask -p PLAN REQUEST ANSWER",
-		"Report the count for each label. Give each finding one line covering what was wrong, what you did and what still needs a decision.")
+		"Give the final reviewer's name, model and effort, and the count for each label.",
+		"List every unresolved finding.")
 	section, _, ok2 := strings.Cut(section, "\nHandling the answer\n")
 	if !ok || !ok2 {
 		t.Fatalf("guide lacks the section on reviewing a change:\n%s", guide)
 	}
 	check("the guide's section", section,
-		"Use -b REV or --base REV", "A diverged base can show reversed changes.", "Each diff can read up to 100 MiB of source data",
-		"Use parle ask -d to review a change. Use plain parle ask for questions about neither a plan nor a change.",
+		"Use -b REV or --base REV", "A diverged base can show reversed changes.",
+		"A diff that reads over 100 MiB of source data, counting unchanged content and repeat reads, stops the ask before review or charge.",
+		"If the base that -b names cannot be compared, the ask stops. Pass -b a revision that names one commit, "+
+			"or ask without -d, -b and --full for a review with no diff.",
+		"Use parle ask -d to review a change. parle compares the working tree with the last commit and attaches the diff.",
 		"attaches the diff. You do not select changed files. Use -f for any other files the reviewer needs.",
-		"The diff includes new files that git does not ignore. On fallback, a second provider can receive the diff.",
+		"The diff includes new files that git does not ignore.", "On fallback, a second provider can receive the diff.",
 		"It excludes ignored files, submodules and entries listed as omitted on stderr.",
 		"ask -d needs git 2.45 or newer. Without it, the review runs without a diff and the header explains why.",
 		"The first attached diff of an exchange adds questions about whether each test can fail and which behaviors the original request did not name. "+
@@ -2399,16 +2417,17 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"The first ask -d of each exchange sends the full diff. That holds after parle end, and after the time window or the ask limit ended the last exchange.",
 		"Each later ask -d sends only the edits since the last answered ask -d, in any file.",
 		"Use ask -d --full when the reviewer must get the whole change again. It compares with the base of the exchange's earlier ask -d, "+
-			"or with the last commit when parle cannot use that base. Use -b REV to compare with the commit REV instead.",
-		"If parle cannot use the copies it kept, the ask stops and names both commands.",
-		"Use plain ask to clarify an answer. It attaches no diff, and the reviewer gets only the files that this ask names with -f or -p.")
+			"or with the last commit when parle cannot use that base. Use -b REV or --base REV to compare with the commit REV instead.",
+		"If parle cannot use the copies it kept, the ask stops and names ask -d --full and ask -d -b REV.",
+		"Use plain parle ask to clarify an answer, or for questions about neither a plan nor a change. "+
+			"It attaches no diff, and the reviewer gets only the files that this ask names with -f or -p.")
 	if strings.Contains(flatten(guide), "follow up on the same evidence") {
 		t.Error("the guide still says that a plain ask follows up on the same evidence")
 	}
 	check("README Ask Options", docSection(t, "README.md", "## Ask Options"),
 		"| `--full` | With `-d`, sends the full diff again. A later `ask -d` of an exchange sends only the edits since the last one. |")
 	check("the guide", guide, "The reviewer cannot read your other files. A Codex reviewer can also read system files and the folders "+
-		"that hold the codex binary. With ask -d, parle adds the diff for you.")
+		"that hold the codex binary.", "Use parle ask -d to review a change. parle compares the working tree with the last commit and attaches the diff.")
 	check("README Quick Start", docSection(t, "README.md", "## Quick Start"),
 		"parle ask -c codex -d /tmp/parle.a1b2/request.md /tmp/parle.a1b2/change.md",
 		"parle ask -p plan.md /tmp/parle.a1b2/request.md /tmp/parle.a1b2/plan.md")

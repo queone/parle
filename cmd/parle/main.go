@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.44.1"
+const programVersion = "0.45.0"
 
 const programName = "parle"
 
@@ -110,10 +110,10 @@ read system files and the folders holding the codex binary.`,
 
 // guideText is what parle guide prints.
 const guideText = `Running parle
-  Codex callers and callers with command prefix rules use the file form.
   Run parle folder once per exchange. Write the request in that folder first.
   Run parle ask REQUEST ANSWER with a new ANSWER name in that folder for each ask.
   Read ANSWER only after parle exits 0. Run parle end when finished.
+  Codex callers and callers with command prefix rules use this file form.
 
   Run each command on its own with literal arguments. Command rules cannot match
   pipes, redirects, heredocs, variable or command substitution, or inline
@@ -127,7 +127,6 @@ Writing a request
 
   Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files.
   A Codex reviewer can also read system files and the folders that hold the codex binary.
-  With ask -d, parle adds the diff for you.
   Each -f file can be up to 10 MiB. For a larger file, share an excerpt.
 
   parle masks recognized AWS keys and secrets, GitHub tokens, Anthropic and OpenAI keys,
@@ -137,8 +136,7 @@ Writing a request
   personal details. Then each relevant settled decision and resolved finding,
   marked as settled. Then the open question and its evidence, with the path of
   each shared file. Last, your own claims, each labeled as yours.
-  Leave out unrelated material and your user's personal details.
-  Say how you want the answer formatted.
+  Leave out your user's personal details. Say how you want the answer formatted.
 
   The request header names your session, lists shared files and their copies,
   and tells the reviewer the review is read-only. It ends with fixed rules
@@ -156,24 +154,18 @@ Reviewing a plan
   parle adds these questions once in an exchange, until an ask -p gets its answer.
   The same file rules apply to -p and -f. Add other files with -f and a diff with -d.
 
-  Report the count for each label. Give each finding one line covering what was wrong,
-  what you did and what still needs a decision.
-
 Reviewing a change
-  Use parle ask -d to review a change. Use plain parle ask for questions
-  about neither a plan nor a change.
+  Use parle ask -d to review a change. parle compares the working tree with the
+  last commit and attaches the diff. You do not select changed files. Use -f for
+  any other files the reviewer needs. The diff includes new files that git does
+  not ignore. It excludes ignored files, submodules and entries listed as omitted
+  on stderr. A renamed file shows as one pair with only its changed lines.
+  On fallback, a second provider can receive the diff. The header describes the
+  diff and any omissions.
   The first attached diff of an exchange adds questions about whether each test
   can fail and which behaviors the original request did not name. parle adds
   them once, until an ask with a diff gets its answer.
-  A renamed file shows as one pair with only its changed lines.
-  Use plain ask to clarify an answer. It attaches no diff, and the reviewer
-  gets only the files that this ask names with -f or -p.
 
-  parle compares the working tree with the last commit and attaches the diff.
-  You do not select changed files. Use -f for any other files the reviewer needs.
-  The diff includes new files that git does not ignore. On fallback, a second
-  provider can receive the diff. It excludes ignored files, submodules and entries
-  listed as omitted on stderr. The header describes the diff and any omissions.
   After each ask -d, check stderr for "the reviewer is told that parle did not
   attach all of the work" and for "Changed only inside masked values". Either
   means the reviewer may have missed part of the change. Tell your user what
@@ -185,35 +177,39 @@ Reviewing a change
   The header names that base. Use it to send revisions.
   Use ask -d --full when the reviewer must get the whole change again. It compares
   with the base of the exchange's earlier ask -d, or with the last commit when
-  parle cannot use that base. Use -b REV to compare with the commit REV instead.
-  If parle cannot use the copies it kept, the ask stops and names both commands.
+  parle cannot use that base. Use -b REV or --base REV to compare with the commit
+  REV instead. A diverged base can show reversed changes. Deleted historical lines
+  can reach the reviewer, including on fallback.
 
-  ask -d needs git 2.45 or newer. Without it, the review runs without a diff
-  and the header explains why.
-  Use -b REV or --base REV to compare directly with that commit. A diverged base
-  can show reversed changes. Deleted historical lines can reach the reviewer,
-  including on fallback. If the selected base cannot be compared, the ask stops.
-
-  Each diff can read up to 100 MiB of source data, including unchanged content
-  and repeat reads. Going over stops the ask before review or charge.
-  Use plain ask with selected -f files instead.
-
+  If parle cannot use the copies it kept, the ask stops and names ask -d --full
+  and ask -d -b REV.
+  If the base that -b names cannot be compared, the ask stops. Pass -b a revision
+  that names one commit, or ask without -d, -b and --full for a review with no diff.
+  A diff that reads over 100 MiB of source data, counting unchanged content and
+  repeat reads, stops the ask before review or charge. Use plain ask with selected
+  -f files instead.
   If git fails, the diff exceeds 10 MiB or building it takes too long, the ask stops
   without a review.
+  ask -d needs git 2.45 or newer. Without it, the review runs without a diff
+  and the header explains why.
 
   After the answered by line, ask -d lists your new or changed agent memory files on stderr.
   Name each file in your report to your user. The reviewer never gets that list.
 
+  Use plain parle ask to clarify an answer, or for questions about neither a plan
+  nor a change. It attaches no diff, and the reviewer gets only the files that
+  this ask names with -f or -p.
+
 Handling the answer
   The answer goes to stdout or ANSWER. parle writes its own messages to stderr.
-  After each answer, stderr names the reviewer for attribution and shows the call duration,
+  After each answer, stderr names the reviewer and shows the call duration,
   time since the first ask, and calls and time left.
 
   Address every point. Apply it, explain why you disagree or ask your user to decide.
   Ask again only to send revisions or clarify a finding.
   Run at most two review rounds on a plan and three on a change.
-  Each later round requires a High finding. On a change, it must be a High that
-  the change introduced, exposed or left unfixed.
+  Each later round requires a High finding, and on a change a High that the
+  change introduced, exposed or left unfixed.
   Report a pre-existing finding to your user as a follow-up. It starts no round.
   If another round would repeat a finding without new evidence, stop and report
   the risk and its trigger. Within the round limit, use plain ask for one
@@ -225,9 +221,10 @@ Handling the answer
   End with one line on the final review alone, with no period. For example,
     codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s
     claude claude-opus-5-5 high · no findings · call 0m 48s · exchange 9m 43s
-  Give the final reviewer's name, model and effort. Call is the time that the final
-  call took. Exchange is the time since the first ask, which holds your work between
-  asks. Take both from the last answered by line, rounded to the second.
+  Give the final reviewer's name, model and effort, and the count for each label.
+  Call is the time that the final call took. Exchange is the time since the first
+  ask, which holds your work between asks. Take both from the last answered by
+  line, rounded to the second.
   Effort is always the requested setting, and so is a Codex model.
   Say "unknown model" when no model is available. Use "no findings" in place of the
   counts only for a complete review with no findings of any kind.
@@ -237,8 +234,8 @@ Handling the answer
 
   Then run parle end. Read every answer first or use -k to keep the folders.
   By default, parle end removes registered parle.* folders, even for failed asks.
-  Exit status 3 means the exchange reached its limit. The exchange is over.
-  This is not a failure. Report to your user, then run parle end.
+  Exit status 3 is not a failure: the exchange reached its limit and is over.
+  After exit status 3, report to your user, then run parle end.
   Clearing exchange state does not authorize another exchange.
 `
 

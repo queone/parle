@@ -1,8 +1,18 @@
 # Faster, more reliable reviews with `parle`
 
-Restored on 2026-12-18 from the session log that read it; the file was never committed. Its text is
-unchanged below this note. Each path and line number points at `v0.34.1`, not at the current tree. Its five
+Restored on 2026-12-18 from the session log that read it; the file was never committed. Its text below
+the status table is unchanged. Each path and line number points at `v0.34.1`, not at the current tree. Its five
 recommendations are the standing goals in `arch.md` Product Direction.
+
+## Status at v0.45.0
+
+| Point | Shipped | Left |
+|---|---|---|
+| 1. Wrong evidence | `--full` keeps the exchange's base (v0.35.0); the guide's stderr check for a partial diff (v0.41.0) | Stop, not warn, on missing work or a moved `HEAD`: IE41 |
+| 2. Blank reviews | A blank answer fails the ask (v0.36.0) and a blank saved answer too (v0.38.0); a good answer stays until delivered (v0.42.1-v0.43.0) | Nothing |
+| 3. Disprove findings | The request order in the guide (v0.42.0); the proposed question wording, tried and kept out (v0.37.1) | A sharper change question and a finding format: IE42 |
+| 4. Find the right command | Workflow first in the guide (v0.40.0); help per command from one synopsis (v0.37.0); a 118-word note and a one-line report (v0.44.0); the guide cut to its repeats under AOES and capped at 1,340 words (v0.45.0) | Nothing planned |
+| 5. Code easy to verify | Question choice, delivery and base choice each in a function of their own (v0.44.1) | Command-level tests against real attachments and recovery: IE46 |
 
 `v0.34.1` (`feb5967`), 2026-12-17. **Optimize for time to an accurate, checked review.**
 Clearer instructions can prevent a review against the wrong commit. An output check can
