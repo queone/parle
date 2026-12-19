@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.48.1 | Update shared gavel files to v0.78.0 |
 | 0.48.0 | AC70 Ask each finding for its trigger, and its diff side |
 | 0.47.1 | AC69 Test the guide's commands against what the reviewer gets |
 | 0.47.0 | AC68 Keep an undelivered answer until an ask tries to start a reviewer |
