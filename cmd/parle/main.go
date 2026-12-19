@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.48.2"
+const programVersion = "0.49.0"
 
 const programName = "parle"
 
@@ -227,7 +227,7 @@ Handling the answer
   Give the final reviewer's name, model and effort, and the count for each label.
   Call is the time that the final call took. Exchange is the time since the first
   ask, which holds your work between asks. Take both from the last answered by
-  line, rounded to the second.
+  line, rounded to the second, so 0m 13.824s becomes 0m 14s.
   Effort is always the requested setting, and so is a Codex model.
   Say "unknown model" when no model is available. Use "no findings" in place of the
   counts only for a complete review with no findings of any kind.

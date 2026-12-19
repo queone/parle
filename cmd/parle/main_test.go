@@ -1481,7 +1481,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"End with one line on the final review alone, with no period.",
 		"\n    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s\n",
 		"\n    claude claude-opus-5-5 high · no findings · call 0m 48s · exchange 9m 43s\n",
-		"Take both from the last answered by\n  line, rounded to the second.",
+		"Take both from the last answered by\n  line, rounded to the second, so 0m 13.824s becomes 0m 14s.",
 		"Effort is always the requested setting, and so is a Codex model.",
 		"Count unlabeled findings separately, as \", 2 unlabeled\" after Low, and only when\n  there are any. Never guess a label.",
 		"Identify failed or incomplete reviews.",
