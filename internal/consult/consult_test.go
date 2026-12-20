@@ -2294,7 +2294,7 @@ func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
 	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "parle: the exchange took 3m 54.000s and used 2 asks; delivered asks took 1m 56.258s, 1m 56.258s\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "parle: the exchange took 3m 54.000s and used 2 asks; delivered asks took 1m 56.258s + 1m 56.258s = 3m 52.516s\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("end printed %q, want it to end with %q", out.String(), want)
 	}
 	// One ask reads as singular; an end without an exchange prints no total.
@@ -2354,7 +2354,7 @@ func TestEndListsTheTimeOfEachDeliveredAsk(t *testing.T) {
 		t.Fatalf("answered-by lines = %q", errOut.String())
 	}
 	requireOK(t, End(e.cfg, caller, false))
-	if got, want := lastLine(out.String()), "parle: the exchange took 5m 14.000s and used 3 asks; delivered asks took 1m 0.000s, 0m 14.000s"; got != want {
+	if got, want := lastLine(out.String()), "parle: the exchange took 5m 14.000s and used 3 asks; delivered asks took 1m 0.000s + 0m 14.000s = 1m 14.000s"; got != want {
 		t.Errorf("end printed %q, want last line %q", got, want)
 	}
 }
@@ -2507,7 +2507,7 @@ func TestUserFacingTextNamesNoFramework(t *testing.T) {
 		envErr.Error(), badErr.Error(), lockErr.Error(),
 	}
 	for _, text := range texts {
-		if m := frameworkWord.FindString(text); m != "" {
+		if m := frameworkWordIn(text); m != "" {
 			t.Errorf("%q says %q", text, m)
 		}
 	}
@@ -2516,12 +2516,25 @@ func TestUserFacingTextNamesNoFramework(t *testing.T) {
 // frameworkWord finds a governance-framework word in user-facing text.
 var frameworkWord = regexp.MustCompile(`(?i)gavel|govna|\bconsult|\bdirector\b|project rules`)
 
+// reportLabel is the report line's label, the one framework word that the
+// Director allowed in user-facing text.
+const reportLabel = "Consultation · "
+
+// frameworkWordIn returns the first framework word in text, after it drops
+// each report-line label.
+func frameworkWordIn(text string) string {
+	return frameworkWord.FindString(strings.ReplaceAll(text, reportLabel, ""))
+}
+
 func TestFrameworkWordMatchesBothNames(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"GaVeL", "GoVnA"} {
-		if !frameworkWord.MatchString(name) {
+	for _, name := range []string{"GaVeL", "GoVnA", "Consult", "consultant", "a Consultation"} {
+		if frameworkWordIn(name) == "" {
 			t.Errorf("framework check missed %q", name)
 		}
+	}
+	if m := frameworkWordIn(reportLabel + "codex"); m != "" {
+		t.Errorf("framework check refuses the report line's label: %q", m)
 	}
 }
 
@@ -5818,7 +5831,7 @@ func TestBadHeaderStopsTheReviewerCall(t *testing.T) {
 			if exists(filepath.Join(e.cfg.callerDir(caller), scratchDir)) {
 				t.Error("the refused call staged a scratch folder")
 			}
-			if m := frameworkWord.FindString(err.Error()); m != "" {
+			if m := frameworkWordIn(err.Error()); m != "" {
 				t.Errorf("%q says %q", err, m)
 			}
 		})

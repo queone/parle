@@ -4,6 +4,23 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.51.0
+
+Decisions:
+- The caller's report opens with its one line of facts, by the Director. Callers put the
+  line last, where a reader met it only after the findings.
+- The line starts with the fixed label `Consultation`, by the Director, so a reader sees
+  that it covers one parle exchange, not all of the work.
+- One label serves every kind of review; a label per kind was more than the fault needed.
+- `Consultation` is the one framework word that parle's output may use, by the Director.
+  Tests drop only that exact label before the framework-word check.
+- `parle end` adds the sum of two or more saved ask times. A caller can add these sums
+  across the exchanges of one piece of work.
+
+Risks:
+- A script that splits the `parle end` times on commas breaks, since the times now join
+  with ` + `.
+
 ## v0.50.0
 
 Decisions:
@@ -122,7 +139,7 @@ Decisions:
 Decisions:
 - The caller's report leads with the outcome and a line per finding, and ends with one line of facts, with
   " · " between its parts and no period, by the Director. Three sentences of facts at the start made each
-  report wordy, and callers worded the settings sentence differently each time.
+  report wordy, and callers worded the settings sentence differently each time. (replaced in v0.51.0)
 - The line labels its two times `call` and `exchange`. This replaces the v0.33.0 rule that the time since
   the first ask gets a sentence of its own; the labels still keep a reader from taking the total for the
   reviewer's time. (replaced in v0.50.0)
@@ -838,6 +855,7 @@ Decisions:
 - `compare` stays outside the exchange budget, because it is a separate comparison operation.
 - The exchange deadline wins when it ends at the same time as `PARLE_LIMIT`.
 - A governance framework may name parle as its default consultation tool; parle's output names no framework.
+  (replaced in v0.51.0)
 
 Risks:
 - Four deadline tests use real time with margins near one second, so a heavily loaded machine could fail them.

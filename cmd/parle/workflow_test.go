@@ -239,14 +239,13 @@ func (w *workflow) check(step string, s seen, files []string, diff string, quest
 	}
 }
 
-// ended runs parle end and checks that it removed the folder and counted the
-// exchange's asks.
-// ended runs parle end, and checks that it reports asks used and the time
-// of each of the delivered asks.
+// ended runs parle end and checks that it removed the folder, counted the
+// exchange's asks, and listed the time of each delivered ask, two or more of
+// them, with their sum.
 func (w *workflow) ended(dir string, asks, delivered int) {
 	w.t.Helper()
 	out, errOut, code := runParleIn(w.t, strings.NewReader(""), "end")
-	want := regexp.MustCompile(fmt.Sprintf(` and used %d asks; delivered asks took \d+m \d+\.\d{3}s(, \d+m \d+\.\d{3}s){%d}\n$`, asks, delivered-1))
+	want := regexp.MustCompile(fmt.Sprintf(` and used %d asks; delivered asks took \d+m \d+\.\d{3}s( \+ \d+m \d+\.\d{3}s){%d} = \d+m \d+\.\d{3}s\n$`, asks, delivered-1))
 	if code != 0 || exists(dir) || !want.MatchString(out) {
 		w.t.Fatalf("parle end = %d, folder left %v, stdout %q, stderr %s", code, exists(dir), out, errOut)
 	}

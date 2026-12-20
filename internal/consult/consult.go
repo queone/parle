@@ -976,12 +976,14 @@ func (c *capture) stage(scratch string) error {
 }
 
 // reminder is the answer-handling note printed after each successful ask. Its
-// report template stands on a line of its own, so callers copy it whole.
+// report template stands on a line of its own, so callers copy it whole, and
+// it opens the report, so a reader sees first that it covers one consultation.
 const reminder = "parle: address every point: apply it, explain why you disagree, or ask your user to decide. " +
-	"Ask again only to send revisions or clarify a finding. Then report to your user: the outcome, " +
-	"a line per finding (what was wrong, and what changed or why it stays open), then, for the final review only, with no period:\n" +
-	"REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n" +
-	"Take TOTAL, the time since the first ask, from the last answered by line, to the second. " +
+	"Ask again only to send revisions or clarify a finding. " +
+	"Open your report to your user with this line, final review only, no period:\n" +
+	"Consultation · REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n" +
+	"Then the outcome, a line per finding: what was wrong, what changed or why it stays open. " +
+	"TOTAL is the last answered by line's time since the first ask, to the second. " +
 	"Add ', <U> unlabeled' after Low if any; never guess a label. " +
 	"Write 'unknown model' when needed; 'no findings' only for a complete review with none of any kind. " +
 	"Then run parle end."
@@ -2137,18 +2139,29 @@ func End(cfg Config, caller Caller, keep bool) error {
 		if b.Asks == 1 {
 			noun = "ask"
 		}
-		times := ""
-		for i, ms := range b.AskMS {
-			if i == 0 {
-				times = "; delivered asks took "
-			} else {
-				times += ", "
-			}
-			times += took(time.Duration(ms) * time.Millisecond)
-		}
-		fmt.Fprintf(cfg.Stdout, "parle: the exchange took %s and used %d %s%s\n", took(cfg.now().Sub(b.First)), b.Asks, noun, times)
+		fmt.Fprintf(cfg.Stdout, "parle: the exchange took %s and used %d %s%s\n", took(cfg.now().Sub(b.First)), b.Asks, noun, askTimes(b.AskMS))
 	}
 	return nil
+}
+
+// askTimes is the part of parle end's line that lists the saved time of each
+// delivered ask, joined with " + " and followed by their sum when there are
+// two or more. It is empty when none was saved.
+func askTimes(askMS []int64) string {
+	if len(askMS) == 0 {
+		return ""
+	}
+	parts := make([]string, len(askMS))
+	var sum int64
+	for i, ms := range askMS {
+		parts[i] = took(time.Duration(ms) * time.Millisecond)
+		sum += ms
+	}
+	s := "; delivered asks took " + strings.Join(parts, " + ")
+	if len(askMS) > 1 {
+		s += " = " + took(time.Duration(sum)*time.Millisecond)
+	}
+	return s
 }
 
 // retire archives a Codex session, leaves a Claude session unresumed, and

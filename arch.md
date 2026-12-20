@@ -133,13 +133,16 @@ model, tokens, and time.
    parle appends the exchange record, which also holds parle's setup time, the reviewer CLI's start, and its count
    of turns or commands, and prints on stderr the reviewer's name, the call's time, the time since the first ask,
    the budget left, and how to handle the answer. Each printed time has minutes and seconds to the millisecond.
-6. The working agent addresses each point and reports the exchange to its user: the outcome, a line per
-   finding, then one line of facts with no period, such as
-   `codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s`. Elapsed is the time since the
-   first ask, which holds the agent's own work between asks; the line shows no other time.
+6. The working agent addresses each point and reports the exchange to its user. The report opens with one
+   line of facts on the final review, with no period, such as
+   `Consultation · codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s`, then gives the
+   outcome and a line per finding. The label shows that the line covers one parle exchange, not all of the
+   work. Elapsed is the time since the first ask, which holds the agent's own work between
+   asks; the line shows no other time.
    The answer line labels a model as reported, requested or unknown and labels effort as requested.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
-   exchange's total time, asks used, and the time of each ask whose answer `parle ask` delivered. `parle sweep` also removes the `parle-capture-<digits>` and
+   exchange's total time, asks used, the time of each ask whose answer `parle ask` delivered, and the sum of
+   two or more such times. `parle sweep` also removes the `parle-capture-<digits>` and
    `parle-diff-<digits>` folders that a killed call left directly below a temp root, once the folder and every
    entry below it are older than HOURS and at least one hour old. A call makes and locks each such folder under
    the lock of the state folder, which sweep holds for each folder it checks, and holds the folder's lock until
@@ -216,7 +219,8 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
   and the guidance it prints. parle owns the review rules, so every review asks for the same rigor. A
   framework's rules point to parle for those mechanics instead of restating them.
 - A governance framework may name parle as its default consultation tool. parle's output never names a framework,
-  and calls the person "your user".
+  and calls the person "your user". The report line's label `Consultation` is the one allowed overlap with a
+  framework's words; the verb "consult" stays out.
 - parle writes no harness settings. Hook or session-lifecycle wiring is opt-in, per repository or per user.
 - parle never bypasses or reconfigures the caller's hooks. Reviewer sessions run without the user's hooks, plugins,
   and settings (Claude `--restricted`, Codex `--ignore-user-config`), because parle's read limits and read-only tools
@@ -399,7 +403,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An argument that starts with `claude:` or `codex:` is always CALLER.
 - `ask`, `compare`, and `end` refuse a CALLER that the session variables do not name with exit status 1.
 - After a successful ask, stderr names the answering reviewer, its reported or requested model, the requested
-  effort, the call's time, and the time since the first ask. The report's last line shows one time, `elapsed`:
+  effort, the call's time, and the time since the first ask. The report's first line starts `Consultation`
+  and shows one time, `elapsed`:
   the time since the first ask on the last answered-by line, rounded to the second. It adds `, N unlabeled`
   after Low only when N is above zero.
 - After `parle ask` delivers an answer, one write of the caller's exchange file saves the ask's time, the one
@@ -407,7 +412,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
   time covers both reviewers. An ask that fails, or whose answer only `parle answer` delivers, adds no time.
   A failed write prints a note and stops no ask. Every write of the exchange file goes through a temporary
   file and a rename, so a failed write keeps the last good record. `parle end` lists the saved times after
-  the total, as `; delivered asks took T1, T2`, and an exchange file from an older parle lists none.
+  the total, as `; delivered asks took T1 + T2 = S`, with S the sum of the saved milliseconds, and an
+  exchange file from an older parle lists none. A single time has no sum.
 - Codex does not report its model, so a Codex summary line names the requested model. The line marks no setting
   as requested: the guide says once that effort is always requested, and so is a Codex model. A session that
   started before parle had default models has no model on record; write `unknown model` for it.

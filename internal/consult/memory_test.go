@@ -1511,7 +1511,7 @@ func TestMemoryLinesUsePlainWords(t *testing.T) {
 		}
 	}
 	for _, line := range lines {
-		if word := frameworkWord.FindString(line); word != "" {
+		if word := frameworkWordIn(line); word != "" {
 			t.Errorf("a memory line says %q: %s", word, line)
 		}
 	}

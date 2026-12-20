@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.51.0 | AC72 Open the report with a Consultation line; parle end sums ask times |
 | 0.50.1 | Update shared gavel files to v0.81.1 |
 | 0.50.0 | AC71 Report one elapsed time; parle end lists each delivered ask's time |
 | 0.49.0 | Show a rounding example for report times in parle guide |

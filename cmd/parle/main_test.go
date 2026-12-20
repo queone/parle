@@ -410,7 +410,7 @@ func TestScreenLayout(t *testing.T) {
 	}
 	body = strings.Replace(body, askRow.Form, "ask", 1)
 	check(body, 101, "Usage", "Commands", "Options", "Environment", "Examples")
-	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report.", "For example,\n    codex"} {
+	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report.", "For example,\n    Consultation · codex"} {
 		if !strings.Contains(guide, part) {
 			t.Errorf("guide lacks paragraph layout %q", part)
 		}
@@ -1332,9 +1332,11 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if !strings.Contains(errOut, "parle: answered by codex; model requested \"gpt-6.2-astra\"; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
-		!strings.Contains(errOut, "with no period:\nREVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n") ||
-		!strings.Contains(errOut, "the outcome, a line per finding (what was wrong, and what changed or why it stays open), then, for the final review only,") ||
-		!strings.Contains(errOut, "Take TOTAL, the time since the first ask, from the last answered by line, to the second.") ||
+		!strings.Contains(errOut, "Open your report to your user with this line, final review only, no period:\n"+
+			"Consultation · REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n"+
+			"Then the outcome, a line per finding: what was wrong, what changed or why it stays open.") ||
+		strings.Contains(errOut, "then, for the final review only") ||
+		!strings.Contains(errOut, "TOTAL is the last answered by line's time since the first ask, to the second.") ||
 		strings.Contains(errOut, "call CALL") || strings.Contains(errOut, "exchange TOTAL") || strings.Contains(errOut, "Take both times") ||
 		!strings.Contains(errOut, "Add ', <U> unlabeled' after Low if any; never guess a label.") ||
 		!strings.Contains(errOut, "'no findings' only for a complete review with none of any kind.") ||
@@ -1478,13 +1480,13 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"parle adds these questions once in an exchange, until an ask -p gets its answer.",
 		"If the last round still finds a High, stop and ask in that report whether to continue.",
 		"List every unresolved finding.", "Then run parle end.",
-		"Give your user one report. Lead with the outcome. Then use one line per finding.",
-		"End with one line on the final review alone, with no period.",
-		"\n    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s\n",
-		"\n    claude claude-opus-5-5 high · no findings · elapsed 9m 43s\n",
-		"Elapsed is the time since the first ask, which holds your work between asks.\n" +
-			"  Take it from the last answered by line, rounded to the second, so 9m 42.824s\n  becomes 9m 43s.",
-		"parle end prints the total time and each delivered ask's time, for when your user asks.",
+		"Give your user one report. Open it with one line on the final review alone,\n  with no period. For example,",
+		"\n    Consultation · codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s\n",
+		"\n    Consultation · claude claude-opus-5-5 high · no findings · elapsed 9m 43s\n",
+		"Then give the outcome and one line per finding.\n  Say what was wrong and what changed.",
+		"Elapsed is the time since the first ask, including your work between asks.\n" +
+			"  Take it from the last answered by line, rounded, so 9m 42.824s becomes 9m 43s.",
+		"parle end prints the total time and each saved ask time, summing two or more,\n  for your user.",
 		"Effort is always the requested setting, and so is a Codex model.",
 		"Count unlabeled findings separately, as \", 2 unlabeled\" after Low, and only when\n  there are any. Never guess a label.",
 		"Identify failed or incomplete reviews.",
@@ -1495,11 +1497,15 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		}
 	}
 	// The one-line report replaced the three-sentence report.
-	// The report line shows one time, elapsed.
-	for _, gone := range []string{"sentence of its own", "requested-only", "The exchange took", "· call ", "· exchange ", "Take both"} {
+	// The report line shows one time, elapsed, and opens the report.
+	for _, gone := range []string{"sentence of its own", "requested-only", "The exchange took", "· call ", "· exchange ", "Take both",
+		"End with one line", "Lead with the outcome"} {
 		if strings.Contains(guide, gone) {
 			t.Errorf("guide still holds %q", gone)
 		}
+	}
+	if open, then := strings.Index(guide, "Open it with one line"), strings.Index(guide, "Then give the outcome"); open < 0 || then < open {
+		t.Errorf("the guide does not open the report with the line before the outcome: %d, %d", open, then)
 	}
 	// The order of a request; it replaced a line that only marked settled items.
 	order := "Write the request in this order. First your user's own words, without personal details. " +
@@ -1517,7 +1523,7 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 	}
 	help, _, _ := runParle(t, false, "help")
 	for _, text := range []string{help, guide} {
-		if m := frameworkWord.FindString(text); m != "" {
+		if m := frameworkWordIn(text); m != "" {
 			t.Errorf("user-facing text says %q", m)
 		}
 	}
@@ -1526,12 +1532,25 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 // frameworkWord finds a governance-framework word in user-facing text.
 var frameworkWord = regexp.MustCompile(`(?i)gavel|govna|\bconsult|\bdirector\b|project rules`)
 
+// reportLabel is the report line's label, the one framework word that the
+// Director allowed in user-facing text.
+const reportLabel = "Consultation · "
+
+// frameworkWordIn returns the first framework word in text, after it drops
+// each report-line label.
+func frameworkWordIn(text string) string {
+	return frameworkWord.FindString(strings.ReplaceAll(text, reportLabel, ""))
+}
+
 func TestFrameworkWordMatchesBothNames(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"GaVeL", "GoVnA"} {
-		if !frameworkWord.MatchString(name) {
+	for _, name := range []string{"GaVeL", "GoVnA", "Consult", "consultant", "a Consultation"} {
+		if frameworkWordIn(name) == "" {
 			t.Errorf("framework check missed %q", name)
 		}
+	}
+	if m := frameworkWordIn(reportLabel + "codex"); m != "" {
+		t.Errorf("framework check refuses the report line's label: %q", m)
 	}
 }
 
@@ -2085,7 +2104,7 @@ func TestGuideAndDocsNameTheReviewRules(t *testing.T) {
 		t.Error("arch.md Architecture Notes does not say that parle owns the review rules")
 	}
 	for name, text := range map[string]string{"arch.md Behavior Reviewer Limits": controls, "arch.md Data And Control Flow": flow, "arch.md note": owns} {
-		if m := frameworkWord.FindString(text); m != "" {
+		if m := frameworkWordIn(text); m != "" {
 			t.Errorf("%s says %q", name, m)
 		}
 	}
@@ -2459,7 +2478,7 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 	flowPart := between(t, "arch.md Data And Control Flow", flow, "With `ask -d`, parle then builds", "Exchange records hash")
 	for name, text := range map[string]string{"help": help, "the guide": guide, "README Limits And Risks": limits,
 		"arch.md Behavior Diffs": diffs, "arch.md's -d part": flowPart} {
-		if m := word.FindString(text); m != "" {
+		if m := word.FindString(strings.ReplaceAll(text, reportLabel, "")); m != "" {
 			t.Errorf("%s says %q", name, m)
 		}
 	}
@@ -2555,7 +2574,7 @@ func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
 			"state folder at a working tree's top folder", "no memory report and keeps no list",
 			// How parle names a Claude project.
 			"no ASCII letter or digit as a hyphen", "outside git", "a valid `$CLAUDE_CODE_PROJECT_DIR_NAME` is `<project>`")
-		if m := frameworkWord.FindString(text); m != "" {
+		if m := frameworkWordIn(text); m != "" {
 			t.Errorf("%s's memory part says %q", name, m)
 		}
 	}
@@ -2564,7 +2583,7 @@ func TestGuideHelpAndDocsCoverTheMemoryReport(t *testing.T) {
 		"`memory.json` holds each file that parle found in each memory folder, not only the files of the last report: its folder, path, size, and modified time.",
 		"It lists a file whose name is not valid UTF-8 on every ask",
 		"`raw_memories.md`, `phase2_workspace_diff.md`, and `rollout_summaries`")
-	if m := frameworkWord.FindString(part); m != "" {
+	if m := frameworkWordIn(part); m != "" {
 		t.Errorf("arch.md Behavior Memory Report says %q", m)
 	}
 	check("arch.md's memory part", flowPart, "`<config>` and the Codex home may be symlinks; no folder below them may be.",
