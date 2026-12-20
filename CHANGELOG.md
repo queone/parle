@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.50.1 | Update shared gavel files to v0.81.1 |
 | 0.50.0 | AC71 Report one elapsed time; parle end lists each delivered ask's time |
 | 0.49.0 | Show a rounding example for report times in parle guide |
 | 0.48.2 | Update shared gavel files to v0.80.0 |
