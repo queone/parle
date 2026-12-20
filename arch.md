@@ -135,11 +135,11 @@ model, tokens, and time.
    the budget left, and how to handle the answer. Each printed time has minutes and seconds to the millisecond.
 6. The working agent addresses each point and reports the exchange to its user: the outcome, a line per
    finding, then one line of facts with no period, such as
-   `codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s`. Call is the final
-   call's time; exchange is the time since the first ask, which holds the agent's own work between asks.
+   `codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s`. Elapsed is the time since the
+   first ask, which holds the agent's own work between asks; the line shows no other time.
    The answer line labels a model as reported, requested or unknown and labels effort as requested.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
-   exchange's total time and asks used. `parle sweep` also removes the `parle-capture-<digits>` and
+   exchange's total time, asks used, and the time of each ask whose answer `parle ask` delivered. `parle sweep` also removes the `parle-capture-<digits>` and
    `parle-diff-<digits>` folders that a killed call left directly below a temp root, once the folder and every
    entry below it are older than HOURS and at least one hour old. A call makes and locks each such folder under
    the lock of the state folder, which sweep holds for each folder it checks, and holds the folder's lock until
@@ -399,8 +399,15 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An argument that starts with `claude:` or `codex:` is always CALLER.
 - `ask`, `compare`, and `end` refuse a CALLER that the session variables do not name with exit status 1.
 - After a successful ask, stderr names the answering reviewer, its reported or requested model, the requested
-  effort, the call's time, and the time since the first ask. The report's last line takes both times from the
-  last answered-by line, rounded to the second, and adds `, N unlabeled` after Low only when N is above zero.
+  effort, the call's time, and the time since the first ask. The report's last line shows one time, `elapsed`:
+  the time since the first ask on the last answered-by line, rounded to the second. It adds `, N unlabeled`
+  after Low only when N is above zero.
+- After `parle ask` delivers an answer, one write of the caller's exchange file saves the ask's time, the one
+  its answered-by line showed, with the question flags. After a fallback from a reviewer that started, that
+  time covers both reviewers. An ask that fails, or whose answer only `parle answer` delivers, adds no time.
+  A failed write prints a note and stops no ask. Every write of the exchange file goes through a temporary
+  file and a rename, so a failed write keeps the last good record. `parle end` lists the saved times after
+  the total, as `; delivered asks took T1, T2`, and an exchange file from an older parle lists none.
 - Codex does not report its model, so a Codex summary line names the requested model. The line marks no setting
   as requested: the guide says once that effort is always requested, and so is a Codex model. A session that
   started before parle had default models has no model on record; write `unknown model` for it.

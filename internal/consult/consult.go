@@ -423,12 +423,15 @@ func isLimit(err error) bool {
 // budget is a caller's exchange record: its first-ask time and ask count.
 // Plan and Diff note that a delivered ask of the exchange carried parle's
 // plan questions, or its test and behavior questions. A record from an
-// earlier release has neither, so the questions go out once more.
+// earlier release has neither, so the questions go out once more. AskMS
+// holds the time of each ask that parle ask delivered, in milliseconds; a
+// record from an earlier release has none, and parle end lists only these.
 type budget struct {
 	First time.Time `json:"first"`
 	Asks  int       `json:"asks"`
 	Plan  bool      `json:"plan,omitempty"`
 	Diff  bool      `json:"diff,omitempty"`
+	AskMS []int64   `json:"ask_ms,omitempty"`
 }
 
 // loadBudget reads the caller's exchange record. A folder without one, such
@@ -447,7 +450,10 @@ func loadBudget(dir string) (budget, error) {
 	return b, nil
 }
 
-func writeBudget(dir string, b budget) error {
+// writeBudget replaces the caller's exchange record whole, through a
+// temporary file and a rename, so a write that fails keeps the last good
+// record.
+func (cfg Config) writeBudget(dir string, b budget) error {
 	data, err := json.Marshal(b)
 	if err != nil {
 		return fmt.Errorf("encode exchange record: %w", err)
@@ -455,7 +461,20 @@ func writeBudget(dir string, b budget) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create state folder %s: %w", dir, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, budgetFile), append(data, '\n'), 0o600); err != nil {
+	f, err := os.CreateTemp(dir, "."+budgetFile+"-")
+	if err != nil {
+		return fmt.Errorf("record exchange: %w", err)
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(append(data, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("record exchange: %w", err)
+	}
+	cfg.hookAt("budget-staged", f.Name())
+	if err := os.Rename(f.Name(), filepath.Join(dir, budgetFile)); err != nil {
 		return fmt.Errorf("record exchange: %w", err)
 	}
 	return nil
@@ -961,8 +980,8 @@ func (c *capture) stage(scratch string) error {
 const reminder = "parle: address every point: apply it, explain why you disagree, or ask your user to decide. " +
 	"Ask again only to send revisions or clarify a finding. Then report to your user: the outcome, " +
 	"a line per finding (what was wrong, and what changed or why it stays open), then, for the final review only, with no period:\n" +
-	"REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · call CALL · exchange TOTAL\n" +
-	"Take both times from the last answered by line, to the second. " +
+	"REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n" +
+	"Take TOTAL, the time since the first ask, from the last answered by line, to the second. " +
 	"Add ', <U> unlabeled' after Low if any; never guess a label. " +
 	"Write 'unknown model' when needed; 'no findings' only for a complete review with none of any kind. " +
 	"Then run parle end."
@@ -1316,7 +1335,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 			if saved, err := loadBudget(dir); err == nil && saved.Asks == counted.Asks && saved.First.Equal(counted.First) {
 				return nil
 			}
-			return writeBudget(dir, counted)
+			return cfg.writeBudget(dir, counted)
 		},
 	}
 	var modelLabel string
@@ -1364,7 +1383,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	// out of date, since parle answer can still deliver it.
 	cfg.saveMemory(memory)
 	cfg.keepReviewed(dir, prior, built)
-	cfg.keepAsked(dir, counted, asked)
+	cfg.keepDelivered(dir, counted, asked, done.Sub(now))
 	return nil
 }
 
@@ -1434,14 +1453,20 @@ const preExisting = "Mark as pre-existing each finding that the change did not i
 	"The change is all of the work under review, in each diff of this session, not only this diff. " +
 	"For a finding on a line of a diff, name the side, old or new, whose line number you cite."
 
-// keepAsked notes in the exchange record that a delivered ask carried parle's
-// questions. A note that fails stops no ask: the next ask repeats them.
-func (cfg Config) keepAsked(dir string, counted, asked budget) {
-	if asked == counted {
-		return
+// keepDelivered saves, in one write, the time of a delivered ask and whether
+// it carried parle's questions. A write that fails stops no ask: parle end
+// leaves out its time, and the next ask repeats any questions it carried.
+func (cfg Config) keepDelivered(dir string, counted, asked budget, spent time.Duration) {
+	if spent < 0 {
+		spent = 0
 	}
-	if err := writeBudget(dir, asked); err != nil {
-		cfg.note("parle: %s; the next ask repeats parle's questions\n", err)
+	asked.AskMS = append(slices.Clip(asked.AskMS), spent.Round(time.Millisecond).Milliseconds())
+	if err := cfg.writeBudget(dir, asked); err != nil {
+		repeat := ""
+		if asked.Plan != counted.Plan || asked.Diff != counted.Diff {
+			repeat = ", and the next ask repeats parle's questions"
+		}
+		cfg.note("parle: %s; parle end leaves out this ask's time%s\n", err, repeat)
 	}
 }
 
@@ -2112,7 +2137,16 @@ func End(cfg Config, caller Caller, keep bool) error {
 		if b.Asks == 1 {
 			noun = "ask"
 		}
-		fmt.Fprintf(cfg.Stdout, "parle: the exchange took %s and used %d %s\n", took(cfg.now().Sub(b.First)), b.Asks, noun)
+		times := ""
+		for i, ms := range b.AskMS {
+			if i == 0 {
+				times = "; delivered asks took "
+			} else {
+				times += ", "
+			}
+			times += took(time.Duration(ms) * time.Millisecond)
+		}
+		fmt.Fprintf(cfg.Stdout, "parle: the exchange took %s and used %d %s%s\n", took(cfg.now().Sub(b.First)), b.Asks, noun, times)
 	}
 	return nil
 }

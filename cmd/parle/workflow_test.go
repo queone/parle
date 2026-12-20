@@ -241,10 +241,13 @@ func (w *workflow) check(step string, s seen, files []string, diff string, quest
 
 // ended runs parle end and checks that it removed the folder and counted the
 // exchange's asks.
-func (w *workflow) ended(dir string, asks int) {
+// ended runs parle end, and checks that it reports asks used and the time
+// of each of the delivered asks.
+func (w *workflow) ended(dir string, asks, delivered int) {
 	w.t.Helper()
 	out, errOut, code := runParleIn(w.t, strings.NewReader(""), "end")
-	if code != 0 || exists(dir) || !strings.Contains(out, fmt.Sprintf(" and used %d asks\n", asks)) {
+	want := regexp.MustCompile(fmt.Sprintf(` and used %d asks; delivered asks took \d+m \d+\.\d{3}s(, \d+m \d+\.\d{3}s){%d}\n$`, asks, delivered-1))
+	if code != 0 || exists(dir) || !want.MatchString(out) {
 		w.t.Fatalf("parle end = %d, folder left %v, stdout %q, stderr %s", code, exists(dir), out, errOut)
 	}
 }
@@ -309,7 +312,7 @@ func TestGuideWorkflowGivesTheReviewerWhatTheGuidePromises(t *testing.T) {
 	// The file is back at the base's bytes: the diff runs from the last
 	// answered content to them.
 	w.check("ask -d after a revert", s, diffOnly, edited("t.txt", "three", "one"), nil)
-	w.ended(dir, 5)
+	w.ended(dir, 5, 4)
 
 	// The second exchange: commits A and B, two changed files, a commit C on
 	// top of the exchange's base, then --full, -b A, and a plain ask.
@@ -352,5 +355,5 @@ func TestGuideWorkflowGivesTheReviewerWhatTheGuidePromises(t *testing.T) {
 	if s.files["files/t.txt"] != "w\n" {
 		t.Errorf("a plain ask -f shared %q, want the file's bytes", s.files["files/t.txt"])
 	}
-	w.ended(dir, 4)
+	w.ended(dir, 4, 4)
 }

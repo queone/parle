@@ -122,7 +122,7 @@ clause for text alone. Extra reasoning per call may prevent a miss or another ro
   `--full` (`cmd/parle/main.go:38,80,247-251,366-369`). Share one synopsis between help and errors.
   Offer focused help through both spellings. Test stdout, exit status and no reviewer launch.
 - Keep a short answer reminder with placeholders. Callers once copied example counts
-  (`history.md:109-111`). Preserve call versus exchange times, requested settings, unlabeled
+  (`history.md:109-111`). Preserve the elapsed time, requested settings, unlabeled
   findings, incomplete reviews, unresolved decisions and cleanup (`internal/consult/consult.go:947-956`).
 
 ### 5. Make the Go code easier to verify

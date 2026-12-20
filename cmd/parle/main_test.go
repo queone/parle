@@ -1332,9 +1332,10 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if !strings.Contains(errOut, "parle: answered by codex; model requested \"gpt-6.2-astra\"; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
-		!strings.Contains(errOut, "with no period:\nREVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · call CALL · exchange TOTAL\n") ||
+		!strings.Contains(errOut, "with no period:\nREVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n") ||
 		!strings.Contains(errOut, "the outcome, a line per finding (what was wrong, and what changed or why it stays open), then, for the final review only,") ||
-		!strings.Contains(errOut, "Take both times from the last answered by line, to the second.") ||
+		!strings.Contains(errOut, "Take TOTAL, the time since the first ask, from the last answered by line, to the second.") ||
+		strings.Contains(errOut, "call CALL") || strings.Contains(errOut, "exchange TOTAL") || strings.Contains(errOut, "Take both times") ||
 		!strings.Contains(errOut, "Add ', <U> unlabeled' after Low if any; never guess a label.") ||
 		!strings.Contains(errOut, "'no findings' only for a complete review with none of any kind.") ||
 		strings.Contains(errOut, "Start with REVIEWER") || strings.Contains(errOut, "sentence of its own") ||
@@ -1479,9 +1480,11 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"List every unresolved finding.", "Then run parle end.",
 		"Give your user one report. Lead with the outcome. Then use one line per finding.",
 		"End with one line on the final review alone, with no period.",
-		"\n    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s\n",
-		"\n    claude claude-opus-5-5 high · no findings · call 0m 48s · exchange 9m 43s\n",
-		"Take both from the last answered by\n  line, rounded to the second, so 0m 13.824s becomes 0m 14s.",
+		"\n    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s\n",
+		"\n    claude claude-opus-5-5 high · no findings · elapsed 9m 43s\n",
+		"Elapsed is the time since the first ask, which holds your work between asks.\n" +
+			"  Take it from the last answered by line, rounded to the second, so 9m 42.824s\n  becomes 9m 43s.",
+		"parle end prints the total time and each delivered ask's time, for when your user asks.",
 		"Effort is always the requested setting, and so is a Codex model.",
 		"Count unlabeled findings separately, as \", 2 unlabeled\" after Low, and only when\n  there are any. Never guess a label.",
 		"Identify failed or incomplete reviews.",
@@ -1492,7 +1495,8 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		}
 	}
 	// The one-line report replaced the three-sentence report.
-	for _, gone := range []string{"sentence of its own", "requested-only", "The exchange took"} {
+	// The report line shows one time, elapsed.
+	for _, gone := range []string{"sentence of its own", "requested-only", "The exchange took", "· call ", "· exchange ", "Take both"} {
 		if strings.Contains(guide, gone) {
 			t.Errorf("guide still holds %q", gone)
 		}

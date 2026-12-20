@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.49.0"
+const programVersion = "0.50.0"
 
 const programName = "parle"
 
@@ -222,12 +222,12 @@ Handling the answer
   Say what was wrong and what changed. List every unresolved finding. Explain any
   disagreement or open item on its line. Identify failed or incomplete reviews.
   End with one line on the final review alone, with no period. For example,
-    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · call 0m 48s · exchange 9m 43s
-    claude claude-opus-5-5 high · no findings · call 0m 48s · exchange 9m 43s
+    codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s
+    claude claude-opus-5-5 high · no findings · elapsed 9m 43s
   Give the final reviewer's name, model and effort, and the count for each label.
-  Call is the time that the final call took. Exchange is the time since the first
-  ask, which holds your work between asks. Take both from the last answered by
-  line, rounded to the second, so 0m 13.824s becomes 0m 14s.
+  Elapsed is the time since the first ask, which holds your work between asks.
+  Take it from the last answered by line, rounded to the second, so 9m 42.824s
+  becomes 9m 43s.
   Effort is always the requested setting, and so is a Codex model.
   Say "unknown model" when no model is available. Use "no findings" in place of the
   counts only for a complete review with no findings of any kind.
@@ -237,6 +237,7 @@ Handling the answer
 
   Then run parle end. Read every answer first or use -k to keep the folders.
   By default, parle end removes registered parle.* folders, even for failed asks.
+  parle end prints the total time and each delivered ask's time, for when your user asks.
   Exit status 3 is not a failure: the exchange reached its limit and is over.
   After exit status 3, report to your user, then run parle end.
   Clearing exchange state does not authorize another exchange.

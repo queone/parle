@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -1793,7 +1794,7 @@ func TestAskLimitRefusesTheSixthAskUntilEnd(t *testing.T) {
 	if !ok || le.Reason != "5 of 5 asks used" {
 		t.Fatalf("sixth ask = %v, want the ask limit", err)
 	}
-	if e.calls("codex") != 5 || readBudget(t, e, caller) != before {
+	if e.calls("codex") != 5 || !reflect.DeepEqual(readBudget(t, e, caller), before) {
 		t.Errorf("a refused ask reached a reviewer or changed the record")
 	}
 	if err := End(e.cfg, caller, false); err != nil {
@@ -2293,7 +2294,7 @@ func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
 	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "parle: the exchange took 3m 54.000s and used 2 asks\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "parle: the exchange took 3m 54.000s and used 2 asks; delivered asks took 1m 56.258s, 1m 56.258s\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("end printed %q, want it to end with %q", out.String(), want)
 	}
 	// One ask reads as singular; an end without an exchange prints no total.
@@ -2308,12 +2309,119 @@ func TestAnswerLineAndEndReportTheExchangeTime(t *testing.T) {
 	if err := End(e.cfg, caller, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "parle: the exchange took 1m 56.258s and used 1 ask\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "parle: the exchange took 1m 56.258s and used 1 ask; delivered asks took 1m 56.258s\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("end after one ask printed %q, want it to end with %q", out.String(), want)
 	}
 	out.Reset()
 	if err := End(e.cfg, caller, false); err != nil || out.String() != "" {
 		t.Errorf("end without an exchange = %v, printed %q", err, out.String())
+	}
+}
+
+// lastLine returns the last line of s, without its newline.
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	return lines[len(lines)-1]
+}
+
+func TestEndListsTheTimeOfEachDeliveredAsk(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	var errOut, out strings.Builder
+	e.cfg.Stderr, e.cfg.Stdout = &errOut, &out
+	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	// The clock moves by spent once the ask's reviewer call has run.
+	start, before, spent := t0, 0, time.Minute
+	e.cfg.Now = func() time.Time {
+		if e.calls("codex") > before {
+			return start.Add(spent)
+		}
+		return start
+	}
+	caller := mustCaller(t, "claude:s1")
+	requireOK(t, Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()))
+	// The second ask starts its reviewer, which fails: it counts, but adds no time.
+	e.setenv("FAKE_FAIL_CODEX", "1")
+	start, before, spent = t0.Add(2*time.Minute), 1, 30*time.Second
+	if err := Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()); err == nil {
+		t.Fatal("the failing ask succeeded")
+	}
+	e.setenv("FAKE_FAIL_CODEX", "")
+	// The third ask's time rounds up across a second.
+	start, before, spent = t0.Add(5*time.Minute), 2, 13999600*time.Microsecond
+	requireOK(t, Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()))
+	if !strings.Contains(errOut.String(), "call 1 of 5 took 1m 0.000s;") || !strings.Contains(errOut.String(), "call 3 of 5 took 0m 14.000s;") {
+		t.Fatalf("answered-by lines = %q", errOut.String())
+	}
+	requireOK(t, End(e.cfg, caller, false))
+	if got, want := lastLine(out.String()), "parle: the exchange took 5m 14.000s and used 3 asks; delivered asks took 1m 0.000s, 0m 14.000s"; got != want {
+		t.Errorf("end printed %q, want last line %q", got, want)
+	}
+}
+
+func TestEndListsOnlyNewTimesAfterAnOlderExchangeFile(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	var out strings.Builder
+	e.cfg.Stdout = &out
+	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	e.cfg.Now = func() time.Time {
+		if e.calls("codex") > 0 {
+			return t0.Add(30 * time.Second)
+		}
+		return t0
+	}
+	caller := mustCaller(t, "claude:s1")
+	// An older parle wrote the exchange file without the list of times.
+	dir := e.cfg.callerDir(caller)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"first":"2026-12-19T09:50:00Z","asks":2}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, budgetFile), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	requireOK(t, Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()))
+	b := readBudget(t, e, caller)
+	if !b.First.Equal(t0.Add(-10*time.Minute)) || b.Asks != 3 || !slices.Equal(b.AskMS, []int64{30000}) {
+		t.Fatalf("record after the ask = %+v", b)
+	}
+	requireOK(t, End(e.cfg, caller, false))
+	if got, want := lastLine(out.String()), "parle: the exchange took 10m 30.000s and used 3 asks; delivered asks took 0m 30.000s"; got != want {
+		t.Errorf("end printed %q, want last line %q", got, want)
+	}
+}
+
+func TestFailedTimeWriteKeepsTheEarlierRecord(t *testing.T) {
+	t.Parallel()
+	e := newFakeEnv(t)
+	var errOut strings.Builder
+	e.cfg.Stderr = &errOut
+	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	e.cfg.Now = func() time.Time { return t0.Add(time.Duration(e.calls("codex")) * time.Second) }
+	// Each delivered ask writes the record twice: its count, then its time.
+	// The fourth write, the second ask's time, fails its rename: an empty
+	// folder takes the staged file's name, and a folder cannot replace a file.
+	// The write must still remove what it staged.
+	var writes atomic.Int32
+	e.cfg.hook = func(event, name string) {
+		if event == "budget-staged" && writes.Add(1) == 4 {
+			requireOK(t, os.Remove(name))
+			requireOK(t, os.Mkdir(name, 0o700))
+		}
+	}
+	caller := mustCaller(t, "claude:s1")
+	requireOK(t, Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()))
+	requireOK(t, Ask(context.Background(), e.cfg, caller, "codex", "", e.request, e.answer()))
+	if writes.Load() != 4 || !strings.Contains(errOut.String(), "; parle end leaves out this ask's time\n") {
+		t.Fatalf("writes = %d, stderr = %q", writes.Load(), errOut.String())
+	}
+	b := readBudget(t, e, caller)
+	if !b.First.Equal(t0) || b.Asks != 2 || !slices.Equal(b.AskMS, []int64{1000}) {
+		t.Errorf("record after the failed write = %+v, want the first ask's time and the count of 2", b)
+	}
+	if left, _ := filepath.Glob(filepath.Join(e.cfg.callerDir(caller), "."+budgetFile+"-*")); len(left) != 0 {
+		t.Errorf("staged records left behind: %q", left)
 	}
 }
 
@@ -5146,21 +5254,32 @@ func TestFallbackNeverRewritesTheExchangeRecord(t *testing.T) {
 	c := mustCaller(t, "claude:s1")
 	dir := e.cfg.callerDir(c)
 	e.setenv("FAKE_FAIL_CODEX", "1")
-	var before fs.FileInfo
+	// The failed Codex call takes 10 seconds and the Claude call 1, so the
+	// saved time covers both only when it is the whole ask's 11 seconds.
+	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	e.cfg.Now = func() time.Time {
+		return t0.Add(time.Duration(10*e.calls("codex")+e.calls("claude")) * time.Second)
+	}
+	// The record is compared up to delivery: once the answer is delivered,
+	// one write adds the ask's time.
+	var before, after fs.FileInfo
 	e.cfg.hook = func(event, path string) {
 		if event == "before-state-removal" && path == dir && before == nil {
 			info, err := os.Lstat(filepath.Join(dir, budgetFile))
 			requireOK(t, err)
 			before = info
 		}
+		if event == "before-publish" && after == nil {
+			info, err := os.Lstat(filepath.Join(dir, budgetFile))
+			requireOK(t, err)
+			after = info
+		}
 	}
 	requireOK(t, Ask(t.Context(), e.cfg, c, "", "", e.request, e.answer()))
-	after, err := os.Lstat(filepath.Join(dir, budgetFile))
-	requireOK(t, err)
-	if e.calls("claude") != 1 || before == nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+	if e.calls("claude") != 1 || before == nil || after == nil || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
 		t.Fatal("the fallback rewrote the exchange record")
 	}
-	if b := readBudget(t, e, c); b.Asks != 1 {
+	if b := readBudget(t, e, c); b.Asks != 1 || !slices.Equal(b.AskMS, []int64{11000}) {
 		t.Fatalf("record after fallback = %+v", b)
 	}
 }

@@ -4,6 +4,23 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.50.0
+
+Decisions:
+- The report's last line shows one time, `elapsed`: the time since the first ask, by the Director. Two
+  labeled times still confused readers.
+- `parle end` lists the time of each delivered ask, by the Director, so a caller can give each time when its
+  user asks.
+- The caller's exchange file keeps these times. `exchanges.jsonl` names only the caller type, so it cannot
+  tell one session's calls from another's.
+- Every write of the exchange file goes through a temporary file and a rename, so a failed write keeps the
+  last good record.
+
+Risks:
+- An ask whose answer only `parle answer` delivers adds no time to the list.
+- After a fallback, one listed time covers both reviewers and the failed reviewer's retirement.
+- A script that parses the `parle end` line exactly sees a longer line.
+
 ## v0.48.0
 
 Decisions:
@@ -108,7 +125,7 @@ Decisions:
   report wordy, and callers worded the settings sentence differently each time.
 - The line labels its two times `call` and `exchange`. This replaces the v0.33.0 rule that the time since
   the first ask gets a sentence of its own; the labels still keep a reader from taking the total for the
-  reviewer's time.
+  reviewer's time. (replaced in v0.50.0)
 - The line marks no setting as requested, by the Director. The guide says once that effort is always
   requested, and so is a Codex model, so most lines would need two marks.
 - Times round to the second, by the Director, so the line fits the guide's 92 columns.
