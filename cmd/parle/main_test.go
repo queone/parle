@@ -410,7 +410,7 @@ func TestScreenLayout(t *testing.T) {
 	}
 	body = strings.Replace(body, askRow.Form, "ask", 1)
 	check(body, 101, "Usage", "Commands", "Options", "Environment", "Examples")
-	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report.", "For example,\n    Consultation · codex"} {
+	for _, part := range []string{"\n\n  Use -f PATH", "share an excerpt.\n\n", "\n\n  Give your user one report", "For example,\n    The plan is ready.\n    Consultation · codex"} {
 		if !strings.Contains(guide, part) {
 			t.Errorf("guide lacks paragraph layout %q", part)
 		}
@@ -1332,11 +1332,12 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 		t.Errorf("stdin ask = %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if !strings.Contains(errOut, "parle: answered by codex; model requested \"gpt-6.2-astra\"; effort requested \"high\"; call 1 of 5 took ") || !strings.Contains(errOut, "Then run parle end") ||
-		!strings.Contains(errOut, "Open your report to your user with this line, final review only, no period:\n"+
+		!strings.Contains(errOut, "Report the outcome to your user, then this final-review line, no period:\n"+
 			"Consultation · REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n"+
-			"Then the outcome, a line per finding: what was wrong, what changed or why it stays open.") ||
-		strings.Contains(errOut, "then, for the final review only") ||
-		!strings.Contains(errOut, "TOTAL is the last answered by line's time since the first ask, to the second.") ||
+			"then a line per finding: what was wrong, what changed or why it stays open.") ||
+		strings.Contains(errOut, "then, for the final review only") || strings.Contains(errOut, "Open your report") ||
+		!strings.Contains(errOut, "TOTAL: the last answered by line's time since the first ask; if your workflow joins earlier "+
+			"exchanges, add theirs. Round once, to the second.") ||
 		strings.Contains(errOut, "call CALL") || strings.Contains(errOut, "exchange TOTAL") || strings.Contains(errOut, "Take both times") ||
 		!strings.Contains(errOut, "Add ', <U> unlabeled' after Low if any; never guess a label.") ||
 		!strings.Contains(errOut, "'no findings' only for a complete review with none of any kind.") ||
@@ -1480,12 +1481,12 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		"parle adds these questions once in an exchange, until an ask -p gets its answer.",
 		"If the last round still finds a High, stop and ask in that report whether to continue.",
 		"List every unresolved finding.", "Then run parle end.",
-		"Give your user one report. Open it with one line on the final review alone,\n  with no period. For example,",
-		"\n    Consultation · codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s\n",
-		"\n    Consultation · claude claude-opus-5-5 high · no findings · elapsed 9m 43s\n",
-		"Then give the outcome and one line per finding.\n  Say what was wrong and what changed.",
-		"Elapsed is the time since the first ask, including your work between asks.\n" +
-			"  Take it from the last answered by line, rounded, so 9m 42.824s becomes 9m 43s.",
+		"Give your user one report: the outcome, then one line on the final review, with\n" +
+			"  no period, then one line per finding. For example,\n    The plan is ready.\n" +
+			"    Consultation · codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s\n",
+		"Elapsed is the time since the first ask on the last answered by line, including\n" +
+			"  your work between asks. If your workflow counts earlier exchanges in this review,\n" +
+			"  add each one's elapsed. Round once at the end: 10.400s and 20.400s make 0m 31s.",
 		"parle end prints the total time and each saved ask time, summing two or more,\n  for your user.",
 		"Effort is always the requested setting, and so is a Codex model.",
 		"Count unlabeled findings separately, as \", 2 unlabeled\" after Low, and only when\n  there are any. Never guess a label.",
@@ -1497,15 +1498,17 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 		}
 	}
 	// The one-line report replaced the three-sentence report.
-	// The report line shows one time, elapsed, and opens the report.
+	// The report line shows one time, elapsed, and follows the outcome.
 	for _, gone := range []string{"sentence of its own", "requested-only", "The exchange took", "· call ", "· exchange ", "Take both",
-		"End with one line", "Lead with the outcome"} {
+		"End with one line", "Open it with one line"} {
 		if strings.Contains(guide, gone) {
 			t.Errorf("guide still holds %q", gone)
 		}
 	}
-	if open, then := strings.Index(guide, "Open it with one line"), strings.Index(guide, "Then give the outcome"); open < 0 || then < open {
-		t.Errorf("the guide does not open the report with the line before the outcome: %d, %d", open, then)
+	outcome, line, findings := strings.Index(guide, "    The plan is ready."), strings.Index(guide, "    Consultation · "),
+		strings.Index(guide, "Say what was wrong and what changed.")
+	if outcome < 0 || line < outcome || findings < line || strings.Count(guide, "    Consultation · ") != 1 {
+		t.Errorf("the guide does not give the outcome, one example line, then the findings: %d, %d, %d", outcome, line, findings)
 	}
 	// The order of a request; it replaced a line that only marked settled items.
 	order := "Write the request in this order. First your user's own words, without personal details. " +

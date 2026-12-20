@@ -133,12 +133,12 @@ model, tokens, and time.
    parle appends the exchange record, which also holds parle's setup time, the reviewer CLI's start, and its count
    of turns or commands, and prints on stderr the reviewer's name, the call's time, the time since the first ask,
    the budget left, and how to handle the answer. Each printed time has minutes and seconds to the millisecond.
-6. The working agent addresses each point and reports the exchange to its user. The report opens with one
-   line of facts on the final review, with no period, such as
-   `Consultation · codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s`, then gives the
-   outcome and a line per finding. The label shows that the line covers one parle exchange, not all of the
-   work. Elapsed is the time since the first ask, which holds the agent's own work between
-   asks; the line shows no other time.
+6. The working agent addresses each point and reports the exchange to its user: the outcome, then one line
+   of facts on the final review, with no period, such as
+   `Consultation · codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s`, then a line per
+   finding. Elapsed is the time since the first ask, which holds the agent's own work between asks; the
+   line shows no other time. parle keeps no link between exchanges, so when the caller's workflow counts
+   several exchanges as one review, the caller adds their elapsed times and rounds once.
    The answer line labels a model as reported, requested or unknown and labels effort as requested.
 7. `parle end` or `parle sweep` retires the reviewer session and clears the exchange; `parle end` also prints the
    exchange's total time, asks used, the time of each ask whose answer `parle ask` delivered, and the sum of
@@ -403,10 +403,11 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An argument that starts with `claude:` or `codex:` is always CALLER.
 - `ask`, `compare`, and `end` refuse a CALLER that the session variables do not name with exit status 1.
 - After a successful ask, stderr names the answering reviewer, its reported or requested model, the requested
-  effort, the call's time, and the time since the first ask. The report's first line starts `Consultation`
-  and shows one time, `elapsed`:
-  the time since the first ask on the last answered-by line, rounded to the second. It adds `, N unlabeled`
-  after Low only when N is above zero.
+  effort, the call's time, and the time since the first ask. The report gives the outcome, then the line
+  that starts `Consultation`, then the findings. The line shows one time, `elapsed`: the time since the
+  first ask on the last answered-by line. By default it covers this exchange alone; when the caller's
+  workflow joins earlier exchanges to the review, the caller adds each one's time, then rounds the sum
+  once, to the second. It adds `, N unlabeled` after Low only when N is above zero.
 - After `parle ask` delivers an answer, one write of the caller's exchange file saves the ask's time, the one
   its answered-by line showed, with the question flags. After a fallback from a reviewer that started, that
   time covers both reviewers. An ask that fails, or whose answer only `parle answer` delivers, adds no time.

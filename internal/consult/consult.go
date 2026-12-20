@@ -977,13 +977,14 @@ func (c *capture) stage(scratch string) error {
 
 // reminder is the answer-handling note printed after each successful ask. Its
 // report template stands on a line of its own, so callers copy it whole, and
-// it opens the report, so a reader sees first that it covers one consultation.
+// it follows the outcome, so the report opens with the answer itself.
 const reminder = "parle: address every point: apply it, explain why you disagree, or ask your user to decide. " +
 	"Ask again only to send revisions or clarify a finding. " +
-	"Open your report to your user with this line, final review only, no period:\n" +
+	"Report the outcome to your user, then this final-review line, no period:\n" +
 	"Consultation · REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n" +
-	"Then the outcome, a line per finding: what was wrong, what changed or why it stays open. " +
-	"TOTAL is the last answered by line's time since the first ask, to the second. " +
+	"then a line per finding: what was wrong, what changed or why it stays open. " +
+	"TOTAL: the last answered by line's time since the first ask; if your workflow joins earlier " +
+	"exchanges, add theirs. Round once, to the second. " +
 	"Add ', <U> unlabeled' after Low if any; never guess a label. " +
 	"Write 'unknown model' when needed; 'no findings' only for a complete review with none of any kind. " +
 	"Then run parle end."

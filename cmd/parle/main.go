@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.51.0"
+const programVersion = "0.52.0"
 
 const programName = "parle"
 
@@ -218,19 +218,19 @@ Handling the answer
   the risk and its trigger. Within the round limit, use plain ask for one
   unresolved question, or ask -d for a specific fix.
 
-  Give your user one report. Open it with one line on the final review alone,
-  with no period. For example,
+  Give your user one report: the outcome, then one line on the final review, with
+  no period, then one line per finding. For example,
+    The plan is ready.
     Consultation · codex gpt-6.2-astra high · 1 High, 2 Medium, 0 Low · elapsed 9m 43s
-    Consultation · claude claude-opus-5-5 high · no findings · elapsed 9m 43s
   Give the final reviewer's name, model and effort, and the count for each label.
-  Elapsed is the time since the first ask, including your work between asks.
-  Take it from the last answered by line, rounded, so 9m 42.824s becomes 9m 43s.
+  Elapsed is the time since the first ask on the last answered by line, including
+  your work between asks. If your workflow counts earlier exchanges in this review,
+  add each one's elapsed. Round once at the end: 10.400s and 20.400s make 0m 31s.
   Effort is always the requested setting, and so is a Codex model.
   Say "unknown model" when no model is available. Use "no findings" in place of the
   counts only for a complete review with no findings of any kind.
   Count unlabeled findings separately, as ", 2 unlabeled" after Low, and only when
   there are any. Never guess a label.
-  Then give the outcome and one line per finding.
   Say what was wrong and what changed. List every unresolved finding. Explain any
   disagreement or open item on its line. Identify failed or incomplete reviews.
   If the last round still finds a High, stop and ask in that report whether to continue.

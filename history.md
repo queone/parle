@@ -4,11 +4,28 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.52.0
+
+Decisions:
+- The caller's report gives the outcome, then the one `Consultation` line, then the
+  findings, by the Director. Two parle lines above the outcome read poorly.
+- Elapsed covers the whole review. By default that is this exchange alone; the caller adds
+  each exchange its workflow joins to the review, then rounds once.
+- parle keeps no link between exchanges, so the caller's workflow decides which exchanges
+  make one review.
+- The reminder's word cap rises from 120 to 130, for the sum rule.
+- The guide shows one example line, so a caller copies one; the "no findings" rule stays
+  as prose.
+
+Risks:
+- A caller that rounds each exchange before adding can report a sum a second off.
+- The guide is at its 1,390-word cap, so the next guide change must cut words.
+
 ## v0.51.0
 
 Decisions:
 - The caller's report opens with its one line of facts, by the Director. Callers put the
-  line last, where a reader met it only after the findings.
+  line last, where a reader met it only after the findings. (replaced in v0.52.0)
 - The line starts with the fixed label `Consultation`, by the Director, so a reader sees
   that it covers one parle exchange, not all of the work.
 - One label serves every kind of review; a label per kind was more than the fault needed.

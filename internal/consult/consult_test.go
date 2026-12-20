@@ -2201,11 +2201,12 @@ func TestHeldLockRefusesAskAndEndAndSweepSkips(t *testing.T) {
 }
 
 // The note follows every answer, so its length is a cost on each ask; it was
-// 165 words before the one-line report.
+// 165 words before the one-line report. The cap rose from 120 to 130 in
+// v0.52.0, for the rule that sums the exchanges of one review.
 func TestAnswerGuidanceStaysShort(t *testing.T) {
 	t.Parallel()
-	if n := len(strings.Fields(reminder)); n > 120 {
-		t.Errorf("the answer guidance holds %d words, want at most 120", n)
+	if n := len(strings.Fields(reminder)); n > 130 {
+		t.Errorf("the answer guidance holds %d words, want at most 130", n)
 	}
 }
 
