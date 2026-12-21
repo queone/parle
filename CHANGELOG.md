@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.54.1 | Add a benchmark of the new reviewer models; correct a claim on repositories |
 | 0.54.0 | Stop on a broken link to the config file or its folder |
 | 0.53.0 | AC74 Set each reviewer's model and effort in an optional config file |
 | 0.52.3 | Remove notes on who made each decision from docs, history and comments |

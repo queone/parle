@@ -2,7 +2,7 @@
 
 ## Ideas To Explore
 
-Highest IE number used: 47
+Highest IE number used: 48
 
 ### Deferred
 
@@ -23,6 +23,16 @@ Highest IE number used: 47
     scoring rule before any review, and apply it blind to both answers; it settles a gain
     on one gap against a loss on another. The new wording wins a case when it scores
     higher. Five wins of five adopt it; any other result keeps the current question.
+
+- IE48: Check the new reviewer models again, from December 24, 2026, after a few days of real use:
+  `claude-opus-5-6` at `high` and `gpt-6.3-astra` at `low`.
+  - Read the reviews since December 21 in `exchanges.jsonl`: the time, the failures and the
+    fallbacks for each model.
+  - Repeat the comparison on a second small change, more than one run per model, and check each
+    finding against the code. The first benchmark has one run per model on one change; see
+    `benchmarks/config-loader/`.
+  - Decide whether Codex stays at `low`, and whether the built-in defaults, still
+    `claude-opus-5-5` and `gpt-6.2-astra` at `high`, move to the new models.
 
 ### Open
 

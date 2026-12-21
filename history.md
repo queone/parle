@@ -4,6 +4,16 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.54.1
+
+Decisions:
+- Keep the built-in models and `high` effort until a second benchmark. The first has one run per model on one
+  small change.
+
+Risks:
+- parle does not check where the config file really is. When it sits in or links into a repository, a change
+  there can change the next review.
+
 ## v0.54.0
 
 Decisions:

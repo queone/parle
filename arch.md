@@ -430,8 +430,10 @@ above, and `README.md` Limits And Risks, and repeats none of them.
   failed session, and its log with it, so their messages say that the log was removed and name no path.
 - A named REVIEWER never falls back.
 - The config file is `$XDG_CONFIG_HOME/parle/config.json`, else `~/.config/parle/config.json`. A relative
-  `$XDG_CONFIG_HOME` counts as unset, so the working folder never supplies the file. No repository file and no
-  other setting names one, so a repository cannot weaken its own reviewer.
+  `$XDG_CONFIG_HOME` counts as unset, and a relative home folder gives no file, so the working folder never
+  supplies the file through a relative path. parle looks for no config file in a repository, but it does not
+  check where the file really is. When the config folder is itself a repository, or the file is a link into one,
+  a change there can change the next review's model and effort.
 - A new session's model is the one that `-m`, `-o` or `-t` names, else the config file's for that reviewer type,
   else the built-in default. A call's effort is `PARLE_EFFORT`, else the config file's for the type that is
   called, else `high`. A resumed session keeps its model and uses the effort in force at that ask.
@@ -573,3 +575,5 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - [Last Results](benchmarks/govna-release-safety/LAST_RESULTS.md) compares model effort levels, review times,
   reported costs, and discoveries of past review benchmark runs against a frozen govna source snapshot, with a
   date and time for each last run.
+- [Config loader benchmark](benchmarks/config-loader/README.md) compares five reviews of one small change by old and new
+  models, with each answer.
