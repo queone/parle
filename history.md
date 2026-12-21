@@ -4,6 +4,22 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.53.0
+
+Decisions:
+- One optional user file sets each reviewer's model and effort, since models now change more often than
+  parle should be released. The built-in defaults stay, `high` effort included.
+- Flags and `PARLE_EFFORT` win over the file, so one call can still differ.
+- No repository file, and no relative path, so a repository cannot weaken its own reviewer.
+- Any fault in the file stops `ask` and `compare`, so a mistyped key or effort is never ignored.
+- Only `ask` and `compare` read the file, so a bad one blocks no cleanup.
+
+Risks:
+- parle cannot check a model name. A misspelled one fails at the reviewer CLI, can cause a fallback, and stays
+  with the session until `parle end -k`.
+- A file swapped for a named pipe during the read can hang parle.
+- No test proves that a bad file stops parle before its CLI version probe.
+
 ## v0.52.0
 
 Decisions:
@@ -505,6 +521,7 @@ Risks:
 
 Decisions:
 - Use built-in defaults, not a config file. Keep `high` as the default effort.
+  (replaced in v0.53.0)
 - Do not read Codex session files to confirm the model. A Codex model stays labeled requested.
 
 Risks:

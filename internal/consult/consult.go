@@ -36,8 +36,8 @@ const DefaultLimit = 10 * time.Minute
 const DefaultEffort = "high"
 
 // DefaultModels names the model that a new session of each reviewer type
-// requests when the caller names none, so a review does not depend on the
-// CLI's own default. A resumed session keeps the model it started with.
+// requests when neither the caller nor the config file names one, so a review
+// does not depend on the CLI's own default. A resumed session keeps the model it started with.
 var DefaultModels = map[string]string{"claude": "claude-opus-5-5", "codex": "gpt-6.2-astra"}
 
 // efforts lists the effort levels parle accepts for both reviewer CLIs.
@@ -190,8 +190,11 @@ type Config struct {
 	// Window is how long after its first ask an exchange ends; 0 means
 	// DefaultWindow.
 	Window time.Duration
-	// Effort is a reviewer's effort level; "" means DefaultEffort.
+	// Effort is the effort level of both reviewer types; "" means the one in
+	// Reviewers, else DefaultEffort.
 	Effort string
+	// Reviewers holds the config file's settings by reviewer type.
+	Reviewers map[string]ReviewerSettings
 	// Env is the environment that parle reads and gives its child processes.
 	// nil means the process environment.
 	Env []string
@@ -343,23 +346,17 @@ func plainDigits(s string) bool {
 	return s != ""
 }
 
-// EffortFrom reads $PARLE_EFFORT, else DefaultEffort.
+// EffortFrom reads $PARLE_EFFORT. It returns "" when that is unset, so an
+// explicit default level still wins over the config file.
 func EffortFrom(getenv func(string) string) (string, error) {
 	v := getenv("PARLE_EFFORT")
 	if v == "" {
-		return DefaultEffort, nil
+		return "", nil
 	}
 	if !slices.Contains(efforts, v) {
 		return "", fmt.Errorf("PARLE_EFFORT %q is not %s; fix or unset it", v, strings.Join(efforts, ", "))
 	}
 	return v, nil
-}
-
-func (cfg Config) effort() string {
-	if cfg.Effort != "" {
-		return cfg.Effort
-	}
-	return DefaultEffort
 }
 
 // AsksFrom reads $PARLE_ASKS, else DefaultAsks.
@@ -1373,7 +1370,7 @@ func (cfg Config) ask(ctx context.Context, caller Caller, reviewer, model string
 	}
 	done := cfg.now()
 	cfg.note("parle: answered by %s; model %s; effort requested %q; call %d of %d took %s; %s since the first ask, %s left\n",
-		used, modelLabel, cfg.effort(), counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), took(deadline.Sub(done)))
+		used, modelLabel, cfg.effort(used), counted.Asks, maxAsks, took(done.Sub(now)), took(done.Sub(b.First)), took(deadline.Sub(done)))
 	cfg.note("%s\n", reminder)
 	cfg.reportMemory(memory)
 	if err = cfg.deliver(out, answerPath, answer, claim.ID); err != nil {
@@ -1881,7 +1878,7 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 		}
 		model = stored
 	} else if model == "" {
-		model = DefaultModels[spec.reviewer]
+		model = cfg.defaultModel(spec.reviewer)
 	}
 	// The effective model, a stored one included, is checked before parle
 	// stores it or starts a reviewer.
@@ -1981,7 +1978,7 @@ func askOnce(cfg Config, caller Caller, spec askSpec) (ran bool, _ error) {
 		RequestedModel: model,
 		ComparisonID:   spec.comparisonID,
 		Error:          clip(res.reason, maxRecordedError),
-		Effort:         cfg.effort(),
+		Effort:         cfg.effort(spec.reviewer),
 
 		TimeToRequestMS: res.timeToRequest,
 		APIMS:           res.api,

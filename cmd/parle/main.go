@@ -19,7 +19,7 @@ import (
 	"github.com/queone/parle/internal/usage"
 )
 
-const programVersion = "0.52.3"
+const programVersion = "0.53.0"
 
 const programName = "parle"
 
@@ -58,6 +58,9 @@ parle writes ANSWER only on success and never overwrites an existing file.
 For compare, use a new or empty parle.* folder there as OUTDIR.
 MODEL cannot start with a dash.
 
+The optional file $XDG_CONFIG_HOME/parle/config.json, else ~/.config/parle/config.json,
+sets the default model and effort of each reviewer type for ask and compare.
+
 Without REVIEWER, parle keeps the current reviewer. If there is none, it tries
 the other agent type.
 If that agent is missing or its first ask fails, parle falls back to CALLER's type.
@@ -79,7 +82,7 @@ read system files and the folders holding the codex binary.`,
 			{Form: "-d, --diff", Meaning: "For ask, attach the working tree diff against the last commit, including\nnew files that git does not ignore. Requires git 2.45 or newer.\nAn attached diff adds change review questions.\nList the caller's new or changed agent memory files on stderr.\nWrite memory.json in the state folder.\nA later ask -d of an exchange attaches only the edits since the last one.\nKeep masked copies of the reviewed files in the state folder."},
 			{Form: "--full", Meaning: "For ask -d, send the full diff again in a later ask of an exchange.\nA base set with -b does the same."},
 			{Form: "-k, --keep", Meaning: "For end, keep the exchange's registered folders."},
-			{Form: "-m, --model MODEL", Meaning: "For ask, set the reviewer's model. Requires REVIEWER.\nDefault claude-opus-5-5 for claude, gpt-6.2-astra for codex.\nA resumed session keeps its original model."},
+			{Form: "-m, --model MODEL", Meaning: "For ask, set the reviewer's model. Requires REVIEWER.\nDefault claude-opus-5-5 for claude, gpt-6.2-astra for codex.\nThe config file can name another default.\nA resumed session keeps its original model."},
 			{Form: "-o, --own-model MODEL", Meaning: "For compare, set the model for the reviewer of CALLER's type."},
 			{Form: "-t, --other-model MODEL", Meaning: "For compare, set the model for the other reviewer."},
 			{Form: "-f, --file PATH", Meaning: "For ask or compare, share a copy in the reviewer's scratch folder.\nRepeat for each file. Limit each file to 10 MiB."},
@@ -89,7 +92,7 @@ read system files and the folders holding the codex binary.`,
 			Rows: []usage.Row{
 				{Form: "PARLE_STATE", Meaning: "State folder. Default $XDG_STATE_HOME/parle, then ~/.local/state/parle."},
 				{Form: "PARLE_LIMIT_MS", Meaning: "Milliseconds per reviewer call. Default 600000."},
-				{Form: "PARLE_EFFORT", Meaning: "Reviewer effort for Claude or Codex. Default high.\nChoose low, medium, high, xhigh or max."},
+				{Form: "PARLE_EFFORT", Meaning: "Reviewer effort for Claude or Codex. Default high.\nChoose low, medium, high, xhigh or max. Overrides the config file."},
 				{Form: "PARLE_ASKS", Meaning: "Asks per exchange. Default 5."},
 				{Form: "PARLE_WINDOW_MS", Meaning: "Milliseconds from the first ask to the exchange deadline. Default 1800000."},
 			},
@@ -304,8 +307,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, color bool, t
 		return 2
 	}
 
-	// Only ask and compare use the time settings. The others neither read nor
-	// check one, so a saved answer and a cleanup stay in reach whatever it holds.
+	// Only ask and compare use the time settings and the config file. The others
+	// neither read nor check them, so a saved answer and a cleanup stay in reach
+	// whatever they hold.
 	cfg, err := config(stdout, stderr, args[0] == "ask" || args[0] == "compare")
 	if err != nil {
 		fmt.Fprintf(stderr, "parle: %v\n", err)
@@ -596,15 +600,17 @@ func fail(stderr io.Writer, op string, err error) int {
 	return 1
 }
 
-// config reads what a command needs from its environment. timed says that the
-// command uses the time settings; without it the defaults stand unread.
-func config(stdout, stderr io.Writer, timed bool) (consult.Config, error) {
+// config reads what a command needs from its environment. reviews says that the
+// command asks a reviewer, so it uses the time settings and the config file;
+// without it the defaults stand unread.
+func config(stdout, stderr io.Writer, reviews bool) (consult.Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return consult.Config{}, fmt.Errorf("find the home folder: %w; configure a home folder before starting the agent", err)
 	}
 	var limit, window time.Duration
-	if timed {
+	var reviewers map[string]consult.ReviewerSettings
+	if reviews {
 		if limit, err = consult.LimitFrom(os.Getenv); err != nil {
 			return consult.Config{}, err
 		}
@@ -617,9 +623,12 @@ func config(stdout, stderr io.Writer, timed bool) (consult.Config, error) {
 	if err != nil {
 		return consult.Config{}, err
 	}
-	// The window is checked last, as it was before the time settings moved.
-	if timed {
+	// The settings in the environment are checked before the config file.
+	if reviews {
 		if window, err = consult.WindowFrom(os.Getenv); err != nil {
+			return consult.Config{}, err
+		}
+		if reviewers, err = consult.LoadReviewers(consult.ConfigPath(os.Getenv, home)); err != nil {
 			return consult.Config{}, err
 		}
 	}
@@ -631,6 +640,7 @@ func config(stdout, stderr io.Writer, timed bool) (consult.Config, error) {
 		StateRoot: consult.StateRoot(os.Getenv, home),
 		Limit:     limit,
 		Effort:    effort,
+		Reviewers: reviewers,
 		Asks:      asks,
 		Window:    window,
 		Dir:       dir,

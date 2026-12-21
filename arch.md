@@ -42,6 +42,7 @@ model, tokens, and time.
 - `build.sh`: self-contained build / release-prep / release script (Bash 5.0+, no external tools)
 - `gavel/ac-template.md`: acceptance-criteria template for new work
 - `gavel/build-release.md`: build, test, and release rules
+- `internal/consult/settings.go`: the config file and the choice of each reviewer's model and effort
 - `internal/consult/review.go`: the diff builder of `ask -d`
 - `internal/consult/memory.go`: the memory report of `ask -d`
 
@@ -428,8 +429,23 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - An error names the failed reviewer's log only while that log exists. A fallback and `compare` remove the
   failed session, and its log with it, so their messages say that the log was removed and name no path.
 - A named REVIEWER never falls back.
+- The config file is `$XDG_CONFIG_HOME/parle/config.json`, else `~/.config/parle/config.json`. A relative
+  `$XDG_CONFIG_HOME` counts as unset, so the working folder never supplies the file. No repository file and no
+  other setting names one, so a repository cannot weaken its own reviewer.
+- A new session's model is the one that `-m`, `-o` or `-t` names, else the config file's for that reviewer type,
+  else the built-in default. A call's effort is `PARLE_EFFORT`, else the config file's for the type that is
+  called, else `high`. A resumed session keeps its model and uses the effort in force at that ask.
+- `ask` and `compare` check the whole config file before any reviewer call, a value that a flag or variable
+  overrides and the other reviewer's object included. An unknown or repeated key, a value that is not a string, a
+  blank model or one that starts with `-`, an unknown effort level, broken JSON and an unreadable file each stop
+  the command with exit 1. The error names the file and the fault. A missing file sets nothing.
+- `end`, `answer` and `sweep` never read the config file, so a bad one blocks no cleanup.
+- parle cannot tell whether a provider knows a model name. An unknown one fails at the reviewer CLI, and an ask
+  that named no reviewer and has no session falls back, with the reason on stderr.
 - A fallback reviewer requests the default model of its own type. The caller's type plays no part in the choice.
-- A different model for a resumed session needs `parle end` first.
+- A different model for a resumed session needs `parle end` first. That holds for a session whose first call
+  failed on a misspelled model in the config file: fix the file, run `parle end -k`, which keeps the request's
+  folder, and ask again.
 - parle trims spaces before it refuses a model that starts with `-`, and checks a stored model too.
 
 ### Exchanges
@@ -520,9 +536,9 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - `end`, `sweep`, `compare`, and a fallback are the paths that archive a Codex session; when parle prints the
   session ID, archive it by hand.
 - A Claude reviewer runs with `--permission-mode plan`, only the Read, Grep, and Glob tools, and no MCP server.
-- `PARLE_EFFORT` keeps a review from inheriting the effort set for interactive work. It sets a Claude reviewer's
-  `--effort` and a Codex reviewer's `model_reasoning_effort`. In one measured review, `xhigh` took 2.5 times as
-  long and cost 2.4 times as much as `high`.
+- parle's own effort setting keeps a review from inheriting the effort set for interactive work. It sets a Claude
+  reviewer's `--effort` and a Codex reviewer's `model_reasoning_effort`. In one measured review, `xhigh` took 2.5
+  times as long and cost 2.4 times as much as `high`.
 - A Codex reviewer is told, through Codex's `developer_instructions`, to pass `shell "/bin/sh"` and `login false` to
   `exec_command`, since Codex otherwise starts the user's login shell, and a login shell outside the system folders,
   such as a Homebrew shell, cannot start under the profile. This replaces any `developer_instructions` that a system
@@ -538,10 +554,11 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - The state folder itself is readable only by its owner.
 - Each line of `exchanges.jsonl` also says whether parle chose the reviewer or fell back, and holds the request's
   `request_sha256`, of the caller's bytes without the header, and a `compare` run's `comparison_id`.
-- `requested_model` is the model parle requested, the caller's `-m` or parle's default, empty only for a session
-  that started without one; `model` is the model the CLI reports, empty when it reports none, as Codex does.
-- `effort` is the reviewer's effort level, and `error` is the error the reviewer reported, such as a usage limit,
-  shortened to 300 bytes.
+- `requested_model` is the model parle requested, the caller's `-m`, the config file's or parle's default, empty
+  only for a session that started without one; `model` is the model the CLI reports, empty when it reports none, as
+  Codex does.
+- `effort` is the effort level that parle requested from that reviewer, and `error` is the error the reviewer
+  reported, such as a usage limit, shortened to 300 bytes.
 - parle leaves a field out only when its value is unknown.
   - `duration_ms` is the time of the reviewer call.
   - `setup_ms` is parle's own time before that call. Only the command's first reviewer call has it; a fallback's

@@ -253,7 +253,7 @@ func (cfg Config) limit() time.Duration {
 func (c reviewerCall) claude() result {
 	res := result{id: c.id}
 	args := append([]string{"-p"}, claudeReading...)
-	args = append(args, "--effort", c.cfg.effort())
+	args = append(args, "--effort", c.cfg.effort("claude"))
 	if c.model != "" {
 		args = append(args, "--model", c.model)
 	}
@@ -386,7 +386,7 @@ func (c reviewerCall) codex() result {
 	}
 	args = append(args, "--ignore-user-config", "--skip-git-repo-check", "--json", "-o", c.answer,
 		"-c", "analytics.enabled=false",
-		"-c", "model_reasoning_effort="+tomlString(c.cfg.effort()),
+		"-c", "model_reasoning_effort="+tomlString(c.cfg.effort("codex")),
 		"-c", "default_permissions="+tomlString(codexProfile),
 		"-c", "permissions."+codexProfile+".filesystem="+profile,
 		"-c", "developer_instructions="+tomlString(codexShellNote))
@@ -741,7 +741,7 @@ type exchange struct {
 	RequestedModel string `json:"requested_model"`
 	// ComparisonID groups the two exchanges of one parle compare run.
 	ComparisonID string `json:"comparison_id,omitempty"`
-	// Effort is the reviewer's effort level, PARLE_EFFORT for both types.
+	// Effort is the effort level that parle requested from this reviewer.
 	Effort string `json:"effort,omitempty"`
 	// Error is the error the reviewer reported, such as a usage limit.
 	Error string `json:"error,omitempty"`

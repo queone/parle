@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -734,7 +735,16 @@ func TestMain(m *testing.M) {
 	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"} {
 		os.Unsetenv(k)
 	}
-	os.Exit(m.Run())
+	// No test reads the developer's own config file.
+	config, err := os.MkdirTemp("", "parle-config-guard.")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv("XDG_CONFIG_HOME", config)
+	code := m.Run()
+	os.RemoveAll(config)
+	os.Exit(code)
 }
 
 const cmdFakeCodex = `#!/bin/sh
@@ -1125,6 +1135,7 @@ func newCmdEnv(t *testing.T) cmdEnv {
 	e.env = []string{
 		"PATH=" + bin + ":/usr/bin:/bin",
 		"HOME=" + root,
+		"XDG_CONFIG_HOME=" + filepath.Join(root, "config"),
 		"TMPDIR=" + e.tmp,
 		"PARLE_STATE=" + e.state,
 		"PARLE_LIMIT_MS=60000",
@@ -1716,6 +1727,212 @@ func TestBadEffortStopsEveryStateCommand(t *testing.T) {
 	help, _, _ := runParle(t, false, "help")
 	if !strings.Contains(help, "PARLE_EFFORT     Reviewer effort for Claude or Codex. Default high.") {
 		t.Error("help does not list PARLE_EFFORT and its default")
+	}
+}
+
+// writeConfig writes parle's config file below the config folder base.
+func writeConfig(t *testing.T, base, body string) string {
+	t.Helper()
+	path := filepath.Join(base, "parle", "config.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// requested returns "reviewer model effort" for each recorded reviewer call.
+func requested(t *testing.T, e cmdEnv) []string {
+	t.Helper()
+	var calls []string
+	for line := range strings.Lines(readFile(filepath.Join(e.state, "exchanges.jsonl"))) {
+		var rec struct {
+			Reviewer string `json:"reviewer"`
+			Model    string `json:"requested_model"`
+			Effort   string `json:"effort"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatal(err)
+		}
+		calls = append(calls, rec.Reviewer+" "+rec.Model+" "+rec.Effort)
+	}
+	return calls
+}
+
+const bothReviewers = `{"claude": {"model": "claude-file", "effort": "low"}, "codex": {"model": "gpt-file", "effort": "xhigh"}}`
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestFlagsAndEnvironmentWinOverTheConfigFile(t *testing.T) {
+	builtin := func(reviewer string) string { return reviewer + " " + consult.DefaultModels[reviewer] + " high" }
+	for _, c := range []struct {
+		name, file, effort string
+		args               []string
+		want               []string
+	}{
+		{"file", bothReviewers, "", []string{"ask", "claude:s1", "codex"}, []string{"codex gpt-file xhigh"}},
+		{"-m", bothReviewers, "", []string{"ask", "-m", "gpt-flag", "claude:s1", "codex"}, []string{"codex gpt-flag xhigh"}},
+		{"PARLE_EFFORT", bothReviewers, "high", []string{"ask", "claude:s1", "codex"}, []string{"codex gpt-file high"}},
+		{"compare file", bothReviewers, "", []string{"compare", "claude:s1"}, []string{"claude claude-file low", "codex gpt-file xhigh"}},
+		{"-o", bothReviewers, "", []string{"compare", "-o", "own", "claude:s1"}, []string{"claude own low", "codex gpt-file xhigh"}},
+		{"-t", bothReviewers, "", []string{"compare", "-t", "other", "claude:s1"}, []string{"claude claude-file low", "codex other xhigh"}},
+		{"compare PARLE_EFFORT", bothReviewers, "high", []string{"compare", "claude:s1"}, []string{"claude claude-file high", "codex gpt-file high"}},
+		{"model only", `{"codex": {"model": "gpt-file"}}`, "", []string{"compare", "claude:s1"}, []string{builtin("claude"), "codex gpt-file high"}},
+		{"effort only", `{"codex": {"effort": "low"}}`, "", []string{"compare", "claude:s1"},
+			[]string{builtin("claude"), "codex " + consult.DefaultModels["codex"] + " low"}},
+		{"no file", "", "", []string{"compare", "claude:s1"}, []string{builtin("claude"), builtin("codex")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newCmdEnv(t)
+			useEnv(t, e)
+			t.Setenv("PARLE_EFFORT", c.effort)
+			if c.file != "" {
+				writeConfig(t, os.Getenv("XDG_CONFIG_HOME"), c.file)
+			}
+			out := filepath.Join(e.out, "answer.md")
+			if c.args[0] == "compare" {
+				out = filepath.Join(e.tmp, "parle.cmp")
+			}
+			if _, errOut, code := runParle(t, false, append(slices.Clone(c.args), e.request, out)...); code != 0 {
+				t.Fatalf("%q = %d, %q", c.args, code, errOut)
+			}
+			if got := requested(t, e); !slices.Equal(got, c.want) {
+				t.Errorf("requested %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestConfigFileFaultStopsOnlyAskAndCompare(t *testing.T) {
+	for name, c := range map[string]struct{ body, fault string }{
+		"unknown key":         {`{"codex": {"speed": "fast"}}`, "codex.speed"},
+		"overridden effort":   {`{"codex": {"effort": "extreme"}}`, "codex.effort"},
+		"overridden model":    {`{"codex": {"model": "-c"}}`, "codex.model"},
+		"unused reviewer":     {`{"claude": {"effort": "extreme"}}`, "claude.effort"},
+		"broken JSON":         {`{"codex": `, "EOF"},
+		"unreadable (folder)": {"", "not a regular file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCmdEnv(t)
+			useEnv(t, e)
+			t.Setenv("PARLE_EFFORT", "high")
+			path := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "parle", "config.json")
+			if c.body != "" {
+				writeConfig(t, os.Getenv("XDG_CONFIG_HOME"), c.body)
+			} else if err := os.MkdirAll(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			ask := []string{"ask", "-m", "gpt-flag", "claude:s1", "codex", e.request, filepath.Join(e.out, "answer.md")}
+			compare := []string{"compare", "-o", "own", "-t", "other", "claude:s1", e.request, filepath.Join(e.tmp, "parle.cmp")}
+			for _, args := range [][]string{ask, compare} {
+				if _, errOut, code := runParle(t, false, args...); code != 1 || !strings.Contains(errOut, path) || !strings.Contains(errOut, c.fault) {
+					t.Errorf("%s = %d, %q; want 1, the path and %q", args[0], code, errOut, c.fault)
+				}
+			}
+			// parle makes the state folder before it probes or starts a reviewer.
+			if exists(filepath.Join(e.log, "order")) || exists(e.state) {
+				t.Error("parle went on to a reviewer despite the bad file")
+			}
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			writeConfig(t, os.Getenv("XDG_CONFIG_HOME"), bothReviewers)
+			if _, errOut, code := runParle(t, false, ask...); code != 0 {
+				t.Errorf("ask after the fix = %d, %q", code, errOut)
+			}
+		})
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestCleanupIgnoresABrokenConfigFile(t *testing.T) {
+	results := map[bool][]string{}
+	for _, broken := range []bool{false, true} {
+		e := newCmdEnv(t)
+		useEnv(t, e)
+		if _, errOut, code := runParle(t, false, "ask", "claude:s1", "codex", e.request, filepath.Join(e.out, "answer.md")); code != 0 {
+			t.Fatalf("ask = %d, %q", code, errOut)
+		}
+		// An answer that parle could not publish waits beside the caller's folder.
+		if err := os.WriteFile(filepath.Join(e.state, "claude-s1.answer"), []byte("saved bytes\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if broken {
+			writeConfig(t, os.Getenv("XDG_CONFIG_HOME"), `{"codex": `)
+		}
+		for _, args := range [][]string{{"answer", "claude:s1"}, {"sweep"}, {"end", "claude:s1"}} {
+			out, errOut, code := runParle(t, false, args...)
+			result := strings.ReplaceAll(fmt.Sprint(args[0], code, out, errOut), e.root, "ROOT")
+			results[broken] = append(results[broken], regexp.MustCompile(`\d+m \d+\.\d+s`).ReplaceAllString(result, "TIME"))
+		}
+	}
+	if !strings.Contains(results[true][0], "saved bytes") || !slices.Equal(results[false], results[true]) {
+		t.Errorf("with a broken file %q, without a file %q", results[true], results[false])
+	}
+}
+
+//gavel:serial sets the working folder, PATH and other environment variables
+func TestConfigFileIsFoundOutsideTheWorkingFolder(t *testing.T) {
+	const trap = `{"codex": {"model": "gpt-trap"}}`
+	for _, c := range []struct{ value, home, want string }{
+		{"", "", "gpt-file xhigh"}, {"conf", "", "gpt-file xhigh"}, {"", ".", consult.DefaultModels["codex"] + " high"},
+	} {
+		e := newCmdEnv(t)
+		useEnv(t, e)
+		work := t.TempDir()
+		t.Chdir(work)
+		t.Setenv("XDG_CONFIG_HOME", c.value)
+		if c.home != "" {
+			t.Setenv("HOME", c.home)
+		}
+		writeConfig(t, filepath.Join(work, "conf"), trap)
+		writeConfig(t, filepath.Join(work, ".config"), trap)
+		writeConfig(t, filepath.Join(e.root, ".config"), bothReviewers)
+		if _, errOut, code := runParle(t, false, "ask", "claude:s1", "codex", e.request, filepath.Join(e.out, "answer.md")); code != 0 {
+			t.Fatalf("ask = %d, %q", code, errOut)
+		}
+		if got := requested(t, e); !slices.Equal(got, []string{"codex " + c.want}) {
+			t.Errorf("XDG_CONFIG_HOME=%q HOME=%q requested %q, want %s", c.value, c.home, got, c.want)
+		}
+	}
+}
+
+//gavel:serial sets PATH and other environment variables through useEnv
+func TestResumedAskReadsTheConfigFileAgain(t *testing.T) {
+	e := newCmdEnv(t)
+	useEnv(t, e)
+	for i, body := range []string{bothReviewers, `{"codex": {"model": "gpt-new", "effort": "low"}}`} {
+		writeConfig(t, os.Getenv("XDG_CONFIG_HOME"), body)
+		answer := filepath.Join(e.out, fmt.Sprintf("answer-%d.md", i))
+		if _, errOut, code := runParle(t, false, "ask", "claude:s1", "codex", e.request, answer); code != 0 {
+			t.Fatalf("ask %d = %d, %q", i, code, errOut)
+		}
+	}
+	if got := requested(t, e); !slices.Equal(got, []string{"codex gpt-file xhigh", "codex gpt-file low"}) {
+		t.Errorf("requested %q, want the stored model and the new effort", got)
+	}
+}
+
+func TestHelpAndReadmeDescribeTheConfigFile(t *testing.T) {
+	t.Parallel()
+	help, _, _ := runParle(t, false, "help")
+	settings := docSection(t, "README.md", "## Settings")
+	for name, text := range map[string]string{"help": help, "README.md Settings": settings} {
+		if !strings.Contains(text, "$XDG_CONFIG_HOME/parle/config.json") || !strings.Contains(text, "~/.config/parle/config.json") {
+			t.Errorf("%s does not name the config file", name)
+		}
+	}
+	_, rest, _ := strings.Cut(settings, "```json\n")
+	example, _, _ := strings.Cut(rest, "```")
+	got, err := consult.LoadReviewers(writeConfig(t, t.TempDir(), example))
+	want := map[string]consult.ReviewerSettings{}
+	for reviewer, model := range consult.DefaultModels {
+		want[reviewer] = consult.ReviewerSettings{Model: model, Effort: consult.DefaultEffort}
+	}
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("README.md example = %v, %v; want the built-in defaults %v", got, err, want)
 	}
 }
 

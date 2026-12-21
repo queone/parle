@@ -71,6 +71,20 @@ parle end
 | `PARLE_STATE` | `$XDG_STATE_HOME/parle`, else `~/.local/state/parle` | State folder. |
 | `-m` | `claude-opus-5-5` for Claude, `gpt-6.2-astra` for Codex | Model of a new reviewer session. |
 
+An optional file, `$XDG_CONFIG_HOME/parle/config.json`, else `~/.config/parle/config.json`, sets the default model
+and effort of each reviewer type, so you can move to a new model without a parle release:
+
+```json
+{
+  "claude": {"model": "claude-opus-5-5", "effort": "high"},
+  "codex": {"model": "gpt-6.2-astra", "effort": "high"}
+}
+```
+
+Every key is optional. `-m`, and `-o` and `-t` of `compare`, win over the file's model, and `PARLE_EFFORT` wins over
+its effort. The file wins over the defaults in the table. `ask` and `compare` stop on a fault in the file and name it.
+An open reviewer session keeps its model until `parle end`.
+
 ## Safety
 
 - Masking: parle masks known credential formats in the request, the shared files, and the diff.

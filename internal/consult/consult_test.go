@@ -3579,8 +3579,8 @@ func TestClaudeReviewerRunsAtParlesEffort(t *testing.T) {
 func TestEffortFromAcceptsOnlyClaudeLevels(t *testing.T) {
 	t.Parallel()
 	env := func(v string) func(string) string { return func(string) string { return v } }
-	if got, err := EffortFrom(env("")); err != nil || got != "high" {
-		t.Errorf("unset = %q, %v; want high", got, err)
+	if got, err := EffortFrom(env("")); err != nil || got != "" {
+		t.Errorf("unset = %q, %v; want none, so the config file applies", got, err)
 	}
 	for _, v := range []string{"low", "medium", "high", "xhigh", "max"} {
 		if got, err := EffortFrom(env(v)); err != nil || got != v {
