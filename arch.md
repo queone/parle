@@ -209,7 +209,7 @@ Techniques worth reusing:
 - Start each reviewer in a fresh `mktemp -d` folder, and redact secrets from all text sent to it (Daption-ciray).
 - Take the model and token counts from each CLI's JSON output (AgentMate).
 
-Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the logic of the private consult script.
+Decision: accepted. parle is owned Go code that ports the logic of the private consult script.
 
 ## Architecture Notes
 
@@ -224,7 +224,7 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
 - parle writes no harness settings. Hook or session-lifecycle wiring is opt-in, per repository or per user.
 - parle never bypasses or reconfigures the caller's hooks. Reviewer sessions run without the user's hooks, plugins,
   and settings (Claude `--restricted`, Codex `--ignore-user-config`), because parle's read limits and read-only tools
-  take their place (Director, 2026-12-08).
+  take their place.
 - A reviewer reads only copies of the files the caller names, apart from the exceptions that `README.md` Limits
   And Risks lists. The CLI-native limits stop a reviewer model that reads too much, including through prompt
   injection in a reviewed file; an OS sandbox that parle writes is deferred. parle refuses a codex binary folder
@@ -260,7 +260,7 @@ Decision (Director, 2026-12-04): accepted. parle is owned Go code that ports the
   supply-chain and privacy risk than the owned code it replaces.
 - parle ships only through its own tagged releases, installed with `go install`, as the sibling tools are. Go checks
   each download against its public checksum database. `macfit` restores config files and installs no tools, and a
-  Homebrew tap would add a formula update to every release (Director, 2026-12-04).
+  Homebrew tap would add a formula update to every release.
 
 ## Product Direction
 

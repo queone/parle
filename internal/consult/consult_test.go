@@ -2517,8 +2517,8 @@ func TestUserFacingTextNamesNoFramework(t *testing.T) {
 // frameworkWord finds a governance-framework word in user-facing text.
 var frameworkWord = regexp.MustCompile(`(?i)gavel|govna|\bconsult|\bdirector\b|project rules`)
 
-// reportLabel is the report line's label, the one framework word that the
-// Director allowed in user-facing text.
+// reportLabel is the report line's label, the one framework word
+// allowed in user-facing text.
 const reportLabel = "Consultation · "
 
 // frameworkWordIn returns the first framework word in text, after it drops

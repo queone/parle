@@ -8,7 +8,7 @@ The full text up to v0.40.0, with the blocks that some bullets here refer to, is
 
 Decisions:
 - The caller's report gives the outcome, then the one `Consultation` line, then the
-  findings, by the Director. Two parle lines above the outcome read poorly.
+  findings. Two parle lines above the outcome read poorly.
 - Elapsed covers the whole review. By default that is this exchange alone; the caller adds
   each exchange its workflow joins to the review, then rounds once.
 - parle keeps no link between exchanges, so the caller's workflow decides which exchanges
@@ -24,12 +24,12 @@ Risks:
 ## v0.51.0
 
 Decisions:
-- The caller's report opens with its one line of facts, by the Director. Callers put the
+- The caller's report opens with its one line of facts. Callers put the
   line last, where a reader met it only after the findings. (replaced in v0.52.0)
-- The line starts with the fixed label `Consultation`, by the Director, so a reader sees
+- The line starts with the fixed label `Consultation`, so a reader sees
   that it covers one parle exchange, not all of the work.
 - One label serves every kind of review; a label per kind was more than the fault needed.
-- `Consultation` is the one framework word that parle's output may use, by the Director.
+- `Consultation` is the one framework word that parle's output may use.
   Tests drop only that exact label before the framework-word check.
 - `parle end` adds the sum of two or more saved ask times. A caller can add these sums
   across the exchanges of one piece of work.
@@ -41,9 +41,9 @@ Risks:
 ## v0.50.0
 
 Decisions:
-- The report's last line shows one time, `elapsed`: the time since the first ask, by the Director. Two
+- The report's last line shows one time, `elapsed`: the time since the first ask. Two
   labeled times still confused readers.
-- `parle end` lists the time of each delivered ask, by the Director, so a caller can give each time when its
+- `parle end` lists the time of each delivered ask, so a caller can give each time when its
   user asks.
 - The caller's exchange file keeps these times. `exchanges.jsonl` names only the caller type, so it cannot
   tell one session's calls from another's.
@@ -62,7 +62,7 @@ Decisions:
   clause. Every request carries it.
 - The sentence that asks a finding to name the diff side, old or new, of a line number it cites goes with the
   pre-existing mark, so only a request with an attached diff carries it.
-- The change question "Can each test fail?" stays, as v0.37.1 decided, by the Director. The proposed wording
+- The change question "Can each test fail?" stays, as v0.37.1 decided. The proposed wording
   is decided only by a trial on five past changes, and adopted only if it wins all five.
 
 Risks:
@@ -73,7 +73,7 @@ Risks:
 Decisions:
 - One test runs the guide's workflow through the command line, in two exchanges within the ask limit, and
   checks what a Codex reviewer received at each ask: files, diff, question blocks and answer. It found parle
-  doing what the guide says at every step, so no production code or guide text changed, by the Director.
+  doing what the guide says at every step, so no production code or guide text changed.
 - The test hides only the blob IDs of a diff, and accepts `a/` or `b/` as the old side of a file header.
 
 Risks:
@@ -87,13 +87,13 @@ Decisions:
 - This replaces the v0.5.1 rule that the next ask removes the caller's saved answer first. An ask now removes
   it only when it tries to start a reviewer, so an ask that stops sooner keeps an answer the caller never saw.
 - An ask that holds the caller's lock and stops before that attempt, while a saved answer exists, ends its
-  error with "an earlier answer is kept: run parle answer CALLER first", by the Director. A caller who follows
+  error with "an earlier answer is kept: run parle answer CALLER first". A caller who follows
   a stop's own advice, such as `parle end`, then knows to read the answer first.
-- `parle end` and a retiring `sweep` still clear the saved answer, by the Director.
+- `parle end` and a retiring `sweep` still clear the saved answer.
 
 Risks:
 - With the state folder at the working tree's top, a kept answer can enter a later diff, as parle's other
-  state files already do there. The Director accepted this.
+  state files already do there.
 - An ask whose reviewer launch fails after setup has still removed the earlier answer, since the removal comes
   just before the launch.
 
@@ -101,7 +101,7 @@ Risks:
 
 Decisions:
 - This reopens the v0.18.0 decision that the review runs with no diff outside a working tree, without git,
-  and with a git older than 2.45, by the Director. An `ask -d` that could attach none of the work now stops,
+  and with a git older than 2.45. An `ask -d` that could attach none of the work now stops,
   names each file it left out and its reason, and names a plain ask with `-f` files. With `-p` and no `-b`,
   it still runs with no diff, since the plan is evidence of its own. A clean tree still runs.
 - This closes the v0.35.0 moved-`HEAD` risk. A later `ask -d` or `--full` stops when the last commit does not
@@ -112,10 +112,9 @@ Decisions:
   kept copies and record as they are.
 - The check runs only when the base comes from the exchange: the kept copies or the `--full` record. The
   default last commit and `-b` need none.
-- No flag overrides either stop, by the Director.
+- No flag overrides either stop.
 - The guide's word cap rises from 1,340 to 1,390 for the two stops.
-- Keeping an undelivered answer until a reviewer is about to write a new one became a plan idea of its own,
-  by the Director.
+- Keeping an undelivered answer until a reviewer is about to write a new one became a plan idea of its own.
 
 Risks:
 - A partial diff still runs, with its warning to the reviewer and on stderr.
@@ -126,7 +125,7 @@ Risks:
 ## v0.45.0
 
 Decisions:
-- `parle guide` follows the AOES text rules, by the Director: cut a sentence only when no reader's next
+- `parle guide` follows the AOES text rules: cut a sentence only when no reader's next
   action changes, never cut a condition, limit or recovery, and keep each condition in the sentence of its
   action. Under them only repeats went, from 1,354 words to 1,336; two plan reviews rejected five cuts
   that lost a rule.
@@ -134,7 +133,7 @@ Decisions:
   grew 52% after v0.26.0.
 - The guide opens with its commands, and the line on who uses the file form follows them. This keeps the
   v0.40.0 aim that a caller who reads only the first lines meets the file workflow.
-- This part shipped with no matched-case trial, by the Director.
+- This part shipped with no matched-case trial.
 - A plan idea records the audit's command-level tests, and the audit gains a status table for its five
   points.
 
@@ -146,8 +145,8 @@ Risks:
 
 Decisions:
 - Question selection, answer delivery and base selection each get a function of their own, so each can be
-  checked alone. The code stays in `internal/consult`, with no new package and no file moves, by the
-  Director: a package split would move about 2,700 tightly linked lines for little gain.
+  checked alone. The code stays in `internal/consult`, with no new package and no file moves:
+  a package split would move about 2,700 tightly linked lines for little gain.
 - No test file changed, so the unchanged suite is the proof that behavior did not change.
 - The audit's command-level tests and the other long functions stay out.
 
@@ -155,20 +154,20 @@ Decisions:
 
 Decisions:
 - The caller's report leads with the outcome and a line per finding, and ends with one line of facts, with
-  " · " between its parts and no period, by the Director. Three sentences of facts at the start made each
+  " · " between its parts and no period. Three sentences of facts at the start made each
   report wordy, and callers worded the settings sentence differently each time. (replaced in v0.51.0)
 - The line labels its two times `call` and `exchange`. This replaces the v0.33.0 rule that the time since
   the first ask gets a sentence of its own; the labels still keep a reader from taking the total for the
   reviewer's time. (replaced in v0.50.0)
-- The line marks no setting as requested, by the Director. The guide says once that effort is always
+- The line marks no setting as requested. The guide says once that effort is always
   requested, and so is a Codex model, so most lines would need two marks.
-- Times round to the second, by the Director, so the line fits the guide's 92 columns.
+- Times round to the second, so the line fits the guide's 92 columns.
 - An unlabeled count follows Low only when it is above zero.
 - The note after each answer shrinks from 165 words to at most 120, and its template stands on a line of its
   own, so callers copy it whole. This closes the deferred idea to shorten the note.
-- This part shipped with no matched-case trial, by the Director.
-- `arch.md` Product Direction states five standing goals, from the December 17 review-effectiveness audit, by
-  the Director. The audit was never committed and was lost, and later work drifted from it; it is restored
+- This part shipped with no matched-case trial.
+- `arch.md` Product Direction states five standing goals, from the December 17 review-effectiveness audit.
+  The audit was never committed and was lost, and later work drifted from it; it is restored
   to `benchmarks/`.
 
 Risks:
@@ -179,10 +178,10 @@ Risks:
 ## v0.43.3
 
 Decisions:
-- A `compare` side that passes `PARLE_LIMIT_MS` ends with "raise PARLE_LIMIT_MS or" and the compare retry,
-  by the Director. `compare` retires its sessions, so ask's "ask again to resume" was wrong there. `ask`
+- A `compare` side that passes `PARLE_LIMIT_MS` ends with "raise PARLE_LIMIT_MS or" and the compare retry.
+  `compare` retires its sessions, so ask's "ask again to resume" was wrong there. `ask`
   keeps its own wording, since its session stays.
-- The pinned-codex end test keeps the default probe limit, except in its hang case, by the Director. A slow
+- The pinned-codex end test keeps the default probe limit, except in its hang case. A slow
   machine can no longer look like a hung codex, and a hung probe still ends at 300 ms.
 
 ## v0.43.2
@@ -208,31 +207,31 @@ Risks:
 ## v0.43.0
 
 Decisions:
-- A good answer leaves its saved file only once delivery succeeds, in `ask` and in `compare`, by the
-  Director. The `parle answer` hint is added in one place, so a new error path cannot lose an answer.
+- A good answer leaves its saved file only once delivery succeeds, in `ask` and in `compare`.
+  The `parle answer` hint is added in one place, so a new error path cannot lose an answer.
 - `compare` publishes the bytes that parle judged, as `ask` does, and no longer reads the staged file again.
-- Each caller error of `ask`, `answer` and `end` that the audit found now ends with its recovery, by the
-  Director: all 16 rows. File-system errors, operator-only git and CLI errors, parle defects and `compare`'s
+- Each caller error of `ask`, `answer` and `end` that the audit found now ends with its recovery:
+  all 16 rows. File-system errors, operator-only git and CLI errors, parle defects and `compare`'s
   own errors stay out of scope.
 - Row 6, a failed git command of `ask -d`, also covers the cat-file read and the diff of masked copies, since
   they are the same kind of failure.
-- The error of a failed retirement before a fallback keeps the failed call's error as text only, by the
-  Director, so `ask` adds no second retry. No caller reads its cause.
+- The error of a failed retirement before a fallback keeps the failed call's error as text only,
+  so `ask` adds no second retry. No caller reads its cause.
 
 Risks:
 - A staged `compare` answer that something outside parle changes, before a failed publication, is lost, and
-  the error names the changed file. Accepted by the Director as a file-system case.
+  the error names the changed file. Accepted as a file-system case.
 
 ## v0.42.2
 
 Decisions:
 - Once a reviewer gives a good answer, a failed local write of the exchange record or the session ID keeps
-  that answer and starts no fallback, by the Director. A second reviewer would replace an answer that parle
+  that answer and starts no fallback. A second reviewer would replace an answer that parle
   already has. The `ask` error ends with the `parle answer` command, as in v0.42.1.
 - `compare` follows the same rule. It keeps that side's answer beside its folder and names it, as when it
   cannot write to OUTDIR, since the same loss applied there.
 - The idea to watch the plan-size question closes after 10 plan reviews with no false flag, and the
-  question stays, by the Director.
+  question stays.
 
 Risks:
 - After a failed session-ID write, the next ask cannot resume that session. After a failed exchange-record
@@ -255,7 +254,7 @@ Decisions:
   and its evidence, and the caller's own labeled claims last. The order replaces the line that only marked
   settled items, so the rule is stated once.
 - The first step keeps "without personal details", so it stays safe when quoted alone.
-- This part shipped with no matched-case trial, by the Director: enough runs to show an effect would cost far
+- This part shipped with no matched-case trial: enough runs to show an effect would cost far
   more than the change.
 
 Risks:
@@ -268,7 +267,7 @@ Decisions:
   not attach all of the work" and "Changed only inside masked values". parle's output does not change.
 - It says what each line means when present, and claims no more: an old git prints the first line on any
   tree, and a later `ask -d` shows no change inside masked values of a kept file.
-- This part shipped with no matched-case trial, by the Director: it adds one instruction to text the guide
+- This part shipped with no matched-case trial: it adds one instruction to text the guide
   already has.
 
 Risks:
@@ -308,7 +307,7 @@ Decisions:
   lines 22-38).
 - Run 3 reviewed the plan of this change with the new question, and called its own three-review check too
   costly for its evidence (`answer-3.md:2`, lines 30-32). That failed the rule set before the runs.
-- The Director shipped the question anyway: three single reviews cannot tell an effect from chance, so the
+- The question shipped anyway: three single reviews cannot tell an effect from chance, so the
   fault lay in the rule, not in the question. No run showed a loss.
 - Runs 2 and 3 used one build whose non-test source differed from v0.38.1 in the new line alone.
 
@@ -674,14 +673,13 @@ Decisions:
 - parle walks to each file through folder handles, and follows no symlink.
 - The review runs with no diff on a clean tree, outside a working tree, without git, and with a git older than 2.45
   (replaced in v0.46.0).
-- The ask stops when a git call fails, when the diff passes 10 MiB, or when the build passes 60 seconds
-  (Director, 2026-12-10).
+- The ask stops when a git call fails, when the diff passes 10 MiB, or when the build passes 60 seconds.
 - The ask also stops when the top folder is replaced during the build.
 - The ask also stops when the temp volume cannot keep the date of the index copy.
 - The diff leaves out symlinks, nested repositories, submodules, unreadable files, and files above 10 MiB.
 - The diff leaves out each file that git is told to skip, a staged change of one too.
 - parle's own folders stay out of the diff; a folder of parle's that holds the whole tree hides nothing.
-- The Director accepted each risk below as it stands, after four review rounds (2026-12-10).
+- Each risk below is accepted as it stands, after four review rounds.
 
 Risks:
 - A top folder that another program swaps and swaps back between two checks is not seen.
@@ -699,7 +697,7 @@ Risks:
 ## v0.17.0
 
 Decisions:
-- parle owns the rules text, so a caller's own summary cannot stand in for the work (Director, 2026-12-10).
+- parle owns the rules text, so a caller's own summary cannot stand in for the work.
 - Rule 2 names the file copies that the header lists, so the same text can serve a later diff form.
 - The header check sits where parle refuses an unknown reviewer, before it probes a CLI or records a session.
 
@@ -710,12 +708,12 @@ Risks:
 ## v0.16.0
 
 Decisions:
-- The three kinds, their prefixes, and unmasked Stripe test keys (Director, 2026-12-09).
-- A fixed 10 MiB limit for each `-f` file, with no setting to change it (Director, 2026-12-09).
-- An `aws-secret` value is masked even when a token match swallows its name (Director, 2026-12-09).
+- The three kinds, their prefixes, and unmasked Stripe test keys.
+- A fixed 10 MiB limit for each `-f` file, with no setting to change it.
+- An `aws-secret` value is masked even when a token match swallows its name.
 - A variable-length token has no end boundary, so a key followed by `_fixture` masks only the key part.
 - A file-form `ask` still records its answer folder before it copies files, so `parle end` removes that folder.
-- The remote adapter, the OS sandbox, and NFS-safe locks are retired, not deferred (Director, 2026-12-09).
+- The remote adapter, the OS sandbox, and NFS-safe locks are retired, not deferred.
 
 Risks:
 - The `private-key` scan can be slow on crafted text with many rejected BEGIN markers.
@@ -726,15 +724,14 @@ Risks:
 ## v0.15.0
 
 Decisions:
-- The six kinds, the placeholder, and no flag to turn masking off (Director, 2026-12-09).
-- The `aws-secret` name matches inside a longer identifier, such as `TF_VAR_aws_secret_access_key`
-  (Director, 2026-12-09).
-- Any quote before a BEGIN marker counts, so a doubtful case masks too much instead of leaking (Director, 2026-12-09).
+- The six kinds, the placeholder, and no flag to turn masking off.
+- The `aws-secret` name matches inside a longer identifier, such as `TF_VAR_aws_secret_access_key`.
+- Any quote before a BEGIN marker counts, so a doubtful case masks too much instead of leaking.
 - Every other prefix must follow a character that is not a letter, digit, `_`, or `-`, to spare ordinary words.
 - `openai-key` matches only known `sk-` shapes, since a bare `sk-` rule masked ordinary slugs.
 - The exchange record keeps the hash of the caller's original request bytes.
 - Masking applies to binary files too, since a leaked key costs more than a broken copy.
-- Callers report one total time, since each call's time added noise to reports (Director, 2026-12-09).
+- Callers report one total time, since each call's time added noise to reports.
   (replaced in v0.33.0)
 
 Risks:
@@ -747,13 +744,12 @@ Risks:
 ## v0.14.0
 
 Decisions:
-- `sweep` removes a retired caller's recorded folders whatever their age (Director, 2026-12-08).
-- Stale discovery uses HOURS, but never less than one hour, even for `sweep 0` (Director, 2026-12-08).
-- parle guarantees safety only against other parle commands; for other processes it narrows races
-  (Director, 2026-12-08).
+- `sweep` removes a retired caller's recorded folders whatever their age.
+- Stale discovery uses HOURS, but never less than one hour, even for `sweep 0`.
+- parle guarantees safety only against other parle commands; for other processes it narrows races.
 - Cleanup keeps a recorded folder when the filesystem reports no birth time; publication then compares device and inode.
-- The state layout stays; parle refuses `-compare-` caller ids instead of moving comparisons (Director, 2026-12-08).
-- Linux birth-time code is assumed to work until a Linux user reports otherwise (Director, 2026-12-08).
+- The state layout stays; parle refuses `-compare-` caller ids instead of moving comparisons.
+- Linux birth-time code is assumed to work until a Linux user reports otherwise.
 
 Risks:
 - Linux birth time and the `O_NOFOLLOW` file open were neither compiled after the last change nor run on Linux.

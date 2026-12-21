@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.52.3 | Remove notes on who made each decision from docs, history and comments |
 | 0.52.2 | Update gavel to v0.87.0 |
 | 0.52.1 | Update shared gavel files to v0.85.0 |
 | 0.52.0 | AC73 Outcome first, then one Consultation line; elapsed covers the review |
