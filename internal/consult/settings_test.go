@@ -193,3 +193,45 @@ func TestLoadReviewers(t *testing.T) {
 		}
 	}
 }
+
+// A dotfiles folder that moved leaves a broken link above the file. That stops
+// the command, while a good link to a folder with no file does not.
+func TestLoadReviewersFollowsFolderLinks(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	target := filepath.Join(root, "dotfiles")
+	link := filepath.Join(root, "config")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "parle", "config.json")
+	if _, err := LoadReviewers(path); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "target of the link "+link+" is missing") {
+		t.Errorf("broken folder link: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(target, "parle"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadReviewers(path); err != nil || len(got) != 0 {
+		t.Errorf("good link and no file = %v, %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"codex": {"model": "gpt-x"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadReviewers(path); err != nil || got["codex"].Model != "gpt-x" {
+		t.Errorf("good link and a file = %v, %v", got, err)
+	}
+}
+
+func TestLoadReviewersNamesAPermissionFault(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadReviewers(path); err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("unreadable file: %v", err)
+	}
+}

@@ -50,10 +50,11 @@ func LoadReviewers(path string) (map[string]ReviewerSettings, error) {
 		data, err = os.ReadFile(path)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		// A link whose target is gone is a file that parle cannot read.
-		if _, linkErr := os.Lstat(path); errors.Is(linkErr, fs.ErrNotExist) {
+		link := brokenLink(path)
+		if link == "" {
 			return nil, nil
 		}
+		return nil, fmt.Errorf("read the config file %s: the target of the link %s is missing; fix or remove the link", path, link)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the config file: %w; make it a readable file or remove it", err)
@@ -63,6 +64,24 @@ func LoadReviewers(path string) (map[string]ReviewerSettings, error) {
 		return nil, fmt.Errorf("config file %s: %w; fix or remove the file", path, err)
 	}
 	return settings, nil
+}
+
+// brokenLink returns the part of a missing path that is a link whose target is
+// gone, the path itself or a folder above it, or "" when the path is only absent.
+func brokenLink(path string) string {
+	for {
+		if _, err := os.Lstat(path); err == nil {
+			if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+				return path
+			}
+			return ""
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return ""
+		}
+		path = parent
+	}
 }
 
 // parseReviewers checks the whole config file, a value that a flag or a

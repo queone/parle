@@ -4,6 +4,18 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.54.0
+
+Decisions:
+- A config file whose link, or whose folder's link, has lost its target stops `ask` and `compare`. Before,
+  parle used the built-in models with no error.
+
+Risks:
+- An `$XDG_CONFIG_HOME` that holds `..` after a link can name another file, since parle shortens the path
+  before it opens the file.
+- When a session's saved model file becomes unreadable, a resumed ask sends no model. The fault is older than
+  the config file, and rare.
+
 ## v0.53.0
 
 Decisions:

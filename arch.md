@@ -438,7 +438,8 @@ above, and `README.md` Limits And Risks, and repeats none of them.
 - `ask` and `compare` check the whole config file before any reviewer call, a value that a flag or variable
   overrides and the other reviewer's object included. An unknown or repeated key, a value that is not a string, a
   blank model or one that starts with `-`, an unknown effort level, broken JSON and an unreadable file each stop
-  the command with exit 1. The error names the file and the fault. A missing file sets nothing.
+  the command with exit 1. The error names the file and the fault. A missing file sets nothing, but a
+  link whose target is gone, at the file or a folder above it, stops the command too.
 - `end`, `answer` and `sweep` never read the config file, so a bad one blocks no cleanup.
 - parle cannot tell whether a provider knows a model name. An unknown one fails at the reviewer CLI, and an ask
   that named no reviewer and has no session falls back, with the reason on stderr.
