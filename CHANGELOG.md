@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.54.4 | Update gavel shared files to v0.95.0 |
 | 0.54.3 | Update gavel shared files to v0.93.0 |
 | 0.54.2 | Update gavel to v0.90.0 |
 | 0.54.1 | Add a benchmark of the new reviewer models; correct a claim on repositories |
