@@ -855,6 +855,14 @@ func TestStateRootAndLimitFromEnvironment(t *testing.T) {
 			t.Errorf("PARLE_LIMIT_MS=%q = %v", bad, err)
 		}
 	}
+	// An empty setting counts as unset, as for every other parle setting.
+	empty := env(map[string]string{"PARLE_LIMIT_MS": "", "PARLE_WINDOW_MS": ""})
+	if d, err := LimitFrom(empty); err != nil || d != DefaultLimit {
+		t.Errorf("empty PARLE_LIMIT_MS = %v, %v, want the default", d, err)
+	}
+	if d, err := WindowFrom(empty); err != nil || d != DefaultWindow {
+		t.Errorf("empty PARLE_WINDOW_MS = %v, %v, want the default", d, err)
+	}
 }
 
 func TestTimeSettingsRefuseAValueTooLargeToHold(t *testing.T) {
@@ -877,41 +885,6 @@ func TestTimeSettingsRefuseAValueTooLargeToHold(t *testing.T) {
 		}
 		if _, err := WindowFrom(env("PARLE_WINDOW_MS", big)); err == nil || !strings.Contains(err.Error(), "PARLE_WINDOW_MS") || !strings.Contains(err.Error(), "too large") {
 			t.Errorf("PARLE_WINDOW_MS=%s = %v, want it refused as too large", big, err)
-		}
-	}
-}
-
-func TestASetOldTimeSettingIsRefusedWithItsNewForm(t *testing.T) {
-	t.Parallel()
-	both := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	cases := []struct {
-		read            func(func(string) string) (time.Duration, error)
-		old, name, want string
-	}{
-		{LimitFrom, "PARLE_LIMIT", "PARLE_LIMIT_MS", "PARLE_LIMIT_MS=600000"},
-		{WindowFrom, "PARLE_WINDOW", "PARLE_WINDOW_MS", "PARLE_WINDOW_MS=1800000"},
-	}
-	for _, c := range cases {
-		value := strings.TrimSuffix(strings.SplitN(c.want, "=", 2)[1], "000")
-		// The old name is refused even beside a valid new one, so it is never
-		// read as milliseconds and never ignored in silence.
-		for _, vars := range []map[string]string{{c.old: value}, {c.old: value, c.name: "5000"}} {
-			if d, err := c.read(both(vars)); err == nil || d != 0 || !strings.Contains(err.Error(), c.old+" is no longer read") || !strings.Contains(err.Error(), c.want) {
-				t.Errorf("%v = %v, %v, want a refusal that holds %s", vars, d, err, c.want)
-			}
-		}
-		// A value that cannot be converted gets the two names and no value.
-		for _, bad := range []string{"soon", "0", "-5", "+600", "9223372036854775807", "99999999999999999999999"} {
-			_, err := c.read(both(map[string]string{c.old: bad}))
-			if err == nil || !strings.Contains(err.Error(), c.old+" is no longer read") || !strings.Contains(err.Error(), "set "+c.name+" in whole milliseconds") ||
-				strings.Contains(err.Error(), "=") {
-				t.Errorf("%s=%s = %v, want both names and no value", c.old, bad, err)
-			}
-		}
-		// An empty setting counts as unset, old or new, as for every other parle setting.
-		want, _ := c.read(both(nil))
-		if d, err := c.read(both(map[string]string{c.old: "", c.name: ""})); err != nil || d != want {
-			t.Errorf("empty %s and %s = %v, %v, want the default %v", c.old, c.name, d, err, want)
 		}
 	}
 }
@@ -2060,7 +2033,7 @@ func TestFallbackStopsAtTheOriginalDeadline(t *testing.T) {
 		t.Errorf("calls: codex %d, claude %d; want one each", e.calls("codex"), e.calls("claude"))
 	}
 	// The original deadline ends near 4s; a fresh window would end near 6s
-	// and a full PARLE_LIMIT near 12s.
+	// and the full reviewer limit near 12s.
 	if waited < 3500*time.Millisecond || waited > 5500*time.Millisecond {
 		t.Errorf("the fallback stopped after %s, want the original 4s deadline", waited)
 	}

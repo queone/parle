@@ -548,9 +548,7 @@ above, and `README.md` Limits And Risks, and repeats none of them.
   Codex config sets; admin guidance that must coexist belongs in `additional_developer_instructions`.
 - An interrupt or termination signal stops an ask, removes the copies, and keeps the reviewer session for the next
   ask to resume; a stopped ask never falls back.
-- `ask` and `compare` stop when the old `PARLE_LIMIT` or `PARLE_WINDOW` is set, and name the new setting.
-  Those held seconds, and parle never reads them as milliseconds. An empty setting, old or new, counts as unset.
-  `end`, `answer`, and `sweep` read no time setting.
+- An empty time setting counts as unset. `end`, `answer`, and `sweep` read no time setting.
 
 ### Records
 

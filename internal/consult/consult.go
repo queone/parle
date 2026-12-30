@@ -297,26 +297,16 @@ func StateRoot(getenv func(string) string, home string) string {
 }
 
 // LimitFrom reads $PARLE_LIMIT_MS in whole milliseconds, else DefaultLimit.
-// A set $PARLE_LIMIT, the old name in seconds, is refused.
 func LimitFrom(getenv func(string) string) (time.Duration, error) {
-	return spanFrom(getenv, "PARLE_LIMIT_MS", "PARLE_LIMIT", DefaultLimit)
+	return spanFrom(getenv, "PARLE_LIMIT_MS", DefaultLimit)
 }
 
 // maxSettingMS is the largest count of milliseconds a time setting can hold.
 const maxSettingMS = math.MaxInt64 / int64(time.Millisecond)
 
 // spanFrom reads the time setting name in whole milliseconds, else fallback.
-// It refuses a set old name, which held seconds, and never reads it as
-// milliseconds, so no saved setting changes its meaning in silence. An empty
-// setting counts as unset, as for every other parle setting.
-func spanFrom(getenv func(string) string, name, old string, fallback time.Duration) (time.Duration, error) {
-	if v := getenv(old); v != "" {
-		n, err := strconv.ParseInt(v, 10, 64)
-		if !plainDigits(v) || err != nil || n <= 0 || n > maxSettingMS/1000 {
-			return 0, fmt.Errorf("%s is no longer read; unset it and set %s in whole milliseconds", old, name)
-		}
-		return 0, fmt.Errorf("%s is no longer read; unset it and set %s=%d, the same time in milliseconds", old, name, n*1000)
-	}
+// An empty setting counts as unset, as for every other parle setting.
+func spanFrom(getenv func(string) string, name string, fallback time.Duration) (time.Duration, error) {
 	v := getenv(name)
 	if v == "" {
 		return fallback, nil
@@ -373,9 +363,9 @@ func AsksFrom(getenv func(string) string) (int, error) {
 }
 
 // WindowFrom reads $PARLE_WINDOW_MS in whole milliseconds, else
-// DefaultWindow. A set $PARLE_WINDOW, the old name in seconds, is refused.
+// DefaultWindow.
 func WindowFrom(getenv func(string) string) (time.Duration, error) {
-	return spanFrom(getenv, "PARLE_WINDOW_MS", "PARLE_WINDOW", DefaultWindow)
+	return spanFrom(getenv, "PARLE_WINDOW_MS", DefaultWindow)
 }
 
 func (cfg Config) asks() int {

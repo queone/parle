@@ -554,9 +554,7 @@ func TestCommandLineRefusesBadUsage(t *testing.T) {
 	if _, errOut, code := runParle(t, false, "ask", "nope", "codex", "r", "a"); code != 1 || !strings.Contains(errOut, "parle ask: caller") {
 		t.Errorf("ask bad caller = %d, %q", code, errOut)
 	}
-	for _, name := range []string{"PARLE_LIMIT", "PARLE_WINDOW", "PARLE_WINDOW_MS"} {
-		t.Setenv(name, "")
-	}
+	t.Setenv("PARLE_WINDOW_MS", "")
 	t.Setenv("PARLE_LIMIT_MS", "soon")
 	for _, args := range [][]string{{"ask", "claude:s1", "codex", "r", "a"}, {"compare", "claude:s1", "r", "o"}} {
 		if _, errOut, code := runParle(t, false, args...); code != 1 || !strings.Contains(errOut, "PARLE_LIMIT_MS \"soon\" is not a positive whole number of milliseconds") {
@@ -568,22 +566,19 @@ func TestCommandLineRefusesBadUsage(t *testing.T) {
 // clearTimeSettings clears every time setting, so a test starts from none.
 func clearTimeSettings(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"PARLE_LIMIT", "PARLE_WINDOW", "PARLE_LIMIT_MS", "PARLE_WINDOW_MS"} {
+	for _, name := range []string{"PARLE_LIMIT_MS", "PARLE_WINDOW_MS"} {
 		t.Setenv(name, "")
 	}
 }
 
 //gavel:serial sets PATH and other environment variables through useEnv
-func TestAskAndCompareRefuseASetOldTimeSetting(t *testing.T) {
+func TestAskAndCompareStopOnABadTimeSettingBeforeAnyWork(t *testing.T) {
 	cases := []struct {
 		name, value string
 		want        []string
-		valued      bool
 	}{
-		{"PARLE_LIMIT", "600", []string{"PARLE_LIMIT is no longer read", "PARLE_LIMIT_MS=600000"}, true},
-		{"PARLE_WINDOW", "1800", []string{"PARLE_WINDOW is no longer read", "PARLE_WINDOW_MS=1800000"}, true},
-		{"PARLE_LIMIT", "soon", []string{"PARLE_LIMIT is no longer read", "set PARLE_LIMIT_MS in whole milliseconds"}, false},
-		{"PARLE_WINDOW", "soon", []string{"PARLE_WINDOW is no longer read", "set PARLE_WINDOW_MS in whole milliseconds"}, false},
+		{"PARLE_LIMIT_MS", "soon", []string{`PARLE_LIMIT_MS "soon" is not a positive whole number of milliseconds`}},
+		{"PARLE_WINDOW_MS", "soon", []string{`PARLE_WINDOW_MS "soon" is not a positive whole number of milliseconds`}},
 	}
 	for _, c := range cases {
 		t.Run(c.name+"="+c.value, func(t *testing.T) {
@@ -608,9 +603,6 @@ func TestAskAndCompareRefuseASetOldTimeSetting(t *testing.T) {
 					if !strings.Contains(errOut, part) {
 						t.Errorf("%s stderr %q lacks %q", op, errOut, part)
 					}
-				}
-				if !c.valued && strings.Contains(errOut, "=") {
-					t.Errorf("%s stderr %q holds a value for a setting that cannot be converted", op, errOut)
 				}
 			}
 			if exists(filepath.Join(e.log, "order")) || exists(e.state) {
@@ -672,7 +664,7 @@ func TestEndAnswerAndSweepIgnoreTheTimeSettings(t *testing.T) {
 		return got
 	}
 	plain := read()
-	t.Setenv("PARLE_LIMIT", "600")
+	t.Setenv("PARLE_LIMIT_MS", "soon")
 	t.Setenv("PARLE_WINDOW_MS", "soon")
 	for op, with := range read() {
 		if with != plain[op] {
@@ -685,21 +677,11 @@ func TestEndAnswerAndSweepIgnoreTheTimeSettings(t *testing.T) {
 	}
 }
 
-func TestHelpAndGuideNameOnlyTheNewTimeFormAndSettings(t *testing.T) {
+func TestOnlyTheHelpPageNamesTheTimeSettings(t *testing.T) {
 	t.Parallel()
 	help, _, _ := runParle(t, false, "--help")
 	guide, _, _ := runParle(t, false, "guide")
-	for name, text := range map[string]string{"help": help, "guide": guide} {
-		// What is left once the new names and unit are taken out must hold no old one.
-		rest := strings.NewReplacer("PARLE_LIMIT_MS", "", "PARLE_WINDOW_MS", "", "illiseconds", "").Replace(text)
-		for _, old := range []string{"2m13s", "PARLE_LIMIT", "PARLE_WINDOW", "Seconds", "seconds"} {
-			if strings.Contains(rest, old) {
-				t.Errorf("%s still holds %q", name, old)
-			}
-		}
-	}
-	// The guide names no time setting at all; only the help page does.
-	if strings.Contains(guide, "PARLE_LIMIT") || strings.Contains(guide, "PARLE_WINDOW") {
+	if strings.Contains(guide, "PARLE_LIMIT_MS") || strings.Contains(guide, "PARLE_WINDOW_MS") {
 		t.Error("the guide names a time setting")
 	}
 	if !strings.Contains(help, "PARLE_LIMIT_MS") || !strings.Contains(help, "PARLE_WINDOW_MS") {
@@ -1277,7 +1259,7 @@ func useEnv(t *testing.T, e cmdEnv) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
-	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW_MS", "PARLE_LIMIT", "PARLE_WINDOW", "PARLE_EFFORT", "FAKE_HANG", "FAKE_FAIL"} {
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PARLE_ASKS", "PARLE_WINDOW_MS", "PARLE_EFFORT", "FAKE_HANG", "FAKE_FAIL"} {
 		t.Setenv(k, "")
 	}
 }
@@ -1346,14 +1328,10 @@ func TestAskReadsStdinAndWritesOnlyTheAnswer(t *testing.T) {
 		!strings.Contains(errOut, "Report the outcome to your user, then this final-review line, no period:\n"+
 			"Consultation · REVIEWER MODEL EFFORT · <H> High, <M> Medium, <L> Low · elapsed TOTAL\n"+
 			"then a line per finding: what was wrong, what changed or why it stays open.") ||
-		strings.Contains(errOut, "then, for the final review only") || strings.Contains(errOut, "Open your report") ||
 		!strings.Contains(errOut, "TOTAL: the last answered by line's time since the first ask; if your workflow joins earlier "+
 			"exchanges, add theirs. Round once, to the second.") ||
-		strings.Contains(errOut, "call CALL") || strings.Contains(errOut, "exchange TOTAL") || strings.Contains(errOut, "Take both times") ||
 		!strings.Contains(errOut, "Add ', <U> unlabeled' after Low if any; never guess a label.") ||
-		!strings.Contains(errOut, "'no findings' only for a complete review with none of any kind.") ||
-		strings.Contains(errOut, "Start with REVIEWER") || strings.Contains(errOut, "sentence of its own") ||
-		strings.Contains(errOut, "PARLE_") || strings.Contains(errOut, "econds") {
+		!strings.Contains(errOut, "'no findings' only for a complete review with none of any kind.") {
 		t.Errorf("stderr lacks the answer guidance: %q", errOut)
 	}
 	devNull, err := os.Open(os.DevNull)
@@ -1508,29 +1486,21 @@ func TestGuidePrintsBothPartsAndChangesNoFiles(t *testing.T) {
 			t.Errorf("guide lacks %q", part)
 		}
 	}
-	// The one-line report replaced the three-sentence report.
 	// The report line shows one time, elapsed, and follows the outcome.
-	for _, gone := range []string{"sentence of its own", "requested-only", "The exchange took", "· call ", "· exchange ", "Take both",
-		"End with one line", "Open it with one line"} {
-		if strings.Contains(guide, gone) {
-			t.Errorf("guide still holds %q", gone)
-		}
-	}
 	outcome, line, findings := strings.Index(guide, "    The plan is ready."), strings.Index(guide, "    Consultation · "),
 		strings.Index(guide, "Say what was wrong and what changed.")
 	if outcome < 0 || line < outcome || findings < line || strings.Count(guide, "    Consultation · ") != 1 {
 		t.Errorf("the guide does not give the outcome, one example line, then the findings: %d, %d, %d", outcome, line, findings)
 	}
-	// The order of a request; it replaced a line that only marked settled items.
+	// The order of a request.
 	order := "Write the request in this order. First your user's own words, without personal details. " +
 		"Then each relevant settled decision and resolved finding, marked as settled. " +
 		"Then the open question and its evidence, with the path of each shared file. " +
 		"Last, your own claims, each labeled as yours."
 	_, writing, _ := strings.Cut(guide, "\nWriting a request\n")
 	writing, _, _ = strings.Cut(writing, "\nReviewing a plan\n")
-	if flat := strings.Join(strings.Fields(writing), " "); !strings.Contains(flat, order) ||
-		strings.Contains(guide, "Mark settled decisions and resolved findings as settled.") {
-		t.Errorf("Writing a request lacks the request order %q, or the guide keeps the line it replaced", order)
+	if flat := strings.Join(strings.Fields(writing), " "); !strings.Contains(flat, order) {
+		t.Errorf("Writing a request lacks the request order %q", order)
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
 		t.Errorf("guide wrote %v", entries)
@@ -1957,17 +1927,11 @@ func TestHelpAndGuideDescribeNamedFiles(t *testing.T) {
 			t.Errorf("help lacks %q", want)
 		}
 	}
-	if strings.Contains(help, "reads the current directory") || strings.Contains(help, "empty scratch folder") {
-		t.Error("help keeps the old scratch-folder note")
-	}
 	guide, _, _ := runParle(t, false, "guide")
 	flat = strings.Join(strings.Fields(guide), " ")
 	if !strings.Contains(flat, "Use -f PATH for each file the reviewer needs. The reviewer cannot read your other files. "+
 		"A Codex reviewer can also read system files and the folders that hold the codex binary.") {
 		t.Errorf("guide lacks the -f instruction:\n%s", guide)
-	}
-	if strings.Contains(guide, "Name each file by its path instead of pasting it.") {
-		t.Error("guide keeps the old file instruction")
 	}
 }
 
@@ -2668,9 +2632,6 @@ func TestHelpGuideAndDocsDescribeAskDiff(t *testing.T) {
 		"If parle cannot use the copies it kept, the ask stops and names ask -d --full and ask -d -b REV.",
 		"Use plain parle ask to clarify an answer, or for questions about neither a plan nor a change. "+
 			"It attaches no diff, and the reviewer gets only the files that this ask names with -f or -p.")
-	if strings.Contains(flatten(guide), "follow up on the same evidence") {
-		t.Error("the guide still says that a plain ask follows up on the same evidence")
-	}
 	check("README Ask Options", docSection(t, "README.md", "## Ask Options"),
 		"| `--full` | With `-d`, sends the full diff again. A later `ask -d` of an exchange sends only the edits since the last one. |")
 	check("the guide", guide, "The reviewer cannot read your other files. A Codex reviewer can also read system files and the folders "+

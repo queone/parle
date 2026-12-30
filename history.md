@@ -4,6 +4,16 @@ One section per release that made a decision or accepted a risk, newest first, w
 
 The full text up to v0.40.0, with the blocks that some bullets here refer to, is in `git show v0.40.0:./history.md`, run from this folder.
 
+## v0.55.0
+
+Decisions:
+- `ask` and `compare` ignore the old `PARLE_LIMIT` and `PARLE_WINDOW`, which held seconds, and no longer
+  refuse them, since no user still sets them.
+- Tests no longer prove that withdrawn behavior stays gone, by gavel's test rule.
+
+Risks:
+- A user who still sets an old name gets the default time in silence.
+
 ## v0.54.1
 
 Decisions:
