@@ -3,6 +3,7 @@
 | Version | Summary |
 |---------|---------|
 | Unreleased | |
+| 0.55.3 | Update gavel to v0.99.0 |
 | 0.55.2 | Update gavel to v0.98.0 |
 | 0.55.1 | Update gavel to v0.97.0 |
 | 0.55.0 | AC75 Ignore the old time settings; tests drop withdrawn checks |
